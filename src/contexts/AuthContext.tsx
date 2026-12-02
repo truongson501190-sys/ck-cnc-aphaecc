@@ -4,13 +4,11 @@ const { createContext, useState, useCallback, useEffect } = React;
 type ReactNode = React.ReactNode;
 import type { User, UserPermissions } from '../types/user';
 import { hasPermissionFlag } from '../lib/permissions';
-import {
-  BACKEND_ACCESS_TOKEN_KEY,
-  getBackendAccessToken,
-  getBackendApiUrl,
-} from '../lib/backendAuth';
+import { requestBackend } from '../lib/backendApi';
+import { supabase } from '../lib/supabase';
 import type { Employee } from '../services/employeeService';
-import { PermissionService } from '../services/permissionService';
+
+const LEGACY_BACKEND_ACCESS_TOKEN_KEY = 'backendAccessToken';
 
 type AuthEmployee = Pick<
   Employee,
@@ -24,80 +22,22 @@ type AuthEmployee = Pick<
   | 'email'
 >;
 
-interface LoginResponse {
-  access_token: string;
-  token_type: 'bearer';
-  user: AuthEmployee;
-}
-
-class AuthApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number
-  ) {
-    super(message);
-  }
-}
-
-async function requestAuth(path: string, init?: RequestInit): Promise<Response> {
-  try {
-    return await fetch(getBackendApiUrl(path), init);
-  } catch (error) {
-    if (error instanceof TypeError) {
-      throw new AuthApiError(
-        'Không kết nối được backend. Kiểm tra backend đang chạy và VITE_AI_API_URL.',
-        0
-      );
-    }
-    throw error;
-  }
-}
-
-async function getAuthApiError(response: Response): Promise<AuthApiError> {
-  const body = await response.text();
-  let detail = body;
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      'detail' in parsed &&
-      typeof parsed.detail === 'string'
-    ) {
-      detail = parsed.detail;
-    }
-  } catch {
-    // Keep the response body as the diagnostic message when it is not JSON.
-  }
-
-  if (detail === 'Backend employee authentication is not configured') {
-    detail = 'Backend thiếu SUPABASE_SERVICE_ROLE_KEY để xác thực nhân viên.';
-  } else if (detail === 'JWT authentication is not configured') {
-    detail = 'Backend thiếu JWT_SECRET_KEY để tạo phiên đăng nhập.';
-  }
-  return new AuthApiError(detail || `Backend authentication failed (${response.status})`, response.status);
-}
-
-function storeAccessToken(token: string, rememberMe: boolean): void {
-  localStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
-  sessionStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
-  (rememberMe ? localStorage : sessionStorage).setItem(BACKEND_ACCESS_TOKEN_KEY, token);
+interface EmployeeLoginResponse {
+  session?: {
+    access_token: string;
+    refresh_token: string;
+  };
 }
 
 function clearStoredSession(): void {
   localStorage.removeItem('sessionUser');
   sessionStorage.removeItem('sessionUser');
-  localStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
-  sessionStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
+  localStorage.removeItem(LEGACY_BACKEND_ACCESS_TOKEN_KEY);
+  sessionStorage.removeItem(LEGACY_BACKEND_ACCESS_TOKEN_KEY);
 }
 
-async function fetchCurrentEmployee(token: string): Promise<AuthEmployee> {
-  const response = await requestAuth('/auth/me', {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    throw await getAuthApiError(response);
-  }
+async function fetchCurrentEmployee(): Promise<AuthEmployee> {
+  const response = await requestBackend('/auth/me');
   return response.json() as Promise<AuthEmployee>;
 }
 
@@ -149,20 +89,19 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Load user permissions from Supabase
+  // Load user permissions through the protected Supabase function.
   const loadPermissions = useCallback(async (msnv: string): Promise<UserPermissions> => {
-    const perms = await PermissionService.getByMsnv(msnv);
-    console.log('📥 loadPermissions:', { msnv, perms: JSON.stringify(perms, null, 2) });
-    return perms;
+    const response = await requestBackend('/auth/permissions');
+    const permissions = await response.json() as UserPermissions;
+    console.log('📥 loadPermissions:', { msnv, perms: JSON.stringify(permissions, null, 2) });
+    return permissions;
   }, []);
 
-  // Refresh user data and permissions from Supabase
+  // Refresh user data and permissions from Supabase.
   const refreshUser = useCallback(async () => {
     if (!user) return;
     try {
-      const token = accessToken || getBackendAccessToken();
-      if (!token) throw new Error('Missing backend access token');
-      const emp = await fetchCurrentEmployee(token);
+      const emp = await fetchCurrentEmployee();
       const perms = await loadPermissions(user.msnv);
       const userData = mapEmployeeToUser(emp, perms);
       setUser(userData);
@@ -170,38 +109,43 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       storage.setItem('sessionUser', JSON.stringify(userData));
     } catch (e) {
       console.error('❌ Failed to refresh user:', e);
-      if (e instanceof AuthApiError && e.status === 401) {
+      if (e instanceof Error && e.message.includes('expired')) {
         clearStoredSession();
         setAccessToken(null);
         setUser(null);
       }
     }
-  }, [user, accessToken, loadPermissions]);
+  }, [user, loadPermissions]);
 
-  // Load session user on mount
+  // Restore the Supabase Auth session on mount.
   useEffect(() => {
     const init = async () => {
       try {
         const storedSession = localStorage.getItem('sessionUser') || sessionStorage.getItem('sessionUser');
-        const token = getBackendAccessToken();
+        if (!supabase) throw new Error('Supabase is not configured');
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        const session = data.session;
 
-        if (storedSession && token) {
-          const parsed = JSON.parse(storedSession);
-          const emp = await fetchCurrentEmployee(token);
+        if (storedSession && session) {
+          const parsed = JSON.parse(storedSession) as User;
+          const emp = await fetchCurrentEmployee();
           if (emp.msnv !== parsed.msnv || emp.status !== 'active') {
-            throw new AuthApiError('Stored session is no longer valid', 401);
+            throw new Error('Stored session is no longer valid');
           }
           const perms = await loadPermissions(emp.msnv);
           const userData = mapEmployeeToUser(emp, perms);
-          setAccessToken(token);
+          setAccessToken(session.access_token);
           setUser(userData);
           console.log('✅ User loaded:', userData.msnv);
-        } else if (storedSession || token) {
+        } else if (storedSession || session) {
           clearStoredSession();
+          await supabase.auth.signOut({ scope: 'local' });
         }
       } catch (e) {
         console.error('❌ Init error:', e);
-        if (e instanceof AuthApiError && e.status === 401) clearStoredSession();
+        clearStoredSession();
+        if (supabase) await supabase.auth.signOut({ scope: 'local' });
       } finally {
         setLoading(false);
       }
@@ -213,31 +157,53 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const login = useCallback(
     async (msnv: string, password: string, rememberMe = false): Promise<boolean> => {
       console.log('🔐 Login attempt:', msnv);
+      if (!supabase) throw new Error('Supabase chưa được cấu hình.');
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
+      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+      if (!supabaseUrl || !supabaseAnonKey) {
+        throw new Error('Thiếu cấu hình Supabase cho đăng nhập.');
+      }
+
+      localStorage.setItem('rememberLogin', String(rememberMe));
       try {
-        const response = await requestAuth('/auth/login', {
+        const response = await fetch(`${supabaseUrl}/functions/v1/employee-login`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ username: msnv, password }),
+          headers: {
+            apikey: supabaseAnonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ msnv, password }),
         });
         if (response.status === 401) {
+          clearStoredSession();
+          setAccessToken(null);
+          setUser(null);
+          await supabase.auth.signOut({ scope: 'local' });
           console.warn('❌ User not found or inactive');
           return false;
         }
         if (!response.ok) {
-          throw await getAuthApiError(response);
+          const body = await response.json().catch(() => null) as { error?: string } | null;
+          throw new Error(body?.error || `Đăng nhập thất bại (${response.status})`);
         }
 
-        const result = await response.json() as LoginResponse;
-        if (!result.access_token || !result.user?.msnv) {
-          throw new Error('Backend returned an invalid login response');
+        const result = await response.json() as EmployeeLoginResponse;
+        if (!result.session?.access_token || !result.session.refresh_token) {
+          throw new Error('Supabase Auth trả về phiên đăng nhập không hợp lệ.');
         }
+        const { error: sessionError } = await supabase.auth.setSession({
+          access_token: result.session.access_token,
+          refresh_token: result.session.refresh_token,
+        });
+        if (sessionError) throw sessionError;
+
+        const employee = await fetchCurrentEmployee();
         const perms = await loadPermissions(msnv);
-        const userData = mapEmployeeToUser(result.user, perms);
+        const userData = mapEmployeeToUser(employee, perms);
 
         setUser(userData);
         const storage = rememberMe ? localStorage : sessionStorage;
-        storeAccessToken(result.access_token, rememberMe);
-        setAccessToken(result.access_token);
+        setAccessToken(result.session.access_token);
 
         if (rememberMe) {
           localStorage.setItem('rememberedUser', msnv);
@@ -249,6 +215,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         console.log('✅ Login success');
         return true;
       } catch (e) {
+        await supabase.auth.signOut({ scope: 'local' });
         console.error('❌ Login error:', e);
         throw e;
       }
@@ -260,6 +227,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     setUser(null);
     setAccessToken(null);
     clearStoredSession();
+    if (supabase) {
+      void supabase.auth.signOut({ scope: 'local' }).catch((error: unknown) => {
+        console.error('❌ Supabase sign-out failed:', error);
+      });
+    }
     console.log('🚪 Logout');
   }, []);
 

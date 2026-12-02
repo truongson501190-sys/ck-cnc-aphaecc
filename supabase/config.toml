@@ -1,0 +1,7 @@
+project_id = "oxolhlkfezihtvtyjyxf"
+
+[functions.employee-login]
+verify_jwt = false
+
+[functions.erp-api]
+verify_jwt = true

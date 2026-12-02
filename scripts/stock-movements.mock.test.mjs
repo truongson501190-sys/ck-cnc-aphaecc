@@ -8,6 +8,7 @@ import ts from 'typescript';
 const root = process.cwd();
 const mockBackendUrl = 'https://backend.mock.invalid';
 const mockToken = 'test-access-token';
+const mockAnonKey = 'test-anon-key';
 
 function loadTypeScriptModule(relativePath, fetchImpl, cache = new Map()) {
   const filePath = path.resolve(root, relativePath);
@@ -25,11 +26,22 @@ function loadTypeScriptModule(relativePath, fetchImpl, cache = new Map()) {
   cache.set(filePath, loadedModule);
 
   const requireModule = (specifier) => {
-    if (specifier === '@/lib/backendAuth') {
+    if (specifier === '@/lib/backendApi') {
       return {
-        getBackendAccessToken: () => mockToken,
-        getBackendApiUrl: (requestPath) =>
-          `${mockBackendUrl}/${requestPath.replace(/^\/+/, '')}`,
+        requestBackend: async (requestPath, init = {}) => {
+          const headers = new Headers(init.headers);
+          headers.set('apikey', mockAnonKey);
+          headers.set('Authorization', `Bearer ${mockToken}`);
+          const response = await fetchImpl(
+            `${mockBackendUrl}/functions/v1/erp-api?path=${encodeURIComponent(requestPath)}`,
+            { ...init, headers }
+          );
+          if (!response.ok) {
+            const body = await response.json().catch(() => null);
+            throw new Error(body?.detail || `Backend request failed (${response.status})`);
+          }
+          return response;
+        },
       };
     }
 
@@ -87,7 +99,11 @@ test('stock movement client sends authenticated requests and validates ledger ID
 
   assert.deepEqual(result, ['mock-ledger-1']);
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, `${mockBackendUrl}/api/stock-movements`);
+  assert.equal(
+    requests[0].url,
+    `${mockBackendUrl}/functions/v1/erp-api?path=${encodeURIComponent('/api/stock-movements')}`
+  );
+  assert.equal(new Headers(requests[0].init.headers).get('apikey'), mockAnonKey);
   assert.equal(new Headers(requests[0].init.headers).get('Authorization'), `Bearer ${mockToken}`);
   assert.deepEqual(JSON.parse(requests[0].init.body), {
     kind: 'IN',
@@ -175,7 +191,9 @@ test('legacy warehouse posting maps all movement kinds to the mock backend', asy
   }
 
   assert.equal(requests.length, movements.length);
-  assert.ok(requests.every(({ url }) => url === `${mockBackendUrl}/api/stock-movements`));
+  assert.ok(requests.every(({ url }) =>
+    url === `${mockBackendUrl}/functions/v1/erp-api?path=${encodeURIComponent('/api/stock-movements')}`
+  ));
   assert.deepEqual(requests.map(({ movement }) => movement.kind), [
     'IN',
     'OUT',

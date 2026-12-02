@@ -18,8 +18,38 @@ if (!hasSupabaseConfig) {
   console.warn('⚠️ Supabase is disabled until a valid project URL and anon key are configured.')
 }
 
+const authStorage = {
+  getItem(key: string): string | null {
+    if (typeof window === 'undefined') return null
+    const preferred = window.localStorage.getItem('rememberLogin') === 'true'
+      ? window.localStorage
+      : window.sessionStorage
+    return preferred.getItem(key) ||
+      window.localStorage.getItem(key) ||
+      window.sessionStorage.getItem(key)
+  },
+  setItem(key: string, value: string): void {
+    if (typeof window === 'undefined') return
+    const preferred = window.localStorage.getItem('rememberLogin') === 'true'
+      ? window.localStorage
+      : window.sessionStorage
+    const other = preferred === window.localStorage
+      ? window.sessionStorage
+      : window.localStorage
+    other.removeItem(key)
+    preferred.setItem(key, value)
+  },
+  removeItem(key: string): void {
+    if (typeof window === 'undefined') return
+    window.localStorage.removeItem(key)
+    window.sessionStorage.removeItem(key)
+  },
+}
+
 export const supabase = hasSupabaseConfig
-  ? createClient(supabaseUrl, supabaseAnonKey)
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { storage: authStorage },
+    })
   : null as any
 
 export const getSupabase = () => supabase

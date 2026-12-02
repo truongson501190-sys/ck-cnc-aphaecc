@@ -22,8 +22,6 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermission } from '@/hooks/usePermission';
-import OCRUploadButton from '@/features/ocr/components/OCRUploadButton';
-import type { ParsedReportData } from '@/features/ocr/types/documentTypes';
 import {
   Sheet,
   SheetContent,
@@ -346,13 +344,6 @@ export default function Index() {
     }
   });
 
-  // ✅ State để lưu dữ liệu OCR tạm thời
-  const [pendingOcrData, setPendingOcrData] = useState<{
-    ocrData: any;
-    rawText: string;
-    confidence: number;
-  } | null>(null);
-
   useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(new Date());
@@ -411,37 +402,6 @@ export default function Index() {
       return newBookmarks;
     });
   }, [toast]);
-
-  // ✅ Xử lý khi nhận dữ liệu OCR - KHÔNG navigate
-  const handleOCRData = useCallback((data: ParsedReportData) => {
-    console.log('📊 Nhận dữ liệu OCR:', data);
-    
-    setPendingOcrData({
-      ocrData: data.fields,
-      rawText: data.raw_text,
-      confidence: data.confidence
-    });
-    
-    toast({
-      title: '✅ Đã đọc xong!',
-      description: `Nhận được ${data.raw_text?.length || 0} ký tự. Nhấn "Chuyển vào form" để tiếp tục.`,
-      duration: 5000,
-    });
-  }, [toast]);
-
-  // ✅ Chuyển dữ liệu vào module khi user click
-  const handleNavigateToModule = useCallback(() => {
-    if (pendingOcrData) {
-      navigate(ERP_ROUTE.manufacturing.machiningLog, { 
-        state: { 
-          ocrData: pendingOcrData.ocrData,
-          rawText: pendingOcrData.rawText,
-          confidence: pendingOcrData.confidence
-        } 
-      });
-      setPendingOcrData(null);
-    }
-  }, [pendingOcrData, navigate]);
 
   const filterFeatures = useCallback((features: any[]) => {
     if (!searchTerm) return features;
@@ -683,52 +643,6 @@ export default function Index() {
           navigate={navigate}
           features={allFeatures}
         />
-
-        {/* ===== OCR SECTION ===== */}
-        <div className="app-glass-panel mb-3 sm:mb-4 p-3 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">📷 Đọc dữ liệu báo cáo</h2>
-              <p className="text-sm text-gray-500 dark:text-gray-400">Tải lên ảnh/PDF để trích xuất nội dung và chuyển vào module tương ứng</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <OCRUploadButton
-                onDataParsed={handleOCRData}
-                buttonText="📷 Đọc báo cáo"
-              />
-              
-              {/* ✅ Nút "Chuyển vào form" - chỉ hiển thị khi có dữ liệu OCR */}
-              {pendingOcrData && (
-                <Button
-                  onClick={handleNavigateToModule}
-                  className="bg-green-600 hover:bg-green-700 text-white"
-                >
-                  📝 Chuyển vào form ({pendingOcrData.rawText?.length || 0} ký tự)
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* ✅ Hiển thị preview dữ liệu OCR đã đọc (tùy chọn) */}
-          {pendingOcrData && (
-            <div className="mt-3 p-3 bg-green-50 dark:bg-green-950/30 rounded-lg border border-green-200 dark:border-green-800">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-green-700 dark:text-green-400">
-                  ✅ Đã đọc xong! {pendingOcrData.rawText?.length || 0} ký tự
-                </span>
-                <button
-                  onClick={() => setPendingOcrData(null)}
-                  className="text-xs text-gray-500 hover:text-red-500"
-                >
-                  ✕ Bỏ qua
-                </button>
-              </div>
-              <div className="mt-1 text-xs text-gray-600 dark:text-gray-400 line-clamp-2">
-                {pendingOcrData.rawText?.substring(0, 200)}...
-              </div>
-            </div>
-          )}
-        </div>
 
         {/* ===== BOOKMARKS SECTION ===== */}
         {bookmarkedFeatures.length > 0 && (
