@@ -15,29 +15,33 @@ export const MainLayout = () => {
   }
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-slate-50">
-      {/* 1. VÙNG CHỨA SIDEBAR: 
-        - Khi mở: Giữ nguyên độ rộng w-64 để giữ chỗ, không cho Form tràn qua.
-        - Khi ẩn: Thu về w-0 để Form tự động tràn ra hết màn hình.
-        - Hiệu ứng transition-all duration-300 giúp co giãn êm ái.
-      */}
-      <div 
-        className={`flex-shrink-0 border-r border-slate-200 bg-white shadow-sm z-10 transition-all duration-300 ease-in-out ${
-          isSidebarOpen ? 'w-64' : 'w-0 border-none'
-        }`}
+    <div className="app-waterfall-shell">
+      <video
+        className="app-waterfall-background"
+        autoPlay
+        muted
+        loop
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+        onError={() => console.error('Unable to load the local app background video.')}
       >
-        {/* Truyền state xuống cho Sidebar xử lý nút bấm */}
-        <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
+        <source src="/assets/app-waterfall-background.mp4" type="video/mp4" />
+      </video>
+      <div className="app-waterfall-overlay" aria-hidden="true" />
+      <div className="app-waterfall-content flex h-screen w-full overflow-hidden">
+        <div
+          className={`relative z-20 flex-shrink-0 border-r border-slate-200/70 bg-transparent shadow-sm transition-all duration-300 ease-in-out ${
+            isSidebarOpen ? 'w-64' : 'w-0 border-none'
+          }`}
+        >
+          <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
+        </div>
+
+        <main className="relative z-10 flex-1 overflow-y-auto p-6 transition-all duration-300 ease-in-out">
+          <Outlet />
+        </main>
       </div>
-      
-      {/* 2. VÙNG CHỨA NỘI DUNG TRANG (FORM / TABLE):
-        - Luôn chiếm trọn không gian còn lại nhờ flex-1.
-        - Tự động mượt mà giãn ra hoặc thu vào khi vùng Sidebar thay đổi kích thước.
-      */}
-      <main className="flex-1 overflow-y-auto p-6 transition-all duration-300 ease-in-out">
-        {/* Outlet là nơi các trang con (như trang Tồn kho, Form...) sẽ hiện ra */}
-        <Outlet />
-      </main>
     </div>
   );
 };

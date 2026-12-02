@@ -1,6 +1,7 @@
 // src/modules/warehouse/components/WarehouseExport.tsx
 import { useState, useEffect, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Label } from '@/components/ui/label';
@@ -13,14 +14,13 @@ import { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventor
 import { useAuth } from '@/contexts/AuthContext';
 import { Category, Warehouse, Project, Employee } from '@/types/categories';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getSystemUsers, type SystemUser } from '@/hooks/useSystemUsers';
+import type { SystemUser } from '@/hooks/useSystemUsers';
 import {
   getAllowedWarehousesByDepartment,
-  getWarehouseDisplayName,
   validateWarehouseSelection,
 } from '@/lib/warehousePermissions';
 import { useOnHandByProduct } from '@/shared/hooks/useInventory';
-import { getWarehouses, getProducts } from '@/api/warehouse';
+import { getCategories, getEmployees, getWarehouses } from '@/api/warehouse';
 import { getSupabase } from '@/supabase';
 
 interface WarehouseExportProps {
@@ -71,14 +71,38 @@ export function WarehouseExport({ onSubmit, onSuccess }: WarehouseExportProps) {
 
   const loadData = async () => {
     try {
-      setSystemUsers(getSystemUsers());
+      const employeeResult = await getEmployees();
+      if (employeeResult.ok) {
+        setSystemUsers(employeeResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            msnv: employee.msnv,
+            fullName: employee.ho_ten,
+            department: '',
+            position: '',
+            role: 'user',
+            status: 'active',
+            createdAt: '',
+            updatedAt: '',
+          })));
+      }
       const whResult = await getWarehouses();
       if (whResult.ok) {
         setWarehouses(whResult.data.map(w => ({ id: w.id, tenKho: w.tenKho, maKho: w.maKho, loaiKho: w.maKho, diaChi: '', createdAt: '' })));
       }
-      const toolsResult = await getProducts();
-      if (toolsResult.ok) {
-        setCategories(toolsResult.data.map(t => ({ id: t.id, maLoai: t.ma_dao || t.id, tenLoai: t.ten_dao, tenChungLoai: t.ten_dao, donVi: t.don_vi || '', gia: t.gia || 0, createdAt: '' })));
+      const categoriesResult = await getCategories();
+      if (categoriesResult.ok) {
+        setCategories(categoriesResult.data
+          .filter(category => category.status !== 'inactive')
+          .map(category => ({
+            id: category.id,
+            maLoai: category.maLoai,
+            tenLoai: category.tenLoai,
+            tenChungLoai: category.tenLoai,
+            donVi: category.donVi,
+            gia: category.gia,
+            createdAt: '',
+          })));
       }
       const client = getSupabase();
       if (client) {
@@ -87,8 +111,18 @@ export function WarehouseExport({ onSubmit, onSuccess }: WarehouseExportProps) {
           setProjects(projData.map((p: any) => ({ id: p.id, maDuAn: p.maDuAn, tenDuAn: p.tenDuAn, tenKhachHang: p.khach_hang, ghiChu: p.ghiChu, createdAt: p.createdAt })));
         }
       }
-      const savedEmployees = localStorage.getItem('employees');
-      if (savedEmployees) setEmployees(JSON.parse(savedEmployees));
+      const employeeListResult = await getEmployees();
+      if (employeeListResult.ok) {
+        setEmployees(employeeListResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            id: employee.id,
+            msnv: employee.msnv,
+            ten_nhan_vien: employee.ho_ten,
+            ghiChu: employee.ghi_chu || undefined,
+            createdAt: '',
+          })));
+      }
     } catch (error) { console.error(error); }
   };
 
@@ -168,7 +202,8 @@ export function WarehouseExport({ onSubmit, onSuccess }: WarehouseExportProps) {
       toast.error('Vui lòng điền đầy đủ thông tin bắt buộc (*)'); return;
     }
     if (selectedUserDepartment) {
-      const validation = validateWarehouseSelection(selectedUserDepartment, khoXuat);
+      const selectedWarehouse = warehouses.find(warehouse => warehouse.id === khoXuat);
+      const validation = validateWarehouseSelection(selectedUserDepartment, selectedWarehouse?.loaiKho);
       if (!validation.valid) { toast.error(validation.message); return; }
     }
 
@@ -204,6 +239,7 @@ export function WarehouseExport({ onSubmit, onSuccess }: WarehouseExportProps) {
       </div>
       <div className="p-6 space-y-6 bg-white">
         <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="flex justify-end"><DialogHomeButton /></div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg border border-gray-200">
             <div><Label className="font-semibold text-gray-800">Số phiếu *</Label><Input value={soPhieu} readOnly className="bg-gray-200 text-black font-bold border-gray-300" /></div>
             <div><Label className="font-semibold text-gray-800">Ngày xuất *</Label><DateInput value={ngayXuat} onChange={setNgayXuat} required className="bg-white text-black border-gray-300" /></div>
@@ -217,7 +253,7 @@ export function WarehouseExport({ onSubmit, onSuccess }: WarehouseExportProps) {
               <div className="flex gap-2">
                 <Dialog open={isAddCategoryOpen} onOpenChange={setIsAddCategoryOpen}>
                   <DialogTrigger asChild><Button type="button" variant="outline" size="sm" className="border-gray-300 text-gray-700"><Plus className="w-4 h-4 mr-1" /> Thêm chủng loại</Button></DialogTrigger>
-                  <DialogContent className="bg-white text-black"><DialogHeader><DialogTitle>Thêm chủng loại</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên chủng loại" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} className="bg-white border-gray-300 text-black" /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} className="bg-white border-gray-300 text-black" /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} className="bg-white border-gray-300 text-black" /></div><Button onClick={handleAddCategory} className="w-full bg-blue-600 text-white">Lưu</Button></div></DialogContent>
+                  <DialogContent className="bg-white text-black"><div className="mb-3 flex justify-end"><DialogHomeButton /></div><DialogHeader><DialogTitle>Thêm chủng loại</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên chủng loại" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} className="bg-white border-gray-300 text-black" /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} className="bg-white border-gray-300 text-black" /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} className="bg-white border-gray-300 text-black" /></div><Button onClick={handleAddCategory} className="w-full bg-blue-600 text-white">Lưu</Button></div></DialogContent>
                 </Dialog>
                 <Button type="button" onClick={addRow} size="sm" className="bg-orange-500 hover:bg-orange-600 text-white"><Plus className="w-4 h-4 mr-1" /> Thêm dòng</Button>
               </div>
@@ -264,9 +300,17 @@ export function WarehouseExport({ onSubmit, onSuccess }: WarehouseExportProps) {
                 <Select value={khoXuat} onValueChange={v => handleInputChange('khoXuat', v)}>
                   <SelectTrigger className="bg-white text-black border-gray-300"><SelectValue placeholder="Chọn kho xuất" /></SelectTrigger>
                   <SelectContent className="bg-white text-black z-[9999]">
-                    {(selectedUserDepartment ? getAllowedWarehousesByDepartment(selectedUserDepartment) : Array.from(new Set(warehouses.map(w => w.loaiKho)))).map((code, idx) => (
-                      <SelectItem key={`${code}-${idx}`} value={code || ''} className="text-black">{getWarehouseDisplayName(code)}</SelectItem>
-                    ))}
+                    {warehouses
+                      .filter(warehouse => {
+                        if (!selectedUserDepartment) return true;
+                        const allowedCodes = getAllowedWarehousesByDepartment(selectedUserDepartment);
+                        return allowedCodes.some(code => code === warehouse.loaiKho);
+                      })
+                      .map(warehouse => (
+                        <SelectItem key={warehouse.id} value={warehouse.id} className="text-black">
+                          {warehouse.tenKho} ({warehouse.maKho})
+                        </SelectItem>
+                      ))}
                   </SelectContent>
                 </Select>
               </div>

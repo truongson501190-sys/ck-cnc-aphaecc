@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -465,7 +466,7 @@ export function UserManagement() {
       />
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+      <div className="app-page-header flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <UserCheck className="w-5 h-5 text-indigo-600" />
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Quản lý Nhân sự</h1>
@@ -480,6 +481,7 @@ export function UserManagement() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <HomeButton />
           <Button
             variant="outline"
             size="sm"
@@ -507,9 +509,9 @@ export function UserManagement() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Form */}
         <div className="lg:col-span-4">
-          <Card className="border-slate-200 shadow-sm">
+          <Card className="app-glass-card app-form-surface border-slate-200 shadow-sm">
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-bold flex items-center gap-2">
+              <CardTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
                 {isEditing ? (
                   <>
                     <Edit className="w-4 h-4 text-amber-600" />
@@ -527,8 +529,8 @@ export function UserManagement() {
               <form onSubmit={handleSaveUser} className="space-y-3">
                 {/* MSNV */}
                 <div>
-                  <Label htmlFor="msnv" className="text-xs font-semibold text-slate-600">
-                    MSNV <span className="text-red-500">*</span>
+                  <Label htmlFor="msnv" className="text-sm font-semibold text-slate-800">
+                    MSNV <span className="text-red-600">*</span>
                   </Label>
                   <Input
                     id="msnv"
@@ -536,30 +538,30 @@ export function UserManagement() {
                     onChange={e => setMsnv(e.target.value.toUpperCase())}
                     disabled={isEditing}
                     placeholder="VD: 1234"
-                    className="mt-0.5"
+                    className="mt-1 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                     required
                   />
                 </div>
 
                 {/* Họ tên */}
                 <div>
-                  <Label htmlFor="hoTen" className="text-xs font-semibold text-slate-600">
-                    Họ tên <span className="text-red-500">*</span>
+                  <Label htmlFor="hoTen" className="text-sm font-semibold text-slate-800">
+                    Họ tên <span className="text-red-600">*</span>
                   </Label>
                   <Input
                     id="hoTen"
                     value={hoTen}
                     onChange={e => setHoTen(e.target.value)}
                     placeholder="Nhập họ tên"
-                    className="mt-0.5"
+                    className="mt-1 text-slate-900 placeholder:text-slate-500"
                     required
                   />
                 </div>
 
                 {/* Email & Điện thoại */}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                   <div>
-                    <Label htmlFor="email" className="text-xs font-semibold text-slate-600">
+                    <Label htmlFor="email" className="text-sm font-semibold text-slate-800">
                       Email
                     </Label>
                     <Input
@@ -568,45 +570,47 @@ export function UserManagement() {
                       value={email}
                       onChange={e => setEmail(e.target.value)}
                       placeholder="email@example.com"
-                      className="mt-0.5"
+                      className="mt-1 text-slate-900 placeholder:text-slate-500"
                     />
                   </div>
                   <div>
-                    <Label htmlFor="dienThoai" className="text-xs font-semibold text-slate-600">
+                    <Label htmlFor="dienThoai" className="text-sm font-semibold text-slate-800">
                       Điện thoại
                     </Label>
                     <Input
                       id="dienThoai"
+                      type="tel"
                       value={dienThoai}
                       onChange={e => setDienThoai(e.target.value)}
                       placeholder="Số điện thoại"
-                      className="mt-0.5"
+                      className="mt-1 text-slate-900 placeholder:text-slate-500"
                     />
                   </div>
                 </div>
 
                 {/* Mật khẩu */}
                 <div>
-                  <Label htmlFor="password" className="text-xs font-semibold text-slate-600">
-                    Mật khẩu {isEditing && <span className="text-slate-400 font-normal">(để trống giữ nguyên)</span>}
+                  <Label htmlFor="password" className="text-sm font-semibold text-slate-800">
+                    Mật khẩu {isEditing && <span className="text-slate-600 font-normal">(để trống giữ nguyên)</span>}
                   </Label>
                   <Input
                     id="password"
-                    type="text"
+                    type="password"
+                    autoComplete="new-password"
                     value={password}
                     onChange={e => setPassword(e.target.value)}
                     placeholder={isEditing ? 'Nhập mật khẩu mới' : 'Mặc định = MSNV'}
-                    className="mt-0.5"
+                    className="mt-1 text-slate-900 placeholder:text-slate-500"
                   />
                 </div>
 
                 {/* Department */}
                 <div>
-                  <Label htmlFor="department" className="text-xs font-semibold text-slate-600">
-                    Tổ/Bộ phận <span className="text-red-500">*</span>
+                  <Label htmlFor="department" className="text-sm font-semibold text-slate-800">
+                    Tổ/Bộ phận <span className="text-red-600">*</span>
                   </Label>
                   <Select value={department} onValueChange={setDepartment}>
-                    <SelectTrigger id="department" className="mt-0.5">
+                    <SelectTrigger id="department" className="mt-1 text-slate-900 data-[placeholder]:text-slate-500">
                       <SelectValue placeholder="Chọn bộ phận" />
                     </SelectTrigger>
                     <SelectContent>
@@ -619,11 +623,11 @@ export function UserManagement() {
 
                 {/* Position */}
                 <div>
-                  <Label htmlFor="position" className="text-xs font-semibold text-slate-600">
-                    Chức vụ <span className="text-red-500">*</span>
+                  <Label htmlFor="position" className="text-sm font-semibold text-slate-800">
+                    Chức vụ <span className="text-red-600">*</span>
                   </Label>
                   <Select value={position} onValueChange={setPosition}>
-                    <SelectTrigger id="position" className="mt-0.5">
+                    <SelectTrigger id="position" className="mt-1 text-slate-900 data-[placeholder]:text-slate-500">
                       <SelectValue placeholder="Chọn chức vụ" />
                     </SelectTrigger>
                     <SelectContent>
@@ -637,11 +641,11 @@ export function UserManagement() {
                 {/* Status (only for edit) */}
                 {isEditing && (
                   <div>
-                    <Label htmlFor="status" className="text-xs font-semibold text-slate-600">
+                    <Label htmlFor="status" className="text-sm font-semibold text-slate-800">
                       Trạng thái
                     </Label>
                     <Select value={status} onValueChange={(v: 'active' | 'inactive') => setStatus(v)}>
-                      <SelectTrigger id="status" className="mt-0.5">
+                      <SelectTrigger id="status" className="mt-1 text-slate-900 data-[placeholder]:text-slate-500">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -681,7 +685,7 @@ export function UserManagement() {
 
         {/* Employee List */}
         <div className="lg:col-span-8">
-          <Card className="border-slate-200 shadow-sm">
+          <Card className="app-glass-card border-slate-200 shadow-sm text-slate-900">
             <CardHeader className="pb-3">
               <CardTitle className="text-sm font-bold flex items-center justify-between">
                 <span>Danh sách nhân viên</span>

@@ -110,6 +110,9 @@ export default defineConfig(({ mode }) => ({
     host: true,
     open: true,
     strictPort: false,
+    watch: {
+      ignored: ['**/.audit-build*/**', '**/.audit-build*/**/*'],
+    },
     hmr: {
       overlay: true,
     },

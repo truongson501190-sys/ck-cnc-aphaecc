@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -8,67 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from 'sonner';
 import { AuditLogEntry } from '@/types/system';
-import { buildLocalId, loadArrayFromStorage, saveArrayToStorage } from '@/lib/localStorage';
 import { usePermission } from '@/hooks/usePermission';
-
-const STORAGE_KEY = 'erp-audit-log';
-
-const DEFAULT_LOGS: AuditLogEntry[] = [
-  {
-    id: 'audit-1',
-    user: 'nguyen.van.a',
-    action: 'login',
-    module: 'Auth',
-    resource: 'Đăng nhập',
-    ipAddress: '192.168.1.10',
-    createdAt: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
-  },
-  {
-    id: 'audit-2',
-    user: 'pham.thi.b',
-    action: 'add',
-    module: 'Kho',
-    resource: 'Thêm phiếu nhập',
-    ipAddress: '192.168.1.12',
-    createdAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
-  },
-  {
-    id: 'audit-3',
-    user: 'le.van.c',
-    action: 'edit',
-    module: 'QC',
-    resource: 'Chỉnh sửa phiếu kiểm',
-    ipAddress: '192.168.1.15',
-    createdAt: new Date(Date.now() - 1000 * 60 * 60).toISOString(),
-  },
-  {
-    id: 'audit-4',
-    user: 'tran.thi.d',
-    action: 'approve',
-    module: 'Kho',
-    resource: 'Duyệt phiếu chuyển kho',
-    ipAddress: '192.168.1.20',
-    createdAt: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
-  },
-  {
-    id: 'audit-5',
-    user: 'nguyen.van.a',
-    action: 'logout',
-    module: 'Auth',
-    resource: 'Đăng xuất',
-    ipAddress: '192.168.1.10',
-    createdAt: new Date(Date.now() - 1000 * 60 * 180).toISOString(),
-  },
-  {
-    id: 'audit-6',
-    user: 'pham.thi.b',
-    action: 'delete',
-    module: 'Production',
-    resource: 'Xóa lệnh sản xuất',
-    ipAddress: '192.168.1.12',
-    createdAt: new Date(Date.now() - 1000 * 60 * 240).toISOString(),
-  },
-];
+import { getSupabase } from '@/supabase';
 
 const actionLabels: Record<AuditLogEntry['action'], string> = {
   login: 'Login',
@@ -93,9 +35,8 @@ function getUserOptions(logs: AuditLogEntry[]) {
 }
 
 export default function AuditLog() {
-  const { canEdit: permCanEdit, canView: permCanView } = usePermission();
+  const { canView: permCanView } = usePermission();
   const canView = permCanView('audit_log');
-  const canAdd = permCanEdit('audit_log');
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [search, setSearch] = useState('');
   const [userFilter, setUserFilter] = useState('all');
@@ -105,13 +46,37 @@ export default function AuditLog() {
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
-    const stored = loadArrayFromStorage<AuditLogEntry>(STORAGE_KEY);
-    setLogs(stored.length ? stored : DEFAULT_LOGS);
+    const client = getSupabase();
+    if (!client) {
+      setLogs([]);
+      return;
+    }
+    void client
+      .from('audit_logs')
+      .select('id, occurred_at, user_id, action, table_name, record_id')
+      .order('occurred_at', { ascending: false })
+      .limit(500)
+      .then(({ data, error }: {
+        data: Array<{ id: string; occurred_at: string; user_id: string | null; action: string; table_name: string; record_id: string | null }> | null;
+        error: { message: string } | null;
+      }) => {
+        if (error) {
+          console.error('Không thể tải nhật ký audit:', error);
+          toast.error(error.message);
+          setLogs([]);
+          return;
+        }
+        setLogs((data || []).map((row: any) => ({
+          id: row.id,
+          user: row.user_id || 'system',
+          action: row.action === 'INSERT' ? 'add' : row.action === 'DELETE' ? 'delete' : 'edit',
+          module: row.table_name,
+          resource: row.record_id || row.table_name,
+          ipAddress: '',
+          createdAt: row.occurred_at,
+        })));
+      });
   }, []);
-
-  useEffect(() => {
-    saveArrayToStorage(STORAGE_KEY, logs);
-  }, [logs]);
 
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
@@ -143,19 +108,6 @@ export default function AuditLog() {
     setPage(1);
   };
 
-  const handleAddSample = () => {
-    const newLog: AuditLogEntry = {
-      id: buildLocalId('audit'),
-      user: 'admin',
-      action: 'approve',
-      module: 'Báo cáo',
-      resource: 'Duyệt báo cáo tồn kho',
-      ipAddress: '192.168.1.25',
-      createdAt: new Date().toISOString(),
-    };
-    setLogs((current) => [newLog, ...current]);
-    toast.success('Đã thêm bản ghi audit mẫu');
-  };
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 md:p-6 dark:bg-slate-950">
@@ -168,8 +120,8 @@ export default function AuditLog() {
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
+            <HomeButton />
             <Button variant="outline" onClick={handleResetFilters}>Reset bộ lọc</Button>
-            {canAdd && <Button onClick={handleAddSample}>Thêm bản ghi mẫu</Button>}
           </div>
         </div>
 

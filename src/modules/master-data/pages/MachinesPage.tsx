@@ -1,13 +1,12 @@
 // MachinesPage.tsx
 import { MachineManagement } from '@/components/categories/MachineManagement';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Plus, Download, Upload } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Plus, Download, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import HomeButton from '@/components/HomeButton';
 
 export function MachinesPage() {
-  const navigate = useNavigate();
   const [refreshKey, setRefreshKey] = useState(0);
 
   const handleRefresh = () => {
@@ -22,15 +21,7 @@ export function MachinesPage() {
         {/* HEADER */}
         <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start gap-3">
-            {/* Nút quay lại */}
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => navigate('/trang-chu')}
-              className="mt-1 h-10 w-10 border-slate-300 hover:bg-slate-100 shadow-sm rounded-lg"
-            >
-              <ArrowLeft className="w-5 h-5 text-slate-600" />
-            </Button>
+            <HomeButton />
 
             {/* Tiêu đề */}
             <div>

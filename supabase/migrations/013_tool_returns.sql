@@ -62,6 +62,13 @@ CREATE INDEX IF NOT EXISTS idx_tool_return_items_product ON public.tool_return_i
 -- ============================================================================
 -- PHẦN C — Views báo cáo (FIX: quote camelCase)
 -- ============================================================================
+ALTER TABLE public.machines
+  ADD COLUMN IF NOT EXISTS "maMay" TEXT,
+  ADD COLUMN IF NOT EXISTS "tenMay" TEXT;
+ALTER TABLE public.projects
+  ADD COLUMN IF NOT EXISTS "maDuAn" TEXT,
+  ADD COLUMN IF NOT EXISTS "tenDuAn" TEXT;
+
 CREATE OR REPLACE VIEW public.v_tool_consumption_by_machine AS
 SELECT
   i.machine_id,

@@ -1,6 +1,7 @@
 // src/modules/warehouse/components/WarehouseTransfer.tsx
 import { useState, useEffect, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Label } from '@/components/ui/label';
@@ -13,9 +14,10 @@ import { WarehouseTransaction } from '@/types/inventory';
 import { useAuth } from '@/contexts/AuthContext';
 import { Category, Warehouse, Employee } from '@/types/categories';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getSavedCategories } from '@/lib/utils';
-import { getSystemUsers, type SystemUser } from '@/hooks/useSystemUsers';
+import type { SystemUser } from '@/hooks/useSystemUsers';
 import { useOnHandByProduct } from '@/shared/hooks/useInventory';
+import { getCategories, getEmployees, getWarehouses } from '@/api/warehouse';
+import { getSupabase } from '@/supabase';
 
 interface WarehouseTransferProps {
   onSubmit?: (transaction: Omit<WarehouseTransaction, 'id' | 'createdAt'>) => void | Promise<void>;
@@ -76,37 +78,69 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
     setSoPhieu(generatePhieuNumber());
   }, []);
 
-  const loadData = () => {
+  const loadData = async () => {
     try {
-      setCategories(getSavedCategories());
-      setSystemUsers(getSystemUsers());
-
-      const savedWarehouses = localStorage.getItem('warehouses') || localStorage.getItem('category_warehouses');
-      if (savedWarehouses) {
-        const parsed = JSON.parse(savedWarehouses);
-        if (Array.isArray(parsed)) {
-          const uniqueMap = new Map();
-          parsed.forEach((w: any) => {
-            const code = w.maKho || w.loaiKho || w.tenKho;
-            if (!uniqueMap.has(code)) {
-              uniqueMap.set(code, {
-                id: w.id,
-                tenKho: w.tenKho,
-                maKho: w.maKho || w.loaiKho || w.tenKho,
-                loaiKho: w.maKho || w.loaiKho || w.tenKho,
-                diaChi: w.diaChi,
-                createdAt: w.createdAt || new Date().toISOString()
-              });
-            }
-          });
-          setWarehouses(Array.from(uniqueMap.values()));
-        }
+      const employeeResult = await getEmployees();
+      if (employeeResult.ok) {
+        setSystemUsers(employeeResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            msnv: employee.msnv,
+            fullName: employee.ho_ten,
+            department: '',
+            position: '',
+            role: 'user',
+            status: 'active',
+            createdAt: '',
+            updatedAt: '',
+          })));
       }
 
-      const savedEmployees = localStorage.getItem('employees');
-      if (savedEmployees) {
-        const parsed = JSON.parse(savedEmployees);
-        if (Array.isArray(parsed)) setEmployees(parsed);
+      const [warehouseResult, categoriesResult] = await Promise.all([
+        getWarehouses(),
+        getCategories(),
+      ]);
+      if (warehouseResult.ok) {
+        setWarehouses(warehouseResult.data
+          .filter(warehouse => warehouse.status !== 'inactive')
+          .map(warehouse => ({
+            id: warehouse.id,
+            tenKho: warehouse.tenKho,
+            maKho: warehouse.maKho,
+            loaiKho: warehouse.maKho,
+            diaChi: warehouse.vi_tri || '',
+            createdAt: '',
+          })));
+      } else {
+        throw new Error(warehouseResult.error);
+      }
+      if (categoriesResult.ok) {
+        setCategories(categoriesResult.data
+          .filter(category => category.status !== 'inactive')
+          .map(category => ({
+            id: category.id,
+            maLoai: category.maLoai,
+            tenLoai: category.tenLoai,
+            tenChungLoai: category.tenLoai,
+            donVi: category.donVi,
+            gia: category.gia,
+            createdAt: '',
+          })));
+      } else {
+        throw new Error(categoriesResult.error);
+      }
+
+      const employeeListResult = await getEmployees();
+      if (employeeListResult.ok) {
+        setEmployees(employeeListResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            id: employee.id,
+            msnv: employee.msnv,
+            ten_nhan_vien: employee.ho_ten,
+            ghiChu: employee.ghi_chu || undefined,
+            createdAt: '',
+          })));
       }
     } catch (error) {
       console.error(error);
@@ -120,7 +154,7 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
     );
   };
 
-  const handleAddCategory = () => {
+  const handleAddCategory = async () => {
     if (!newCategory.tenChungLoai || !newCategory.donVi) {
       toast.error('Vui lòng nhập tên và đơn vị');
       return;
@@ -134,15 +168,36 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
       gia: parseFloat(newCategory.gia) || 0,
       createdAt: new Date().toISOString()
     };
-    const updated = [...categories, categoryToAdd];
-    setCategories(updated);
-    localStorage.setItem('category_items', JSON.stringify(updated.map(cat => ({
-      id: cat.id,
-      maChungLoai: cat.maLoai,
-      tenChungLoai: cat.tenLoai,
-      donViTinh: cat.donVi,
-      donGia: cat.gia || '0'
-    }))));
+    const client = getSupabase();
+    if (!client) {
+      toast.error('Supabase chưa được cấu hình');
+      return;
+    }
+    const { error } = await client.from('categories').insert({
+      ma_loai: categoryToAdd.maLoai,
+      ten_loai: categoryToAdd.tenLoai,
+      don_vi: categoryToAdd.donVi,
+      gia: categoryToAdd.gia,
+      status: 'active',
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    const categoriesResult = await getCategories();
+    if (categoriesResult.ok) {
+      setCategories(categoriesResult.data
+        .filter(category => category.status !== 'inactive')
+        .map(category => ({
+          id: category.id,
+          maLoai: category.maLoai,
+          tenLoai: category.tenLoai,
+          tenChungLoai: category.tenLoai,
+          donVi: category.donVi,
+          gia: category.gia,
+          createdAt: '',
+        })));
+    }
     setMainItem(prev => ({ ...prev, chungLoai: categoryToAdd.maLoai || '', donVi: categoryToAdd.donVi || '' }));
     setIsAddCategoryOpen(false);
     setNewCategory({ tenChungLoai: '', donVi: '', gia: '' });
@@ -233,36 +288,31 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
       { chungLoai: mainItem.chungLoai, soLuong: mainItem.soLuong, donVi: mainItem.donVi },
       ...extraItems.filter(i => i.chungLoai && i.soLuong)
     ];
-    const transactions = allItems.map((item, idx) => baseTransaction(item, findCategoryByValue(item.chungLoai), idx));
+    const items = allItems.map((item, idx) => {
+      const category = findCategoryByValue(item.chungLoai);
+      return {
+        id: `${Date.now()}-${idx}`,
+        itemId: item.chungLoai,
+        itemName: category?.tenChungLoai || item.chungLoai,
+        quantity: parseFloat(item.soLuong),
+        unit: item.donVi
+      };
+    });
+    const transaction = {
+      ...baseTransaction(allItems[0], findCategoryByValue(allItems[0].chungLoai), 0),
+      items
+    };
 
     if (onSubmit) {
       try {
-        for (const trans of transactions) await onSubmit(trans);
-        toast.success(`Đã ghi sổ chuyển kho (${transactions.length} mặt hàng)`);
+        await onSubmit(transaction);
         onSuccess?.();
         resetForm();
       } catch (error) {
-        toast.error('Lỗi khi ghi sổ chuyển kho');
+        toast.error(error instanceof Error ? error.message : 'Lỗi khi tạo phiếu chuyển kho');
       }
     } else {
-      try {
-        const existing = JSON.parse(localStorage.getItem('warehouseTransactions') || '[]');
-        const newTransactions = transactions.map(t => ({ ...t, id: Date.now().toString() + Math.random(), createdAt: new Date().toISOString() }));
-        localStorage.setItem('warehouseTransactions', JSON.stringify([...existing, ...newTransactions]));
-        const existingTransfers = JSON.parse(localStorage.getItem('warehouseTransfers') || '[]');
-        existingTransfers.push({
-          soPhieu, ngayChuyen, khoXuat, khoNhap, nguoiThucHien, ghiChu,
-          items: transactions.map(t => ({ tenChungLoai: t.itemName, soLuong: t.quantity, donVi: t.unit })),
-          createdAt: new Date().toISOString(),
-          status: 'pending'
-        });
-        localStorage.setItem('warehouseTransfers', JSON.stringify(existingTransfers));
-        toast.success('Đã lưu phiếu chuyển kho thành công!');
-        onSuccess?.();
-        resetForm();
-      } catch (error) {
-        toast.error('Lỗi khi lưu phiếu chuyển kho');
-      }
+      toast.error('Phiếu chuyển kho phải được ghi qua trang quản lý kho');
     }
   };
 
@@ -273,6 +323,7 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
       </div>
       <div className="p-6 space-y-6">
         <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="flex justify-end"><DialogHomeButton /></div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg border">
             <div><Label>Số phiếu *</Label><Input value={soPhieu} readOnly className="bg-gray-100" /></div>
             <div><Label>Ngày chuyển *</Label><DateInput value={ngayChuyen} onChange={setNgayChuyen} required /></div>
@@ -283,7 +334,7 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
               <div className="flex gap-2">
                 <Dialog open={isAddCategoryOpen} onOpenChange={setIsAddCategoryOpen}>
                   <DialogTrigger asChild><Button type="button" variant="outline" size="sm"><Plus className="w-4 h-4 mr-1" /> Thêm chủng loại</Button></DialogTrigger>
-                  <DialogContent><DialogHeader><DialogTitle>Thêm chủng loại</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên chủng loại" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} /></div><Button onClick={handleAddCategory} className="w-full">Lưu</Button></div></DialogContent>
+                  <DialogContent><div className="mb-3 flex justify-end"><DialogHomeButton /></div><DialogHeader><DialogTitle>Thêm chủng loại</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên chủng loại" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} /></div><Button onClick={handleAddCategory} className="w-full">Lưu</Button></div></DialogContent>
                 </Dialog>
                 <Button type="button" onClick={addRow} size="sm" className="bg-purple-500 hover:bg-purple-600"><Plus className="w-4 h-4 mr-1" /> Thêm dòng</Button>
               </div>
@@ -352,8 +403,10 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
                 <Select value={khoXuat} onValueChange={v => handleInputChange('khoXuat', v)}>
                   <SelectTrigger><SelectValue placeholder="Chọn kho xuất" /></SelectTrigger>
                   <SelectContent>
-                    {Array.from(new Set(warehouses.map(w => w.loaiKho))).map((code, idx) => (
-                      <SelectItem key={`${code}-${idx}`} value={code || ''}>{code}</SelectItem>
+                    {warehouses.map(warehouse => (
+                      <SelectItem key={warehouse.id} value={warehouse.id}>
+                        {warehouse.tenKho} ({warehouse.maKho})
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -362,8 +415,10 @@ export function WarehouseTransfer({ onSubmit, onSuccess }: WarehouseTransferProp
                 <Select value={khoNhap} onValueChange={v => handleInputChange('khoNhap', v)}>
                   <SelectTrigger><SelectValue placeholder="Chọn kho nhập" /></SelectTrigger>
                   <SelectContent>
-                    {Array.from(new Set(warehouses.map(w => w.loaiKho))).map((code, idx) => (
-                      <SelectItem key={`${code}-${idx}`} value={code || ''}>{code}</SelectItem>
+                    {warehouses.map(warehouse => (
+                      <SelectItem key={warehouse.id} value={warehouse.id}>
+                        {warehouse.tenKho} ({warehouse.maKho})
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>

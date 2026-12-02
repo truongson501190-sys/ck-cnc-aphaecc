@@ -2,7 +2,11 @@
 Pytest configuration
 """
 
+from io import BytesIO
+
 import pytest
+from PIL import Image
+
 from backend_ai.gateway import get_gateway
 from backend_ai.processing_context import ProcessingContext
 
@@ -16,8 +20,10 @@ def gateway():
 @pytest.fixture
 def sample_image_bytes():
     """Fixture cung cấp ảnh mẫu (bytes)."""
-    with open("tests/sample.jpg", "rb") as f:
-        return f.read()
+    image = Image.new("RGB", (64, 64), color="white")
+    image_buffer = BytesIO()
+    image.save(image_buffer, format="JPEG")
+    return image_buffer.getvalue()
 
 
 @pytest.fixture

@@ -183,8 +183,8 @@ def get_cache() -> CacheManager:
     if _cache is None:
         from config.settings import settings
         _cache = CacheManager(
-            backend=getattr(settings, "CACHE_BACKEND", "memory"),
-            redis_url=getattr(settings, "REDIS_URL", None),
-            default_ttl=getattr(settings, "CACHE_TTL", 3600),
+            backend=settings.cache_backend,
+            redis_url=settings.redis_url,
+            default_ttl=settings.cache_ttl,
         )
     return _cache

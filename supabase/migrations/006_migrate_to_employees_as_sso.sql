@@ -42,7 +42,14 @@ INSERT INTO public.employees (
 )
 SELECT
   u.msnv,
-  COALESCE(u.full_name, ur.full_name, u.msnv) AS ho_ten,
+  COALESCE(
+    to_jsonb(u) ->> 'full_name',
+    to_jsonb(u) ->> 'fullName',
+    to_jsonb(u) ->> 'name',
+    to_jsonb(ur) ->> 'full_name',
+    to_jsonb(ur) ->> 'fullName',
+    u.msnv
+  ) AS ho_ten,
   COALESCE(u.department, ur.department) AS phong_ban,
   COALESCE(u.position, ur.position) AS chuc_vu,
   COALESCE(u.role, ur.role, 'user') AS role,

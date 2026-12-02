@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { toast } from 'sonner';
 import OCRUpload from '@/features/ocr/components/OCRUpload';
 import { OCRResult, ParsedReportData } from '@/features/ocr/services/ocrService';
@@ -95,6 +96,7 @@ const OCRUploadButton: React.FC<OCRUploadButtonProps> = ({
 
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent className="max-w-2xl">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <span className="text-2xl">📷</span> Đọc dữ liệu từ ảnh báo cáo

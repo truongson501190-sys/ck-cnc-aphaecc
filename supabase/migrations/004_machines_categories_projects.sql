@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS public.tools (
   don_vi TEXT,
   gia NUMERIC DEFAULT 0,
   ton_kho NUMERIC DEFAULT 0,
+  ton_toi_thieu NUMERIC DEFAULT 0,
   status TEXT DEFAULT 'active',
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now()

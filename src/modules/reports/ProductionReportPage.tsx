@@ -10,11 +10,13 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { 
-  Plus, Filter, X, ArrowLeft, Upload, Download, Edit, Eye, Trash2, FileSpreadsheet, Search, 
+  Plus, Filter, X, Upload, Download, Edit, Eye, Trash2, FileSpreadsheet, Search,
   CheckCircle, Loader2, CheckSquare, XSquare
 } from 'lucide-react';
 import { toast } from 'sonner';
 import ProductionForm from './ProductionForm';
+import DialogHomeButton from '@/components/DialogHomeButton';
+import HomeButton from '@/components/HomeButton';
 import { supabase } from '@/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermission } from '@/hooks/usePermission';
@@ -121,7 +123,7 @@ const CustomModal: React.FC<CustomModalProps> = ({
         }
       }}
     >
-      <div className={`bg-white rounded-lg shadow-2xl ${maxWidth} w-full max-h-[90vh] overflow-hidden ${className}`}>
+      <div className={`bg-white text-slate-900 rounded-lg shadow-2xl ${maxWidth} w-full max-h-[90vh] overflow-hidden ${className}`}>
         {/* Header */}
         <div className="sticky top-0 z-10 bg-white border-b px-6 py-4 flex items-center justify-between">
           <div className="flex-1">
@@ -131,12 +133,15 @@ const CustomModal: React.FC<CustomModalProps> = ({
               title
             )}
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-full transition-colors flex-shrink-0 ml-4"
-          >
-            <X className="w-5 h-5 text-gray-500" />
-          </button>
+          <div className="flex items-center gap-2">
+            <DialogHomeButton />
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-gray-100 rounded-full transition-colors flex-shrink-0"
+            >
+              <X className="w-5 h-5 text-gray-500" />
+            </button>
+          </div>
         </div>
         
         {/* Content */}
@@ -1023,9 +1028,7 @@ export default function ProductionReportPage() {
         
         {/* Header */}
         <div className="flex items-center gap-4">
-          <Button variant="outline" size="icon" onClick={() => navigate('/trang-chu')}>
-            <ArrowLeft className="w-4 h-4" />
-          </Button>
+          <HomeButton />
           <div>
             <h1 className="text-3xl font-bold text-gray-900">Nhật ký Sản Xuất</h1>
             <p className="text-gray-600">Quản lý nhật ký gia công, chi phí máy và dao cụ</p>

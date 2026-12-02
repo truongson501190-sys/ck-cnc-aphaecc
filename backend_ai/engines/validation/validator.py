@@ -36,6 +36,7 @@ class ValidationRule:
         message: Optional[str] = None,
         callback: Optional[Callable[[Dict[str, Any]], Tuple[bool, str]]] = None,
         fields: Optional[List[str]] = None,  # cho cross-field
+        document_type: Optional[str] = None,
     ):
         """
         :param field: Tên trường cần kiểm tra (nếu là rule đơn trường)
@@ -51,6 +52,7 @@ class ValidationRule:
         self.message = message or self._default_message()
         self.callback = callback
         self.fields = fields or []
+        self.document_type = document_type
 
     def _default_message(self) -> str:
         if self.rule_type == "required":
@@ -75,6 +77,9 @@ class ValidationRule:
         Thực hiện kiểm tra trên dict data.
         Trả về (True, "") nếu hợp lệ, ngược lại (False, error_message).
         """
+        if self.document_type and data.get("document_type") != self.document_type:
+            return True, ""
+
         if self.rule_type == "custom" and self.callback:
             return self.callback(data)
 
@@ -176,20 +181,21 @@ class Validator:
         # Ví dụ một số rule cơ bản – bạn có thể mở rộng hoặc tải từ file config
         # Ví dụ: yêu cầu các trường cơ bản cho hoá đơn
         default_rules = [
-            ValidationRule(field="invoice_number", rule_type="required", message="Số hoá đơn bắt buộc"),
-            ValidationRule(field="invoice_date", rule_type="required", message="Ngày hoá đơn bắt buộc"),
+            ValidationRule(field="invoice_number", rule_type="required", message="Số hoá đơn bắt buộc", document_type="invoice"),
+            ValidationRule(field="invoice_date", rule_type="required", message="Ngày hoá đơn bắt buộc", document_type="invoice"),
             ValidationRule(field="tax_code", rule_type="regex", params={"pattern": r"^\d{10}$|^\d{13}$"}, 
-                           message="Mã số thuế phải có 10 hoặc 13 chữ số"),
+                           message="Mã số thuế phải có 10 hoặc 13 chữ số", document_type="invoice"),
             ValidationRule(field="total_amount", rule_type="type", params={"type": "float"}, 
-                           message="Tổng tiền phải là số"),
+                           message="Tổng tiền phải là số", document_type="invoice"),
             ValidationRule(field="total_amount", rule_type="min", params={"value": 0}, 
-                           message="Tổng tiền phải >= 0"),
+                           message="Tổng tiền phải >= 0", document_type="invoice"),
             # Cross-field: tổng tiền bằng tổng các dòng (nếu có line_items)
             ValidationRule(
                 rule_type="cross",
                 fields=["total_amount", "line_items"],
                 callback=self._validate_total_amount,
-                message="Tổng tiền không khớp với tổng các dòng"
+                message="Tổng tiền không khớp với tổng các dòng",
+                document_type="invoice",
             ),
         ]
         # Chỉ thêm nếu chưa có rule nào (hoặc có thể merge)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -165,7 +166,10 @@ export default function InventoryValuationReport() {
 
   return (
     <div className="space-y-4 p-4 md:p-6">
-      <h1 className="text-2xl font-bold">Báo cáo giá trị tồn kho</h1>
+      <div className="app-page-header flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">Báo cáo giá trị tồn kho</h1>
+        <HomeButton />
+      </div>
 
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>
         <TabsList>

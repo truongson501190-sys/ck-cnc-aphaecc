@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { getStockCard, type LedgerRow } from '@/api/stockLedger';
-import { getWarehouses, getProducts } from '@/api/warehouse';
+import HomeButton from '@/components/HomeButton';
+import {
+  getWarehouses,
+  getProducts,
+  type ToolRow,
+  type WarehouseRow,
+} from '@/api/warehouse';
 
 const TYPE_LABEL: Record<string, string> = {
   IN: 'Nhập',
@@ -13,8 +19,8 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export default function StockCard() {
-  const [warehouses, setWarehouses] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseRow[]>([]);
+  const [products, setProducts] = useState<ToolRow[]>([]);
   const [warehouseId, setWarehouseId] = useState('');
   const [productId, setProductId] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -25,9 +31,15 @@ export default function StockCard() {
 
   useEffect(() => {
     (async () => {
-      const [w, p] = await Promise.all([getWarehouses(), getProducts()]);
-      if (w.ok) setWarehouses(w.data);
-      if (p.ok) setProducts(p.data);
+      try {
+        const [w, p] = await Promise.all([getWarehouses(), getProducts()]);
+        if (w.ok) setWarehouses(w.data);
+        else toast.error(w.error);
+        if (p.ok) setProducts(p.data);
+        else toast.error(p.error);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Không tải được dữ liệu thẻ kho');
+      }
     })();
   }, []);
 
@@ -53,16 +65,19 @@ export default function StockCard() {
 
   return (
     <div className="p-6 space-y-4">
-      <h1 className="text-2xl font-bold">Thẻ kho</h1>
+      <div className="app-page-header flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">Thẻ kho</h1>
+        <HomeButton />
+      </div>
 
-      <div className="border rounded p-3 grid grid-cols-5 gap-2">
+      <div className="border border-slate-200 rounded p-3 grid grid-cols-5 gap-2 bg-white shadow-sm">
         <select value={warehouseId} onChange={e => setWarehouseId(e.target.value)} className="border rounded p-2">
           <option value="">— Kho —</option>
-          {warehouses.map(w => <option key={w.id} value={w.id}>{w.tenKho}</option>)}
+          {warehouses.map(w => <option key={w.id} value={w.tenKho}>{w.tenKho}</option>)}
         </select>
         <select value={productId} onChange={e => setProductId(e.target.value)} className="border rounded p-2">
           <option value="">— Sản phẩm —</option>
-          {products.map(p => <option key={p.id} value={p.ma_dao ?? p.id}>{p.ten_dao}</option>)}
+          {products.map(p => <option key={p.id} value={p.ten_dao}>{p.ten_dao}</option>)}
         </select>
         <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="border rounded p-2" placeholder="Từ ngày" />
         <input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="border rounded p-2" placeholder="Đến ngày" />
@@ -71,14 +86,14 @@ export default function StockCard() {
         </button>
       </div>
 
-      <div className="flex gap-4 text-sm">
+      <div className="flex gap-4 text-sm bg-white rounded-lg px-3 py-2 shadow-sm">
         <span>Tồn đầu: <b>{opening}</b></span>
         <span className="text-green-600">Nhập: <b>+{totalIn}</b></span>
         <span className="text-red-600">Xuất: <b>-{totalOut}</b></span>
         <span>Tồn cuối: <b>{closing}</b></span>
       </div>
 
-      <table className="w-full text-sm border">
+      <table className="w-full text-sm border border-slate-200 rounded-lg overflow-hidden shadow-sm">
         <thead className="bg-gray-100">
           <tr>
             <th className="p-2 text-left">Ngày</th>

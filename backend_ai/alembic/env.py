@@ -14,7 +14,9 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-DATABASE_URL = os.environ.get("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
+DATABASE_URL = os.environ.get("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
+if not DATABASE_URL:
+    raise RuntimeError("Set DATABASE_URL before running Alembic.")
 config.set_main_option("sqlalchemy.url", DATABASE_URL)
 
 target_metadata = metadata

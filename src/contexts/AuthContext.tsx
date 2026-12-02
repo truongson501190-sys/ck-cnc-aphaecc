@@ -4,12 +4,105 @@ const { createContext, useState, useCallback, useEffect } = React;
 type ReactNode = React.ReactNode;
 import type { User, UserPermissions } from '../types/user';
 import { hasPermissionFlag } from '../lib/permissions';
-import { verifyPassword } from '../lib/passwordUtils';
-import { EmployeeService, type Employee } from '../services/employeeService';
+import {
+  BACKEND_ACCESS_TOKEN_KEY,
+  getBackendAccessToken,
+  getBackendApiUrl,
+} from '../lib/backendAuth';
+import type { Employee } from '../services/employeeService';
 import { PermissionService } from '../services/permissionService';
 
+type AuthEmployee = Pick<
+  Employee,
+  | 'msnv'
+  | 'ho_ten'
+  | 'role'
+  | 'role_group'
+  | 'status'
+  | 'phong_ban'
+  | 'chuc_vu'
+  | 'email'
+>;
+
+interface LoginResponse {
+  access_token: string;
+  token_type: 'bearer';
+  user: AuthEmployee;
+}
+
+class AuthApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
+async function requestAuth(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(getBackendApiUrl(path), init);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new AuthApiError(
+        'Không kết nối được backend. Kiểm tra backend đang chạy và VITE_AI_API_URL.',
+        0
+      );
+    }
+    throw error;
+  }
+}
+
+async function getAuthApiError(response: Response): Promise<AuthApiError> {
+  const body = await response.text();
+  let detail = body;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'detail' in parsed &&
+      typeof parsed.detail === 'string'
+    ) {
+      detail = parsed.detail;
+    }
+  } catch {
+    // Keep the response body as the diagnostic message when it is not JSON.
+  }
+
+  if (detail === 'Backend employee authentication is not configured') {
+    detail = 'Backend thiếu SUPABASE_SERVICE_ROLE_KEY để xác thực nhân viên.';
+  } else if (detail === 'JWT authentication is not configured') {
+    detail = 'Backend thiếu JWT_SECRET_KEY để tạo phiên đăng nhập.';
+  }
+  return new AuthApiError(detail || `Backend authentication failed (${response.status})`, response.status);
+}
+
+function storeAccessToken(token: string, rememberMe: boolean): void {
+  localStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
+  sessionStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
+  (rememberMe ? localStorage : sessionStorage).setItem(BACKEND_ACCESS_TOKEN_KEY, token);
+}
+
+function clearStoredSession(): void {
+  localStorage.removeItem('sessionUser');
+  sessionStorage.removeItem('sessionUser');
+  localStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
+  sessionStorage.removeItem(BACKEND_ACCESS_TOKEN_KEY);
+}
+
+async function fetchCurrentEmployee(token: string): Promise<AuthEmployee> {
+  const response = await requestAuth('/auth/me', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw await getAuthApiError(response);
+  }
+  return response.json() as Promise<AuthEmployee>;
+}
+
 // Map Employee to User
-function mapEmployeeToUser(emp: Employee, permissions: UserPermissions): User {
+function mapEmployeeToUser(emp: AuthEmployee, permissions: UserPermissions): User {
   return {
     msnv: emp.msnv,
     fullName: emp.ho_ten,
@@ -31,6 +124,7 @@ function mapEmployeeToUser(emp: Employee, permissions: UserPermissions): User {
 // ================= CONTEXT =================
 interface AuthContextType {
   user: User | null;
+  accessToken: string | null;
   isAuthenticated: boolean;
   isAdmin: boolean;
   login: (msnv: string, password: string, rememberMe?: boolean) => Promise<boolean>;
@@ -52,6 +146,7 @@ interface AuthProviderProps {
 
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Load user permissions from Supabase
@@ -65,41 +160,48 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const refreshUser = useCallback(async () => {
     if (!user) return;
     try {
-      const emp = await EmployeeService.getByMsnv(user.msnv);
-      if (emp) {
-        const perms = await loadPermissions(user.msnv);
-        const userData = mapEmployeeToUser(emp, perms);
-        setUser(userData);
-        const storage = localStorage.getItem('rememberedUser') ? localStorage : sessionStorage;
-        storage.setItem('sessionUser', JSON.stringify(userData));
-      }
+      const token = accessToken || getBackendAccessToken();
+      if (!token) throw new Error('Missing backend access token');
+      const emp = await fetchCurrentEmployee(token);
+      const perms = await loadPermissions(user.msnv);
+      const userData = mapEmployeeToUser(emp, perms);
+      setUser(userData);
+      const storage = localStorage.getItem('rememberedUser') ? localStorage : sessionStorage;
+      storage.setItem('sessionUser', JSON.stringify(userData));
     } catch (e) {
       console.error('❌ Failed to refresh user:', e);
+      if (e instanceof AuthApiError && e.status === 401) {
+        clearStoredSession();
+        setAccessToken(null);
+        setUser(null);
+      }
     }
-  }, [user, loadPermissions]);
+  }, [user, accessToken, loadPermissions]);
 
   // Load session user on mount
   useEffect(() => {
     const init = async () => {
       try {
-        const storedMsnv = localStorage.getItem('rememberedUser');
         const storedSession = localStorage.getItem('sessionUser') || sessionStorage.getItem('sessionUser');
+        const token = getBackendAccessToken();
 
-        if (storedSession) {
+        if (storedSession && token) {
           const parsed = JSON.parse(storedSession);
-          const emp = await EmployeeService.getByMsnv(parsed.msnv);
-          if (emp && emp.status === 'active') {
-            const perms = await loadPermissions(parsed.msnv);
-            const userData = mapEmployeeToUser(emp, perms);
-            setUser(userData);
-            console.log('✅ User loaded:', userData.msnv);
-          } else {
-            localStorage.removeItem('sessionUser');
-            sessionStorage.removeItem('sessionUser');
+          const emp = await fetchCurrentEmployee(token);
+          if (emp.msnv !== parsed.msnv || emp.status !== 'active') {
+            throw new AuthApiError('Stored session is no longer valid', 401);
           }
+          const perms = await loadPermissions(emp.msnv);
+          const userData = mapEmployeeToUser(emp, perms);
+          setAccessToken(token);
+          setUser(userData);
+          console.log('✅ User loaded:', userData.msnv);
+        } else if (storedSession || token) {
+          clearStoredSession();
         }
       } catch (e) {
         console.error('❌ Init error:', e);
+        if (e instanceof AuthApiError && e.status === 401) clearStoredSession();
       } finally {
         setLoading(false);
       }
@@ -112,23 +214,30 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     async (msnv: string, password: string, rememberMe = false): Promise<boolean> => {
       console.log('🔐 Login attempt:', msnv);
       try {
-        const emp = await EmployeeService.getByMsnv(msnv);
-        if (!emp || emp.status !== 'active') {
+        const response = await requestAuth('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ username: msnv, password }),
+        });
+        if (response.status === 401) {
           console.warn('❌ User not found or inactive');
           return false;
         }
-
-        const ok = await verifyPassword(password, emp.password_hash);
-        if (!ok) {
-          console.warn('❌ Invalid password');
-          return false;
+        if (!response.ok) {
+          throw await getAuthApiError(response);
         }
 
+        const result = await response.json() as LoginResponse;
+        if (!result.access_token || !result.user?.msnv) {
+          throw new Error('Backend returned an invalid login response');
+        }
         const perms = await loadPermissions(msnv);
-        const userData = mapEmployeeToUser(emp, perms);
+        const userData = mapEmployeeToUser(result.user, perms);
 
         setUser(userData);
         const storage = rememberMe ? localStorage : sessionStorage;
+        storeAccessToken(result.access_token, rememberMe);
+        setAccessToken(result.access_token);
 
         if (rememberMe) {
           localStorage.setItem('rememberedUser', msnv);
@@ -141,7 +250,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         return true;
       } catch (e) {
         console.error('❌ Login error:', e);
-        return false;
+        throw e;
       }
     },
     [loadPermissions]
@@ -149,8 +258,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const logout = useCallback(() => {
     setUser(null);
-    localStorage.removeItem('sessionUser');
-    sessionStorage.removeItem('sessionUser');
+    setAccessToken(null);
+    clearStoredSession();
     console.log('🚪 Logout');
   }, []);
 
@@ -196,6 +305,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const value: AuthContextType = {
     user,
+    accessToken,
     isAuthenticated: !!user,
     isAdmin: user?.role === 'admin' || user?.msnv === '1118',
     login,

@@ -1,46 +1,23 @@
 import { useEffect, useState, useCallback } from 'react';
 import { toast } from 'sonner';
 import { InventoryCountForm } from '@/components/inventory/InventoryCountForm';
+import HomeButton from '@/components/HomeButton';
 import {
   createSession,
   listSessions,
   applyVariance,
   getSessionById,
+  type CreateSessionInput,
+  type InventoryCountSessionRow,
   type InventoryCountLineRow,
 } from '@/api/inventoryCount';
-import { getSupabase } from '@/supabase';
-
-const currentUser = { id: 'TODO:auth-user-id' }; // TODO: lấy từ auth context
-
-// ============ HELPERS ============
-async function loadWarehouses() {
-  const client = getSupabase();
-  if (!client) return [];
-  const { data } = await client.from('warehouses').select('id, name').order('name');
-  return data ?? [];
-}
-async function loadProducts() {
-  const client = getSupabase();
-  if (!client) return [];
-  const { data } = await client.from('products').select('id, name, sku').order('name');
-  return data ?? [];
-}
-async function getSystemQty(warehouseId: string, productId: string): Promise<number> {
-  const client = getSupabase();
-  if (!client) return 0;
-  const { data } = await client
-    .from('stock_ledger')
-    .select('qty_delta')
-    .eq('warehouse_id', warehouseId)
-    .eq('product_id', productId);
-  return (data ?? []).reduce((s: number, r: any) => s + Number(r.qty_delta), 0);
-}
+import { getOnHand, getProducts, getWarehouses } from '@/api/warehouse';
 
 // ============ PAGE ============
 export default function InventoryCount() {
-  const [sessions, setSessions] = useState<any[]>([]);
-  const [warehouses, setWarehouses] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
+  const [sessions, setSessions] = useState<InventoryCountSessionRow[]>([]);
+  const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
+  const [products, setProducts] = useState<{ id: string; name: string; sku?: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -51,13 +28,30 @@ export default function InventoryCount() {
     try {
       const [sResult, ws, ps] = await Promise.all([
         listSessions({ limit: 100 }),
-        loadWarehouses(),
-        loadProducts(),
+        getWarehouses(),
+        getProducts(),
       ]);
       if (sResult.ok) setSessions(sResult.data);
       else toast.error(sResult.error);
-      setWarehouses(ws);
-      setProducts(ps);
+      if (ws.ok) {
+        setWarehouses(ws.data.map(w => ({
+          id: w.id,
+          name: `${w.tenKho} (${w.maKho})`,
+        })));
+      } else {
+        toast.error(ws.error);
+      }
+      if (ps.ok) {
+        setProducts(ps.data.map(p => ({
+          id: p.ma_dao || p.ten_dao,
+          name: p.ten_dao,
+          sku: p.ma_dao ?? undefined,
+        })));
+      } else {
+        toast.error(ps.error);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không tải được dữ liệu kiểm kê');
     } finally {
       setLoading(false);
     }
@@ -65,11 +59,22 @@ export default function InventoryCount() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  const handleCreate = async (payload: any) => {
+  const getSystemQty = async (warehouseId: string, productId: string) => {
+    const result = await getOnHand(warehouseId, productId);
+    if (!result.ok) throw new Error(result.error);
+    return result.data.find(
+      row => row.warehouse_id === warehouseId && row.product_id === productId
+    )?.quantity_on_hand ?? 0;
+  };
+
+  const handleCreate = async (payload: CreateSessionInput) => {
     setSubmitting(true);
     try {
-      const res = await createSession({ ...payload, createdBy: currentUser.id });
-      if (!res.ok) return res;
+      const res = await createSession(payload);
+      if (!res.ok) {
+        toast.error(res.error);
+        return res;
+      }
       toast.success('Đã tạo phiếu kiểm kê');
       await loadAll();
       return { ok: true };
@@ -80,7 +85,7 @@ export default function InventoryCount() {
 
   const handleApply = async (sid: string) => {
     if (!window.confirm('Áp dụng chênh lệch? Tồn kho sẽ được điều chỉnh ngay.')) return;
-    const res = await applyVariance(sid, currentUser.id);
+    const res = await applyVariance(sid);
     if (!res.ok) {
       toast.error('Áp dụng thất bại: ' + res.error);
       return;
@@ -113,7 +118,10 @@ export default function InventoryCount() {
 
   return (
     <div className="p-6 space-y-6">
-      <h1 className="text-2xl font-bold">Kiểm kê kho</h1>
+      <div className="app-page-header flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold">Kiểm kê kho</h1>
+        <HomeButton />
+      </div>
 
       <InventoryCountForm
         warehouses={warehouses}
@@ -123,7 +131,7 @@ export default function InventoryCount() {
         submitting={submitting}
       />
 
-      <div className="border rounded-lg overflow-hidden">
+      <div className="border rounded-lg overflow-hidden bg-white text-slate-900 shadow-sm">
         <table className="w-full text-sm">
           <thead className="bg-gray-100">
             <tr>
@@ -170,7 +178,7 @@ export default function InventoryCount() {
                       >
                         {isExpanded ? 'Thu gọn' : 'Chi tiết'}
                       </button>
-                      {s.status !== 'posted' && (
+                      {s.status !== 'posted' && s.status !== 'cancelled' && (
                         <button
                           onClick={() => handleApply(s.id)}
                           className="px-3 py-1 bg-blue-600 text-white rounded"

@@ -1,4 +1,5 @@
-import { getSupabase } from '@/supabase';
+import { postStockMovement } from '@/api/stockMovement';
+import { requestBackend } from '@/lib/backendApi';
 
 // ============================================================================
 // TYPES
@@ -24,6 +25,7 @@ export interface StockDocumentLineInput {
 }
 
 export interface CreateDocumentInput {
+  id?: string;
   documentType: StockDocumentType;
   referenceNumber: string;
   transactionDate?: string;             // YYYY-MM-DD
@@ -32,6 +34,7 @@ export interface CreateDocumentInput {
   toWarehouseId?: string | null;
   supplier?: string;
   projectId?: string;
+  metadata?: Record<string, unknown>;
   notes?: string;
   createdBy?: string;
   lines: StockDocumentLineInput[];
@@ -64,6 +67,7 @@ export interface StockDocumentRow {
   project_id: string | null;
   supplier: string | null;
   metadata: Record<string, unknown>;
+  lines?: StockDocumentLineRow[];
 }
 
 export interface StockDocumentLineRow {
@@ -93,210 +97,124 @@ export interface ListDocumentsFilter {
 // API
 // ============================================================================
 
-/**
- * Tạo phiếu kho mới (header + lines).
- * ⚠️ Không atomic — nếu insert lines fail, header sẽ bị xóa (cleanup).
- */
+async function backendJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await requestBackend(path, init);
+  return response.json() as Promise<T>;
+}
+
 export async function createDocument(
   input: CreateDocumentInput
 ): Promise<{ ok: true; documentId: string } | { ok: false; error: string }> {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-
   if (!input.documentType || !input.referenceNumber) {
     return { ok: false, error: 'documentType + referenceNumber required' };
   }
-  if (!input.lines || input.lines.length === 0) {
+  if (!input.lines?.length) {
     return { ok: false, error: 'at least 1 line required' };
   }
-
-  const totalValue = input.lines.reduce(
-    (s, l) => s + (l.totalValue ?? (l.quantity * (l.unitCost ?? 0))),
-    0
-  );
-
-  const { data: header, error: headerErr } = await client
-    .from('stock_documents')
-    .insert({
-      document_type: input.documentType,
-      reference_number: input.referenceNumber,
-      transaction_date: input.transactionDate ?? new Date().toISOString().slice(0, 10),
-      warehouse_id: input.warehouseId ?? null,
-      from_warehouse_id: input.fromWarehouseId ?? null,
-      to_warehouse_id: input.toWarehouseId ?? null,
-      supplier: input.supplier ?? null,
-      project_id: input.projectId ?? null,
-      notes: input.notes ?? null,
-      created_by: input.createdBy ?? null,
-      total_value: totalValue,
-      workflow_status: 'pending',
-    })
-    .select('id')
-    .single();
-
-  if (headerErr || !header) {
-    return { ok: false, error: headerErr?.message ?? 'insert header failed' };
+  try {
+    const result = await backendJson<{ documentId: string }>('/api/stock-documents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!result.documentId) throw new Error('Backend trả thiếu mã phiếu kho.');
+    return { ok: true, documentId: result.documentId };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Tạo phiếu kho thất bại.' };
   }
-
-  const documentId = (header as { id: string }).id;
-
-  const lineRows = input.lines.map((l) => ({
-    document_id: documentId,
-    line_no: l.lineNo,
-    product_id: l.productId,
-    quantity: l.quantity,
-    unit: l.unit ?? null,
-    unit_cost: l.unitCost ?? 0,
-    total_value: l.totalValue ?? (l.quantity * (l.unitCost ?? 0)),
-    notes: l.notes ?? null,
-    machine_id: l.machineId ?? null,
-    project_id: l.projectId ?? null,
-  }));
-
-  const { error: linesErr } = await client
-    .from('stock_document_lines')
-    .insert(lineRows);
-
-  if (linesErr) {
-    // Cleanup header
-    await client.from('stock_documents').delete().eq('id', documentId);
-    return { ok: false, error: `insert lines failed: ${linesErr.message}` };
-  }
-
-  return { ok: true, documentId };
 }
 
-/**
- * Cập nhật workflow status + audit fields tương ứng.
- */
+export async function updateDocument(
+  documentId: string,
+  update: Partial<Omit<CreateDocumentInput, 'id' | 'documentType' | 'referenceNumber' | 'createdBy'>>
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await requestBackend(`/api/stock-documents/${encodeURIComponent(documentId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(update),
+    });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Cập nhật phiếu kho thất bại.' };
+  }
+}
+
 export async function updateWorkflowStatus(
   documentId: string,
   status: WorkflowStatus,
-  user: string,
+  _user: string,
   reason?: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-
-  const now = new Date().toISOString();
-  const patch: Record<string, unknown> = {
-    workflow_status: status,
-  };
-
-  if (status === 'approved') {
-    patch.approved_by = user;
-    patch.approved_at = now;
-  } else if (status === 'transferred') {
-    patch.transferred_by = user;
-    patch.transferred_at = now;
-  } else if (status === 'received') {
-    patch.received_by = user;
-    patch.received_at = now;
-  } else if (status === 'rejected') {
-    patch.rejected_by = user;
-    patch.rejected_at = now;
-    if (reason) patch.rejected_reason = reason;
-  } else if (status === 'posted') {
-    patch.posted_at = now;
+  try {
+    await requestBackend(`/api/stock-documents/${encodeURIComponent(documentId)}/workflow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, reason }),
+    });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Cập nhật trạng thái phiếu thất bại.' };
   }
-
-  const { error } = await client
-    .from('stock_documents')
-    .update(patch)
-    .eq('id', documentId);
-
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
 }
 
-/**
- * List documents (không kèm lines).
- */
 export async function listDocuments(
   filter: ListDocumentsFilter = {}
 ): Promise<{ ok: true; data: StockDocumentRow[] } | { ok: false; error: string }> {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-
-  let q = client
-    .from('stock_documents')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  if (filter.documentType)   q = q.eq('document_type', filter.documentType);
-  if (filter.workflowStatus) q = q.eq('workflow_status', filter.workflowStatus);
-  if (filter.warehouseId)    q = q.eq('warehouse_id', filter.warehouseId);
-  if (filter.fromDate)       q = q.gte('transaction_date', filter.fromDate);
-  if (filter.toDate)         q = q.lte('transaction_date', filter.toDate);
-  if (filter.limit)          q = q.limit(filter.limit);
-
-  const { data, error } = await q;
-  if (error) return { ok: false, error: error.message };
-  return { ok: true, data: (data ?? []) as StockDocumentRow[] };
+  const params = new URLSearchParams();
+  if (filter.documentType) params.set('documentType', filter.documentType);
+  if (filter.workflowStatus) params.set('workflowStatus', filter.workflowStatus);
+  if (filter.warehouseId) params.set('warehouseId', filter.warehouseId);
+  if (filter.fromDate) params.set('fromDate', filter.fromDate);
+  if (filter.toDate) params.set('toDate', filter.toDate);
+  if (filter.limit) params.set('limit', String(filter.limit));
+  try {
+    const query = params.toString();
+    const data = await backendJson<StockDocumentRow[]>(
+      `/api/stock-documents${query ? `?${query}` : ''}`
+    );
+    return { ok: true, data };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Tải phiếu kho thất bại.' };
+  }
 }
 
-/**
- * Get document + lines.
- */
 export async function getDocumentById(
   id: string
 ): Promise<
   | { ok: true; document: StockDocumentRow; lines: StockDocumentLineRow[] }
   | { ok: false; error: string }
 > {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-
-  const { data: doc, error: docErr } = await client
-    .from('stock_documents')
-    .select('*')
-    .eq('id', id)
-    .single();
-
-  if (docErr || !doc) return { ok: false, error: docErr?.message ?? 'not found' };
-
-  const { data: lines, error: linesErr } = await client
-    .from('stock_document_lines')
-    .select('*')
-    .eq('document_id', id)
-    .order('line_no');
-
-  if (linesErr) return { ok: false, error: linesErr.message };
-
-  return {
-    ok: true,
-    document: doc as StockDocumentRow,
-    lines: (lines ?? []) as StockDocumentLineRow[],
-  };
+  try {
+    const result = await backendJson<{
+      document: StockDocumentRow;
+      lines: StockDocumentLineRow[];
+    }>(`/api/stock-documents/${encodeURIComponent(id)}`);
+    return { ok: true, ...result };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Tải chi tiết phiếu kho thất bại.' };
+  }
 }
 
-/**
- * Xóa document + lines (hard delete — chỉ dùng cho draft/test).
- * Production nên dùng workflow_status = 'rejected' thay vì delete.
- */
 export async function deleteDocument(
   id: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-
-  await client.from('stock_document_lines').delete().eq('document_id', id);
-  const { error } = await client.from('stock_documents').delete().eq('id', id);
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
+  try {
+    await requestBackend(`/api/stock-documents/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Xóa phiếu kho thất bại.' };
+  }
 }
 
 // ============================================================================
 // POST — ghi ledger (THÊM MỚI)
 // ============================================================================
 
-type RpcCaller = (
-  fn: string,
-  params: Record<string, unknown>
-) => Promise<{ data: unknown; error: { message: string } | null }>;
-
 async function postOneLine(args: {
-  kind: 'IN' | 'OUT' | 'TRANSFER';
+  kind: 'IN' | 'OUT' | 'OIL_OUT' | 'TRANSFER';
   productId: string;
   quantity: number;
   unitCost: number;
@@ -305,70 +223,42 @@ async function postOneLine(args: {
   toWarehouseId?: string | null;
   documentId: string;
   documentLineId: string;
-  createdBy: string | null;
   notes: string;
 }): Promise<{ ok: true; ledgerIds: string[] } | { ok: false; error: string }> {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-  const rpc = client.rpc as unknown as RpcCaller;
-
-  let params: Record<string, unknown>;
   const idem = `doc:${args.documentId}:${args.documentLineId}`;
+  const input: Parameters<typeof postStockMovement>[0] = {
+    kind: args.kind,
+    productId: args.productId,
+    quantity: args.kind === 'IN' ? args.quantity : Math.abs(args.quantity),
+    unitCost: args.unitCost,
+    documentId: args.documentId,
+    documentLineId: args.documentLineId,
+    notes: args.notes,
+    legacyTransactionId: idem,
+    reference: `DOC-${args.documentId.slice(0, 8)}`,
+  };
 
   if (args.kind === 'IN') {
     if (!args.warehouseId) return { ok: false, error: 'IN requires warehouseId' };
-    params = {
-      p_movement_kind: 'IN',
-      p_product_id: args.productId,
-      p_quantity: args.quantity,
-      p_warehouse_id: args.warehouseId,
-      p_unit_cost: args.unitCost,
-      p_document_id: args.documentId,
-      p_document_line_id: args.documentLineId,
-      p_created_by: args.createdBy,
-      p_notes: args.notes,
-      p_legacy_transaction_id: idem,
-      p_reference: `DOC-${args.documentId.slice(0, 8)}`,
-    };
+    input.warehouseId = args.warehouseId;
   } else if (args.kind === 'OUT') {
     if (!args.warehouseId) return { ok: false, error: 'OUT requires warehouseId' };
-    params = {
-      p_movement_kind: 'OUT',
-      p_product_id: args.productId,
-      p_quantity: Math.abs(args.quantity),
-      p_warehouse_id: args.warehouseId,
-      p_unit_cost: args.unitCost,
-      p_document_id: args.documentId,
-      p_document_line_id: args.documentLineId,
-      p_created_by: args.createdBy,
-      p_notes: args.notes,
-      p_legacy_transaction_id: idem,
-      p_reference: `DOC-${args.documentId.slice(0, 8)}`,
-    };
+    input.warehouseId = args.warehouseId;
   } else {
     if (!args.fromWarehouseId || !args.toWarehouseId) {
       return { ok: false, error: 'TRANSFER requires from + to warehouse' };
     }
-    params = {
-      p_movement_kind: 'TRANSFER',
-      p_product_id: args.productId,
-      p_quantity: Math.abs(args.quantity),
-      p_from_warehouse_id: args.fromWarehouseId,
-      p_to_warehouse_id: args.toWarehouseId,
-      p_unit_cost: args.unitCost,
-      p_document_id: args.documentId,
-      p_document_line_id: args.documentLineId,
-      p_created_by: args.createdBy,
-      p_notes: args.notes,
-      p_legacy_transaction_id: idem,
-      p_reference: `DOC-${args.documentId.slice(0, 8)}`,
-    };
+    input.fromWarehouseId = args.fromWarehouseId;
+    input.toWarehouseId = args.toWarehouseId;
   }
 
-  const { data, error } = await rpc('post_warehouse_movement_weighted_average', params);
-  if (error) return { ok: false, error: error.message };
+  let ids: string[];
+  try {
+    ids = await postStockMovement(input);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Stock movement failed' };
+  }
 
-  const ids = (data as { ledger_entry_ids?: string[] } | null)?.ledger_entry_ids ?? [];
   const expected = args.kind === 'TRANSFER' ? 2 : 1;
   if (ids.length !== expected) {
     return { ok: false, error: `RPC trả ${ids.length} dòng (kỳ vọng ${expected})` };
@@ -387,9 +277,6 @@ export async function postDocument(
   | { ok: true; ledgerIds: string[]; linesPosted: number }
   | { ok: false; error: string }
 > {
-  const client = getSupabase();
-  if (!client) return { ok: false, error: 'Supabase client not available' };
-
   // Load doc + lines
   const docRes = await getDocumentById(documentId);
   if (!docRes.ok) return { ok: false, error: docRes.error };
@@ -408,8 +295,11 @@ export async function postDocument(
       error: `Dùng API inventoryCount cho document_type=${doc.document_type}`,
     };
   }
+  if (!['IN', 'OUT', 'OIL_OUT', 'TRANSFER'].includes(doc.document_type)) {
+    return { ok: false, error: `document_type không được hỗ trợ: ${doc.document_type}` };
+  }
 
-  const docType = doc.document_type as 'IN' | 'OUT' | 'TRANSFER';
+  const docType = doc.document_type as 'IN' | 'OUT' | 'OIL_OUT' | 'TRANSFER';
   const ledgerIds: string[] = [];
   let linesPosted = 0;
 
@@ -424,7 +314,6 @@ export async function postDocument(
       toWarehouseId: doc.to_warehouse_id,
       documentId: doc.id,
       documentLineId: line.id,
-      createdBy: createdBy ?? null,
       notes: `${docType} — ${doc.reference_number} — line ${line.line_no}`,
     });
 
@@ -442,31 +331,16 @@ export async function postDocument(
   }
 
   // Update workflow
-  const now = new Date().toISOString();
-  const patch: Record<string, unknown> = {
-    posted_at: now,
-    status: 'posted',
-  };
-  if (docType === 'IN') {
-    patch.workflow_status = 'received';
-    patch.received_by = createdBy ?? null;
-    patch.received_at = now;
-  } else {
-    patch.workflow_status = 'transferred';
-    patch.transferred_by = createdBy ?? null;
-    patch.transferred_at = now;
-  }
-
-  const { error: uErr } = await client
-    .from('stock_documents')
-    .update(patch)
-    .eq('id', documentId);
-
-  if (uErr) {
+  const statusResult = await updateWorkflowStatus(
+    documentId,
+    docType === 'IN' ? 'received' : 'transferred',
+    createdBy ?? ''
+  );
+  if (!statusResult.ok) {
     return {
       ok: false,
       error:
-        `Đã ghi ${ledgerIds.length} dòng ledger nhưng update doc lỗi: ${uErr.message}. ` +
+        `Đã ghi ${ledgerIds.length} dòng ledger nhưng update doc lỗi: ${statusResult.error}. ` +
         `Cần rollback thủ công cho doc ${doc.id}.`,
     };
   }

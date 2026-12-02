@@ -330,7 +330,7 @@ export function CategoryTypeManagement() {
         {/* FORM NHẬP LIỆU - CỐ ĐỊNH VỊ TRÍ */}
         <div className="xl:col-span-1 space-y-4">
           <div className="sticky top-6">
-            <Card className="rounded-xl border border-slate-100 shadow-sm bg-white">
+            <Card className="app-glass-card app-form-surface rounded-xl border border-slate-100 shadow-sm bg-white">
               <CardHeader className="pb-4 pt-5 px-5">
                 <CardTitle className="text-lg font-bold text-slate-800">
                   {editingId ? 'Sửa chủng loại' : 'Thêm chủng loại'}
@@ -339,52 +339,52 @@ export function CategoryTypeManagement() {
               <CardContent className="px-5 pb-5 pt-0">
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="space-y-1.5">
-                    <Label className="text-sm font-medium text-slate-700">Mã loại</Label>
+                    <Label className="text-sm font-semibold text-slate-800">Mã loại</Label>
                     <Input
                       value={editingId ? formData.maLoai : ""}
                       disabled
                       placeholder="Tự động tạo"
-                      className="bg-slate-50 text-slate-500"
+                      className="bg-slate-50 text-slate-700 placeholder:text-slate-500 disabled:opacity-100"
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-sm font-medium text-slate-700">Tên loại <span className="text-red-500">*</span></Label>
+                    <Label className="text-sm font-semibold text-slate-800">Tên loại <span className="text-red-600">*</span></Label>
                     <Input
                       value={formData.tenLoai}
                       onChange={(e) => setFormData({ ...formData, tenLoai: e.target.value })}
                       placeholder="Nhập tên loại"
-                      className="border-slate-200"
+                      className="border-slate-200 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                       disabled={!canEditOrDelete}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-sm font-medium text-slate-700">Đơn vị</Label>
+                    <Label className="text-sm font-semibold text-slate-800">Đơn vị</Label>
                     <Input
                       value={formData.donVi}
                       onChange={(e) => setFormData({ ...formData, donVi: e.target.value })}
                       placeholder="VD: Cái, Kg, m, Lít..."
-                      className="border-slate-200"
+                      className="border-slate-200 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                       disabled={!canEditOrDelete}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-sm font-medium text-slate-700">Giá</Label>
+                    <Label className="text-sm font-semibold text-slate-800">Giá</Label>
                     <Input
                       type="number"
                       value={formData.gia}
                       onChange={(e) => setFormData({ ...formData, gia: Number(e.target.value) })}
-                      className="border-slate-200"
+                      className="border-slate-200 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                       disabled={!canEditOrDelete}
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-sm font-medium text-slate-700">Ghi chú</Label>
+                    <Label className="text-sm font-semibold text-slate-800">Ghi chú</Label>
                     <Textarea
                       rows={3}
                       value={formData.ghiChu}
                       onChange={(e) => setFormData({ ...formData, ghiChu: e.target.value })}
                       placeholder="Nhập ghi chú (nếu có)"
-                      className="border-slate-200 resize-none"
+                      className="border-slate-200 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100 resize-none"
                       disabled={!canEditOrDelete}
                     />
                   </div>
@@ -392,7 +392,7 @@ export function CategoryTypeManagement() {
                     <Button type="submit" className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg" disabled={!canEditOrDelete}>
                       Lưu
                     </Button>
-                    <Button type="button" variant="outline" onClick={resetForm} className="flex-1 border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50" disabled={!canEditOrDelete}>
+                    <Button type="button" variant="outline" onClick={resetForm} className="flex-1 border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50" disabled={!canEditOrDelete}>
                       Hủy
                     </Button>
                   </div>
@@ -406,7 +406,7 @@ export function CategoryTypeManagement() {
                 <CardTitle className="text-base font-bold text-slate-800">Import Excel</CardTitle>
               </CardHeader>
               <CardContent className="px-5 pb-5 pt-1 space-y-3">
-                <p className="text-xs text-slate-400 leading-relaxed">
+                <p className="text-sm text-slate-700 leading-relaxed">
                   File Excel gồm các cột: Tên loại, Đơn vị, Giá, Ghi chú
                 </p>
                 <input
@@ -424,8 +424,8 @@ export function CategoryTypeManagement() {
                 >
                   <div className="flex flex-col items-center gap-2 text-slate-500">
                     <Upload className="w-5 h-5 text-slate-400" />
-                    <span className="text-sm font-medium text-slate-600">Chọn file Excel</span>
-                    <span className="text-[10px] text-slate-400">(.xlsx, .xls)</span>
+                    <span className="text-sm font-semibold text-slate-700">Chọn file Excel</span>
+                    <span className="text-xs text-slate-600">(.xlsx, .xls)</span>
                   </div>
                 </Button>
               </CardContent>
@@ -448,7 +448,7 @@ export function CategoryTypeManagement() {
                   <div className="relative flex-1 sm:flex-initial">
                     <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <Input
-                      className="pl-9 w-full sm:w-64 border-slate-200 placeholder:text-slate-400 h-9 rounded-lg"
+                      className="pl-9 w-full sm:w-64 border-slate-200 placeholder:text-slate-500 h-9 rounded-lg"
                       placeholder="Tìm kiếm..."
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}

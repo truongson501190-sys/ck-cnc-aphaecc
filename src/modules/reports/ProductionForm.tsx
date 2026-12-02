@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Suspense, useCallback, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Label } from '@/components/ui/label';
@@ -324,45 +325,6 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
     }
   }, []);
 
-  const getCategoriesFromLocalStorage = useCallback(() => {
-    const localKeys = ['categoryTypes', 'categories'];
-
-    for (const key of localKeys) {
-      try {
-        const stored = localStorage.getItem(key);
-        if (!stored) continue;
-
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      } catch (err) {
-        console.warn(`Cannot parse ${key} from localStorage`, err);
-      }
-    }
-
-    return [];
-  }, []);
-
-  const buildFallbackCategories = useCallback(() => {
-    if (masterData.tools.length > 0) {
-      return masterData.tools.map((tool: any) => ({
-        id: tool.id || crypto.randomUUID(),
-        maLoai: tool.id || '',
-        tenLoai: tool.name || '',
-        donVi: tool.unit || 'cái',
-        gia: 0,
-        createdAt: new Date().toISOString(),
-      }));
-    }
-
-    return [
-      { id: '1', maLoai: 'DAO001', tenLoai: 'Dao phay mặt đầu', donVi: 'cái', gia: 500000, createdAt: new Date().toISOString() },
-      { id: '2', maLoai: 'DAO002', tenLoai: 'Dao phay ngón', donVi: 'cái', gia: 450000, createdAt: new Date().toISOString() },
-      { id: '3', maLoai: 'DAO003', tenLoai: 'Mũi khoan', donVi: 'cái', gia: 300000, createdAt: new Date().toISOString() },
-    ];
-  }, [masterData.tools]);
-
   const loadCategoriesFromSupabase = useCallback(async () => {
     let categoriesData: any[] = [];
 
@@ -378,14 +340,6 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
       console.error('Error loading categories:', error);
     }
 
-    if (categoriesData.length === 0) {
-      categoriesData = getCategoriesFromLocalStorage();
-    }
-
-    if (categoriesData.length === 0) {
-      categoriesData = buildFallbackCategories();
-    }
-
     const formattedCategories: CategoryType[] = categoriesData
       .map((c: any) => ({
         id: c.id || c.maLoai || c.ma_loai || crypto.randomUUID(),
@@ -398,7 +352,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
       .filter((cat) => !!cat.tenLoai);
 
     setCategoryTypes(formattedCategories);
-  }, [buildFallbackCategories, getCategoriesFromLocalStorage]);
+  }, []);
 
   const loadEmployees = useCallback(async () => {
     try {
@@ -705,6 +659,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="flex justify-end"><DialogHomeButton /></div>
           {/* Thông tin cơ bản */}
           <Card className="border-slate-200 shadow-sm">
             <CardHeader className="border-b border-slate-100 bg-slate-50/50">
@@ -1116,6 +1071,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
         {/* QR Scanner Dialog */}
         <Dialog open={scannerOpen} onOpenChange={setScannerOpen}>
           <DialogContent className="max-w-md">
+            <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
             <DialogHeader>
               <DialogTitle>Quét mã QR máy</DialogTitle>
             </DialogHeader>

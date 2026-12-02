@@ -29,8 +29,8 @@ const NhapKho = lazy(() => import('@/modules/warehouse').then(m => ({ default: m
 const XuatKho = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.XuatKho })));
 const ChuyenKho = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.ChuyenKho })));
 const XuatDau = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.XuatDau })));
-const InventoryCount = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.InventoryCount })));
-const StockCard = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.StockCard })));
+const InventoryCount = lazy(() => import('@/pages/InventoryCount'));
+const StockCard = lazy(() => import('@/pages/StockCard'));
 const TransactionHistory = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.TransactionHistory })));
 const WarehouseReport = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.WarehouseReport })));
 const InventoryValuationReport = lazy(() => import('@/modules/warehouse/pages/InventoryValuationReport'));
@@ -47,7 +47,7 @@ const CostBreakdown = lazy(() => import('@/modules/reports/machining').then(m =>
 const DashboardSummary = lazy(() => import('@/modules/reports').then(m => ({ default: m.DashboardSummary })));
 const InventoryPage = lazy(() => import('@/modules/reports').then(m => ({ default: m.InventoryPage })));
 const ProductionReportPage = lazy(() => import('@/modules/reports').then(m => ({ default: m.ProductionReportPage })));
-const MaintenanceReport = lazy(() => import('@/modules/reports').then(m => ({ default: m.MaintenanceReport })));
+const MaintenanceReport = lazy(() => import('@/modules/reports/pages/MaintenanceReportSupabase'));
 const QcReportPage = lazy(() => import('@/modules/reports').then(m => ({ default: m.QcReportPage })));
 const MachinePerformancePage = lazy(() => import('@/modules/reports').then(m => ({ default: m.MachinePerformancePage })));
 const PendingApprovalList = lazy(() => import('@/modules/reports').then(m => ({ default: m.PendingApprovalList })));
@@ -112,7 +112,7 @@ const App: React.FC = () => {
             }}
           />
           <AuthProvider>
-            <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900 dark:bg-gray-900 dark:text-gray-100">
+            <div className="min-h-screen overflow-x-hidden bg-transparent text-slate-900 dark:text-gray-100">
               <ErpBootstrap />
               <Router>
                 <Suspense fallback={<LoadingSpinner fullScreen />}>
@@ -354,10 +354,7 @@ const App: React.FC = () => {
                         path={ERP_ROUTE.reports.maintenance}
                         element={
                           <ProtectedRoute requiredModule="bao_cao_bao_tri">
-                            <PlaceholderPage
-                              title="Báo cáo bảo trì"
-                              description="Thống kê bảo trì, MTBF và chi phí phụ tùng (tổng hợp từ nhật ký bảo trì)."
-                            />
+                            <MaintenanceReport />
                           </ProtectedRoute>
                         }
                       />

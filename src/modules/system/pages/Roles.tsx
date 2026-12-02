@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -61,12 +62,6 @@ const isSchemaError = (error: any): boolean => {
   );
 };
 
-const savePermissionsLocal = (msnv: string, permissions: Record<string, PermissionLevel>) => {
-  const serialized = JSON.stringify(permissions);
-  localStorage.setItem(getUserPermissionsStorageKey(msnv), serialized);
-  localStorage.setItem(getLegacyWmsUserPermissionsStorageKey(msnv), serialized);
-};
-
 export function Roles() {
   // ✅ KIỂM TRA AN TOÀN - TRÁNH LỖI useAuth OUTSIDE PROVIDER
   let user = null;
@@ -90,7 +85,7 @@ export function Roles() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const hasSupabaseConfig = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
-  const [useFallback, setUseFallback] = useState<boolean>(!hasSupabaseConfig);
+  const useFallback = false;
   const [schemaError, setSchemaError] = useState<string>('');
 
   // Nếu lỗi auth, hiển thị loading
@@ -136,48 +131,17 @@ export function Roles() {
     async (msnv: string) => {
       if (!msnv) return;
       try {
-        if (useFallback) {
-          const storedPerms =
-            localStorage.getItem(getUserPermissionsStorageKey(msnv)) ||
-            localStorage.getItem(getLegacyWmsUserPermissionsStorageKey(msnv));
-          if (storedPerms) {
-            try {
-              setUserPermissions(coercePermissionsToLevels(JSON.parse(storedPerms)));
-            } catch {
-              setUserPermissions({ ...INITIAL_PERMISSIONS });
-            }
-          } else {
-            setUserPermissions({ ...INITIAL_PERMISSIONS });
-          }
-        } else {
-          // ✅ Lấy permissions từ database
-          const perms = await PermissionService.getByMsnv(msnv);
-          const permMap = permissionsToLevels(perms);
-          setUserPermissions(permMap);
-          setSchemaError('');
-        }
+        const perms = await PermissionService.getByMsnv(msnv);
+        const permMap = permissionsToLevels(perms);
+        setUserPermissions(permMap);
+        setSchemaError('');
       } catch (error: any) {
         console.error('Error loading permissions:', error);
         if (error?.code && isSchemaError(error)) {
           setSchemaError(`Bảng 'user_permissions' không tồn tại. Vui lòng tạo bảng theo migration.`);
-          setUseFallback(true);
         }
-        const storedPerms =
-          localStorage.getItem(getUserPermissionsStorageKey(msnv)) ||
-          localStorage.getItem(getLegacyWmsUserPermissionsStorageKey(msnv));
-        if (storedPerms) {
-          try {
-            setUserPermissions(coercePermissionsToLevels(JSON.parse(storedPerms)));
-          } catch {
-            setUserPermissions({ ...INITIAL_PERMISSIONS });
-          }
-        } else {
-          setUserPermissions({ ...INITIAL_PERMISSIONS });
-        }
-        if (!useFallback && !isSchemaError(error)) {
-          setUseFallback(true);
-          toast.warning('Không thể kết nối database, chuyển sang chế độ offline.');
-        }
+        setUserPermissions({ ...INITIAL_PERMISSIONS });
+        toast.error(error instanceof Error ? error.message : 'Không thể tải quyền nhân viên');
       }
     },
     [useFallback]
@@ -201,66 +165,33 @@ export function Roles() {
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      if (useFallback) {
-        const storedUsers = localStorage.getItem('wms_users');
-        if (storedUsers) {
-          const parsedUsers = JSON.parse(storedUsers);
-          const nonAdminUsers: EmployeeProfile[] = parsedUsers
-            .filter((u: any) => u.msnv !== '1118')
-            .map((u: any) => ({
-              msnv: u.msnv,
-              hoTen: u.fullName || u.hoTen || u.full_name || '',
-              department: u.department || '',
-              roleGroup: u.position || u.roleGroup || 'User',
-            }));
-          const defaultMsnv = initializeUserList(nonAdminUsers);
-          if (defaultMsnv) await loadUserPermissions(defaultMsnv);
-        }
-      } else {
-        const { data: employees, error } = await supabase
+      const { data: employees, error } = await supabase
           .from('employees')
           .select('msnv, ho_ten, department, position')
           .order('msnv', { ascending: true });
 
-        if (error) {
-          if (isSchemaError(error)) {
-            setSchemaError(`Bảng 'employees' chưa được tạo. Vui lòng chạy migration tạo bảng employees.`);
-            setUseFallback(true);
-            const storedUsers = localStorage.getItem('wms_users');
-            if (storedUsers) {
-              const parsedUsers = JSON.parse(storedUsers);
-              const nonAdminUsers = parsedUsers.filter((u: any) => u.msnv !== '1118').map((u: any) => ({
-                msnv: u.msnv,
-                hoTen: u.fullName || u.hoTen || u.full_name || '',
-                department: u.department || '',
-                roleGroup: u.position || u.roleGroup || 'User',
-              }));
-              initializeUserList(nonAdminUsers);
-              if (nonAdminUsers.length > 0) await loadUserPermissions(nonAdminUsers[0].msnv);
-            }
-          }
-          throw error;
+      if (error) {
+        if (isSchemaError(error)) {
+          setSchemaError(`Bảng 'employees' chưa được tạo. Vui lòng chạy migration tạo bảng employees.`);
         }
-
-        const nonAdminUsers: EmployeeProfile[] = (employees as any[])
-          .filter(emp => emp.msnv !== '1118')
-          .map(emp => ({
-            msnv: emp.msnv,
-            hoTen: emp.ho_ten || emp.hoTen || '',
-            department: emp.department || '',
-            roleGroup: emp.position || 'User',
-          }));
-
-        const defaultMsnv = initializeUserList(nonAdminUsers);
-        if (defaultMsnv) await loadUserPermissions(defaultMsnv);
-        setSchemaError('');
+        throw error;
       }
+
+      const nonAdminUsers: EmployeeProfile[] = (employees as any[])
+        .filter(emp => emp.msnv !== '1118')
+        .map(emp => ({
+          msnv: emp.msnv,
+          hoTen: emp.ho_ten || emp.hoTen || '',
+          department: emp.department || '',
+          roleGroup: emp.position || 'User',
+        }));
+
+      const defaultMsnv = initializeUserList(nonAdminUsers);
+      if (defaultMsnv) await loadUserPermissions(defaultMsnv);
+      setSchemaError('');
     } catch (error: any) {
       console.error('Error loading data:', error);
-      if (!useFallback && !isSchemaError(error)) {
-        setUseFallback(true);
-        toast.warning('Không thể kết nối server. Dùng dữ liệu offline.');
-      }
+      toast.error(error instanceof Error ? error.message : 'Không thể tải dữ liệu phân quyền');
     } finally {
       setIsLoading(false);
     }
@@ -322,8 +253,6 @@ export function Roles() {
       // PermissionService.saveForMsnv sẽ tự động chuyển đổi sang format database
       await PermissionService.saveForMsnv(selectedUserMsnv, userPermissions);
       
-      // Backup local
-      savePermissionsLocal(selectedUserMsnv, userPermissions);
       toast.success(`Lưu ma trận quyền thành công cho ${currentUser?.hoTen || selectedUserMsnv}`);
       
       // ✅ Nếu đang sửa chính user đăng nhập → refresh context
@@ -339,13 +268,9 @@ export function Roles() {
         toast.error(`Nhân viên ${selectedUserMsnv} không tồn tại. Vui lòng tạo nhân viên trước khi phân quyền.`);
       } else if (error?.message?.includes('406') || error?.status === 406) {
         toast.error(`Nhân viên ${selectedUserMsnv} không tồn tại trong database. Vui lòng tạo nhân viên trước.`);
-      } else if (!useFallback) {
-        setUserPermissions(previousPermissions);
-        savePermissionsLocal(selectedUserMsnv, previousPermissions);
-        toast.error(error.message || 'Lưu thất bại');
       } else {
-        savePermissionsLocal(selectedUserMsnv, userPermissions);
-        toast.success('Đã lưu vào bộ nhớ cục bộ (offline).');
+        setUserPermissions(previousPermissions);
+        toast.error(error.message || 'Lưu thất bại');
       }
     } finally {
       setIsSaving(false);
@@ -356,7 +281,7 @@ export function Roles() {
   return (
     <div className="w-full space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="app-page-header flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900 flex items-center gap-2 tracking-tight">
             <Shield className="w-5 h-5 text-indigo-600" /> Phân quyền hệ thống
@@ -364,11 +289,6 @@ export function Roles() {
           <p className="text-xs text-slate-500 mt-0.5">
             Phân định chi tiết giữa quyền Chỉ xem (Read-only) và quyền Chỉnh sửa (Write) cho từng phân hệ.
           </p>
-          {useFallback && (
-            <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3" /> Đang sử dụng chế độ offline (localStorage)
-            </p>
-          )}
           {schemaError && (
             <div className="mt-2 flex items-start gap-1.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md p-2">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -377,6 +297,7 @@ export function Roles() {
           )}
         </div>
         <div className="flex items-center gap-2 self-end md:self-auto">
+          <HomeButton />
           <Button
             variant="outline"
             size="sm"

@@ -311,35 +311,44 @@ export function WarehouseManagement() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         {/* FORM */}
-        <Card className="xl:col-span-1">
+        <Card className="app-glass-card app-form-surface xl:col-span-1">
           <CardHeader>
             <CardTitle>{editingId ? 'Chỉnh sửa kho' : 'Thêm kho mới'}</CardTitle>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <Label>Mã kho</Label>
+                <Label htmlFor="warehouse-code" className="text-sm font-semibold text-slate-800">Mã kho</Label>
                 <Input
+                  id="warehouse-code"
                   value={editingId ? formData.maKho : (warehouses.length > 0 ? `KHO${String(warehouses.length + 1).padStart(3, '0')}` : 'KHO001')}
                   disabled
+                  className="bg-slate-100 text-slate-700 disabled:opacity-100"
                 />
               </div>
               <div>
-                <Label>Tên kho</Label>
+                <Label htmlFor="warehouse-name" className="text-sm font-semibold text-slate-800">
+                  Tên kho <span className="text-red-600">*</span>
+                </Label>
                 <Input
+                  id="warehouse-name"
                   value={formData.tenKho}
                   onChange={(e) => setFormData({ ...formData, tenKho: e.target.value })}
                   placeholder="Nhập tên kho"
+                  className="text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                   disabled={!canEditOrDelete}
+                  required
                 />
               </div>
               <div>
-                <Label>Ghi chú</Label>
+                <Label htmlFor="warehouse-note" className="text-sm font-semibold text-slate-800">Ghi chú</Label>
                 <Textarea
+                  id="warehouse-note"
                   rows={3}
                   value={formData.ghiChu}
                   onChange={(e) => setFormData({ ...formData, ghiChu: e.target.value })}
                   placeholder="Ghi chú..."
+                  className="text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                   disabled={!canEditOrDelete}
                 />
               </div>
@@ -374,10 +383,10 @@ export function WarehouseManagement() {
         </Card>
 
         {/* TABLE */}
-        <Card className="xl:col-span-2">
+        <Card className="app-glass-card xl:col-span-2">
           <CardHeader className="space-y-4">
             <div className="flex items-center justify-between">
-              <CardTitle>Danh sách kho</CardTitle>
+              <CardTitle className="text-slate-900">Danh sách kho</CardTitle>
               {selectedIds.length > 0 && canEditOrDelete && (
                 <Button variant="destructive" size="sm" onClick={handleDeleteSelected} disabled={isDeleting || !canEditOrDelete}>
                   <Trash2 className="w-4 h-4 mr-2" />
@@ -386,9 +395,9 @@ export function WarehouseManagement() {
               )}
             </div>
             <div className="relative">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
               <Input
-                className="pl-10"
+                className="pl-10 bg-white/90 text-slate-900 placeholder:text-slate-500"
                 placeholder="Tìm kiếm kho..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -400,25 +409,25 @@ export function WarehouseManagement() {
               <div className="py-10 text-center text-muted-foreground">Không có dữ liệu kho</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-b">
+                <table className="w-full text-sm text-slate-900">
+                  <thead className="border-b border-slate-200 text-slate-800">
                     <tr>
-                      <th className="w-[40px] py-3">
+                      <th className="w-[40px] py-3 font-semibold">
                         <Checkbox
                           checked={selectedIds.length === filteredWarehouses.length && filteredWarehouses.length > 0}
                           onCheckedChange={toggleSelectAll}
                           className="h-4 w-4 transform scale-50 rounded-sm border-slate-900 data-[state=checked]:bg-blue-600"
                         />
                       </th>
-                      <th className="text-left py-3">Mã kho</th>
-                      <th className="text-left py-3">Tên kho</th>
-                      <th className="text-left py-3">Ghi chú</th>
-                      <th className="text-right py-3">Thao tác</th>
+                      <th className="text-left py-3 font-semibold">Mã kho</th>
+                      <th className="text-left py-3 font-semibold">Tên kho</th>
+                      <th className="text-left py-3 font-semibold">Ghi chú</th>
+                      <th className="text-right py-3 font-semibold">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredWarehouses.map((warehouse) => (
-                      <tr key={warehouse.id} className="border-b hover:bg-slate-50">
+                      <tr key={warehouse.id} className="border-b border-slate-200 hover:bg-slate-100/70">
                         <td className="py-3 text-center">
                           <Checkbox
                             checked={selectedIds.includes(warehouse.id)}
@@ -430,7 +439,7 @@ export function WarehouseManagement() {
                           <Badge variant="outline">{warehouse.maKho}</Badge>
                         </td>
                         <td className="py-3 font-medium">{warehouse.tenKho}</td>
-                        <td className="py-3 text-muted-foreground">{warehouse.ghiChu || '-'}</td>
+                        <td className="py-3 text-slate-700">{warehouse.ghiChu || '-'}</td>
                         <td className="py-3">
                           <div className="flex justify-end gap-2">
                             <Button size="icon" variant="ghost" onClick={() => handleEdit(warehouse)} disabled={!canEditOrDelete}>

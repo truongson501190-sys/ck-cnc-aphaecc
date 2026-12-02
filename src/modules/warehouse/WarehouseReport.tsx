@@ -1,6 +1,5 @@
 // src/modules/reports/warehouse/WarehouseReport.tsx
-import { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Fragment, useState, useMemo, useEffect } from 'react';
 import { toast } from 'sonner';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,18 +8,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Filter, ArrowLeft, Loader2, RefreshCw, FileSpreadsheet, Eye, ChevronDown, ChevronUp, Calendar, Package, TrendingUp } from 'lucide-react';
+import { Filter, Loader2, RefreshCw, FileSpreadsheet, Eye, ChevronDown, ChevronUp, Calendar, Package, TrendingUp } from 'lucide-react';
 import { ReportTable, Column } from '@/components/ReportTable';
 import { Badge } from '@/components/ui/badge';
 import * as XLSX from 'xlsx';
-
-// Key lưu trữ
-const STORAGE_KEYS = {
-  imports: 'warehouseImports',
-  exports: 'warehouseExports',
-  transfers: 'warehouseTransfers',
-  consumables: 'consumableExports',
-};
+import { listDocuments, type StockDocumentLineRow } from '@/api/stockDocument';
+import HomeButton from '@/components/HomeButton';
 
 // Helper function
 const movementTypeLabel = (type: string) => {
@@ -29,6 +22,8 @@ const movementTypeLabel = (type: string) => {
     export: '📤 Xuất kho',
     transfer: '🔄 Chuyển kho',
     oil_export: '🔧 Xuất vật tư',
+    adjustment: '🧮 Điều chỉnh tồn',
+    inventory: '📋 Kiểm kê',
   };
   return map[type] || type;
 };
@@ -40,15 +35,15 @@ const getStatusBadge = (status: string) => {
     transferred: { label: 'Đã xuất', className: 'bg-indigo-100 text-indigo-800' },
     received: { label: 'Đã nhận', className: 'bg-green-100 text-green-800' },
     rejected: { label: 'Từ chối', className: 'bg-red-100 text-red-800' },
+    posted: { label: 'Đã ghi sổ', className: 'bg-green-100 text-green-800' },
   };
   return statusMap[status] || { label: status || 'Không xác định', className: 'bg-gray-100 text-gray-800' };
 };
 
 // Màu cho biểu đồ
-const COLORS = ['#22c55e', '#ef4444', '#3b82f6', '#8b5cf6'];
+const COLORS = ['#22c55e', '#ef4444', '#3b82f6', '#8b5cf6', '#f59e0b', '#06b6d4'];
 
 export function WarehouseReport() {
-  const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
   const [dateFilter, setDateFilter] = useState({
     startDate: '',
@@ -59,127 +54,51 @@ export function WarehouseReport() {
   const [movements, setMovements] = useState<any[]>([]);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
 
-  // Hàm lấy dữ liệu từ localStorage
-  const loadData = () => {
+  const loadData = async () => {
     setIsLoading(true);
     try {
-      const imports = JSON.parse(localStorage.getItem(STORAGE_KEYS.imports) || '[]');
-      const exports = JSON.parse(localStorage.getItem(STORAGE_KEYS.exports) || '[]');
-      const transfers = JSON.parse(localStorage.getItem(STORAGE_KEYS.transfers) || '[]');
-      const consumables = JSON.parse(localStorage.getItem(STORAGE_KEYS.consumables) || '[]');
-
+      const result = await listDocuments();
+      if (!result.ok) throw new Error(result.error);
+      const typeMap: Record<string, string> = {
+        IN: 'import',
+        OUT: 'export',
+        TRANSFER: 'transfer',
+        OIL_OUT: 'oil_export',
+        ADJUSTMENT: 'adjustment',
+        INVENTORY: 'inventory',
+      };
       const allMovements: any[] = [];
 
-      // Xử lý nhập kho
-      imports.forEach((imp: any) => {
-        if (imp.items && Array.isArray(imp.items)) {
-          const totalItems = imp.items.reduce((sum: number, item: any) => sum + (item.soLuong || item.quantity || 0), 0);
-          allMovements.push({
-            id: imp.soPhieu,
-            type: 'import',
-            soPhieu: imp.soPhieu,
-            ngay: imp.ngayNhap || imp.createdAt?.slice(0, 10) || '',
-            kho: imp.khoNhap || 'Kho chính',
-            nguoi: imp.nguoiNhap || 'Admin',
-            nhaCungCap: imp.nhaCungCap || '---',
-            ghiChu: imp.ghiChu || '---',
-            tongTien: imp.tongTien || 0,
-            totalItems: totalItems,
-            status: imp.status || 'approved',
-            items: imp.items.map((item: any) => ({
-              ten: item.tenChungLoai || item.itemName || 'Unknown',
-              soLuong: item.soLuong || item.quantity || 0,
-              donVi: item.donVi || item.unit || '',
-              donGia: item.donGia || item.price || 0,
-              thanhTien: (item.soLuong || item.quantity || 0) * (item.donGia || item.price || 0),
-              jobNo: item.jobNo || '',
-            })),
-          });
-        }
-      });
+      for (const doc of result.data) {
+        const type = typeMap[doc.document_type];
+        if (!type) continue;
 
-      // Xử lý xuất kho
-      exports.forEach((exp: any) => {
-        if (exp.items && Array.isArray(exp.items)) {
-          const totalItems = exp.items.reduce((sum: number, item: any) => sum + (item.soLuong || item.quantity || 0), 0);
-          allMovements.push({
-            id: exp.soPhieu,
-            type: 'export',
-            soPhieu: exp.soPhieu,
-            ngay: exp.ngayXuat || exp.createdAt?.slice(0, 10) || '',
-            kho: exp.khoXuat || 'Kho chính',
-            nguoi: exp.nguoiXuat || 'Admin',
-            nguoiNhan: exp.nguoiNhan || '',
-            duAn: exp.duAn || '',
-            ghiChu: exp.ghiChu || '---',
-            tongTien: exp.tongTien || 0,
-            totalItems: totalItems,
-            status: exp.status || 'approved',
-            items: exp.items.map((item: any) => ({
-              ten: item.tenChungLoai || item.itemName || 'Unknown',
-              soLuong: item.soLuong || item.quantity || 0,
-              donVi: item.donVi || item.unit || '',
-              donGia: item.donGia || item.price || 0,
-              thanhTien: (item.soLuong || item.quantity || 0) * (item.donGia || item.price || 0),
-              jobNo: item.jobNo || '',
-            })),
-          });
-        }
-      });
+        const itemRows = ((doc.lines ?? []) as StockDocumentLineRow[]).map(line => ({
+          ten: line.product_id || 'Không rõ vật tư',
+          soLuong: Number(line.quantity) || 0,
+          donVi: line.unit || '',
+          donGia: Number(line.unit_cost) || 0,
+          thanhTien: Number(line.total_value) || 0,
+          jobNo: line.project_id || '',
+        }));
+        const totalItems = itemRows.reduce((sum: number, item) => sum + item.soLuong, 0);
 
-      // Xử lý chuyển kho
-      transfers.forEach((t: any) => {
-        if (t.items && Array.isArray(t.items)) {
-          const totalItems = t.items.reduce((sum: number, item: any) => sum + (item.soLuong || 0), 0);
-          allMovements.push({
-            id: t.soPhieu,
-            type: 'transfer',
-            soPhieu: t.soPhieu,
-            ngay: t.ngayChuyen || t.createdAt?.slice(0, 10) || '',
-            kho: `${t.khoXuat || 'Kho xuất'} → ${t.khoNhap || 'Kho nhập'}`,
-            nguoi: t.nguoiThucHien || 'Admin',
-            duAn: t.duAn || '',
-            ghiChu: t.ghiChu || '---',
-            tongTien: 0,
-            totalItems: totalItems,
-            status: t.status || 'approved',
-            items: t.items.map((item: any) => ({
-              ten: item.tenChungLoai || 'Unknown',
-              soLuong: item.soLuong || 0,
-              donVi: item.donVi || '',
-              donGia: 0,
-              thanhTien: 0,
-            })),
-          });
-        }
-      });
-
-      // Xử lý xuất vật tư tiêu hao
-      consumables.forEach((c: any) => {
-        if (c.items && Array.isArray(c.items)) {
-          const totalItems = c.items.reduce((sum: number, item: any) => sum + (item.quantity || item.soLuong || 0), 0);
-          allMovements.push({
-            id: c.soPhieu,
-            type: 'oil_export',
-            soPhieu: c.soPhieu,
-            ngay: c.ngayXuat || c.createdAt?.slice(0, 10) || '',
-            kho: c.mayMoc || 'Máy móc',
-            nguoi: c.nguoiNhan || '',
-            lyDo: c.lyDo || '',
-            ghiChu: c.ghiChu || '---',
-            tongTien: c.totalValue || 0,
-            totalItems: totalItems,
-            status: c.status || 'approved',
-            items: c.items.map((item: any) => ({
-              ten: item.itemName || item.tenChungLoai || 'Unknown',
-              soLuong: item.quantity || item.soLuong || 0,
-              donVi: item.unit || '',
-              donGia: item.price || item.donGia || 0,
-              thanhTien: (item.quantity || item.soLuong || 0) * (item.price || item.donGia || 0),
-            })),
-          });
-        }
-      });
+        allMovements.push({
+          id: doc.id,
+          type,
+          soPhieu: doc.reference_number,
+          ngay: doc.transaction_date || doc.created_at.slice(0, 10),
+          kho: type === 'transfer'
+            ? `${doc.from_warehouse_id || 'Kho xuất'} → ${doc.to_warehouse_id || 'Kho nhập'}`
+            : doc.warehouse_id || '---',
+          nguoi: doc.created_by || '---',
+          ghiChu: doc.notes || '---',
+          tongTien: Number(doc.total_value) || 0,
+          totalItems,
+          status: doc.workflow_status || doc.status || 'Không xác định',
+          items: itemRows,
+        });
+      }
 
       // Sắp xếp theo ngày mới nhất
       allMovements.sort((a, b) => (b.ngay || '').localeCompare(a.ngay || ''));
@@ -187,7 +106,7 @@ export function WarehouseReport() {
       setMovements(allMovements);
     } catch (error) {
       console.error('Error loading data:', error);
-      toast.error('Lỗi tải dữ liệu báo cáo');
+      toast.error(`Lỗi tải dữ liệu báo cáo: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
     } finally {
       setIsLoading(false);
     }
@@ -256,7 +175,7 @@ export function WarehouseReport() {
 
   // Dữ liệu biểu đồ tròn
   const pieData = useMemo(() => {
-    const types = ['import', 'export', 'transfer', 'oil_export'];
+    const types = ['import', 'export', 'transfer', 'oil_export', 'adjustment', 'inventory'];
     return types.map((type) => {
       const count = filteredMovements.filter((m: any) => m.type === type).length;
       const value = filteredMovements.filter((m: any) => m.type === type).reduce((sum: number, m: any) => sum + (m.tongTien || 0), 0);
@@ -425,11 +344,9 @@ export function WarehouseReport() {
   return (
     <div className="p-4 md:p-6 space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center gap-3">
+      <div className="app-page-header flex flex-col md:flex-row md:items-center gap-3">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" onClick={() => navigate('/')} className="h-8 w-8">
-            <ArrowLeft className="w-4 h-4" />
-          </Button>
+          <HomeButton />
           <div>
             <h1 className="text-xl font-bold">📊 Báo cáo kho</h1>
             <p className="text-xs text-gray-500">
@@ -514,6 +431,8 @@ export function WarehouseReport() {
                   <SelectItem value="export">📤 Xuất kho</SelectItem>
                   <SelectItem value="transfer">🔄 Chuyển kho</SelectItem>
                   <SelectItem value="oil_export">🔧 Xuất vật tư</SelectItem>
+                  <SelectItem value="adjustment">🧮 Điều chỉnh tồn</SelectItem>
+                  <SelectItem value="inventory">📋 Kiểm kê</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -586,7 +505,7 @@ export function WarehouseReport() {
                       </tr>
                     ) : (
                       filteredMovements.map((row) => (
-                        <>
+                        <Fragment key={row.id}>
                           <tr key={row.id} className="border-b hover:bg-gray-50">
                             <td className="px-2 py-1.5">
                               <Button
@@ -632,7 +551,7 @@ export function WarehouseReport() {
                               </td>
                             </tr>
                           )}
-                        </>
+                        </Fragment>
                       ))
                     )}
                   </tbody>

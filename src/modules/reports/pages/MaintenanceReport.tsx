@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -64,6 +65,7 @@ export default function MaintenanceReport() {
       {/* Modal Đầy đủ mục như hình ảnh */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle>Thêm báo cáo bảo trì mới</DialogTitle>
           </DialogHeader>

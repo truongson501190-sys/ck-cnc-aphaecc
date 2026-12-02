@@ -66,14 +66,18 @@ class MetricsCollector:
 
     def timer_context(self, name: str, labels: Optional[Dict] = None):
         """Context manager cho timer."""
+        collector = self
+
         class TimerContext:
             def __enter__(self):
-                self._key = self._make_key(name, labels)
+                self._key = collector._make_key(name, labels)
                 self._start = time.time()
                 return self
+
             def __exit__(self, *args):
                 elapsed = time.time() - self._start
-                self._timers[self._key].append(elapsed)
+                collector._timers[self._key].append(elapsed)
+
         return TimerContext()
 
     def _make_key(self, name: str, labels: Optional[Dict]) -> str:

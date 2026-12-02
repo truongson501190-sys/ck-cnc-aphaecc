@@ -1,0 +1,141 @@
+import { getSupabase } from '@/supabase';
+import type { ExtendedPlanEntry, MachineDowntime } from '@/features/production-plan/domain/types';
+
+function planToDb(entry: ExtendedPlanEntry) {
+  return {
+    id: entry.id,
+    plan_date: entry.startDate || null,
+    machine: entry.machine || null,
+    category: entry.project || null,
+    part_no: entry.drawingNo || entry.jobNo || null,
+    part_name: entry.description || null,
+    shift_key: entry.shift || null,
+    planned_qty: Number(entry.qty) || 0,
+    actual_qty: Number(entry.qtyCompleted) || 0,
+    status: entry.status || 'planned',
+    notes: entry.note || null,
+    raw_data: entry,
+  };
+}
+
+function rowToPlan(row: any): ExtendedPlanEntry | null {
+  const raw = row?.raw_data && typeof row.raw_data === 'object' ? row.raw_data : {};
+  if (!raw.id && !row.id) return null;
+
+  return {
+    ...raw,
+    id: raw.id || row.id,
+    jobNo: raw.jobNo || row.part_no || '',
+    project: raw.project || row.category || '',
+    machine: raw.machine || row.machine || '',
+    drawingNo: raw.drawingNo || row.part_no || '',
+    description: raw.description || row.part_name || '',
+    startDate: raw.startDate || row.plan_date || '',
+    finishDate: raw.finishDate || '',
+    qty: Number(raw.qty ?? row.planned_qty ?? 0),
+    qtyCompleted: Number(raw.qtyCompleted ?? row.actual_qty ?? 0),
+    remaining: Number(raw.remaining ?? (Number(raw.qty ?? row.planned_qty ?? 0) - Number(raw.qtyCompleted ?? row.actual_qty ?? 0))),
+    hours: Number(raw.hours ?? 0),
+    totalHours: Number(raw.totalHours ?? 0),
+    shift: raw.shift || row.shift_key || '',
+    days: Number(raw.days ?? 0),
+    progress: Number(raw.progress ?? 0),
+    status: raw.status || row.status || 'planned',
+    note: raw.note || row.notes || '',
+  };
+}
+
+export async function loadProductionPlans(): Promise<ExtendedPlanEntry[]> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
+
+  const { data, error } = await client
+    .from('production_plans')
+    .select('*')
+    .order('plan_date', { ascending: true });
+  if (error) throw error;
+
+  return (data || []).map((row: any) => rowToPlan(row)).filter((item: ExtendedPlanEntry | null): item is ExtendedPlanEntry => item !== null);
+}
+
+export async function saveProductionPlans(entries: ExtendedPlanEntry[]): Promise<void> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
+
+  const { data: existing, error: loadError } = await client
+    .from('production_plans')
+    .select('id');
+  if (loadError) throw loadError;
+
+  const payload = entries.map(planToDb);
+  if (payload.length > 0) {
+    const { error } = await client
+      .from('production_plans')
+      .upsert(payload, { onConflict: 'id', ignoreDuplicates: false });
+    if (error) throw error;
+  }
+
+  const kept = new Set(entries.map((entry) => entry.id));
+  const removed = (existing || []).map((row: any) => row.id).filter((id: string) => !kept.has(id));
+  if (removed.length > 0) {
+    const { error } = await client
+      .from('production_plans')
+      .delete()
+      .in('id', removed);
+    if (error) throw error;
+  }
+}
+
+export async function loadMachineDowntime(): Promise<MachineDowntime[]> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
+
+  const { data, error } = await client
+    .from('machine_downtime')
+    .select('*')
+    .order('from_date', { ascending: true });
+  if (error) throw error;
+
+  return (data || []).map((row: any) => ({
+    id: row.id,
+    machine: row.machine || '',
+    startDate: row.from_date || '',
+    endDate: row.to_date || '',
+    note: row.reason || '',
+  }));
+}
+
+export async function saveMachineDowntimeRows(entries: MachineDowntime[]): Promise<void> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
+
+  const { data: existing, error: loadError } = await client
+    .from('machine_downtime')
+    .select('id');
+  if (loadError) throw loadError;
+
+  const payload = entries.map((entry) => ({
+    id: entry.id,
+    machine: entry.machine,
+    from_date: entry.startDate,
+    to_date: entry.endDate,
+    reason: entry.note,
+  }));
+
+  if (payload.length > 0) {
+    const { error } = await client
+      .from('machine_downtime')
+      .upsert(payload, { onConflict: 'id', ignoreDuplicates: false });
+    if (error) throw error;
+  }
+
+  const kept = new Set(entries.map((entry) => entry.id));
+  const removed = (existing || []).map((row: any) => row.id).filter((id: string) => !kept.has(id));
+  if (removed.length > 0) {
+    const { error } = await client
+      .from('machine_downtime')
+      .delete()
+      .in('id', removed);
+    if (error) throw error;
+  }
+}

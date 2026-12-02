@@ -3,8 +3,10 @@ FROM python:3.10-slim
 
 # Cài đặt dependencies hệ thống
 RUN apt-get update && apt-get install -y \
+    curl \
     libgl1-mesa-glx \
     libglib2.0-0 \
+    netcat-openbsd \
     tesseract-ocr \
     tesseract-ocr-vie \
     poppler-utils \
@@ -23,7 +25,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Tạo thư mục cho data và logs
-RUN mkdir -p /app/data /app/logs && chown -R appuser:appuser /app
+RUN mkdir -p /app/data /app/logs \
+    && chown -R appuser:appuser /app \
+    && chmod 755 /app/deployment/entrypoint.sh
 
 # Chuyển sang user không root
 USER appuser
@@ -35,4 +39,4 @@ EXPOSE 8000
 ENTRYPOINT ["/app/deployment/entrypoint.sh"]
 
 # Lệnh mặc định
-CMD ["uvicorn", "backend_ai.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

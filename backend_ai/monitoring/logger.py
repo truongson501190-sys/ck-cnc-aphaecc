@@ -61,37 +61,51 @@ class Logger:
                 ))
             self.logger.addHandler(handler)
 
-    def _log(self, level: str, message: str, extra: Optional[Dict[str, Any]] = None, correlation_id: Optional[str] = None):
+    def _log(
+        self,
+        level: str,
+        message: str,
+        *args,
+        extra: Optional[Dict[str, Any]] = None,
+        correlation_id: Optional[str] = None,
+        exc_info: bool = False,
+    ):
         """Ghi log với extra fields."""
+        if extra is None and len(args) == 1 and isinstance(args[0], dict):
+            extra = args[0]
+            args = ()
+
         if extra is None:
             extra = {}
+
+        log_extra: Dict[str, Any] = {"extra": extra}
         if correlation_id:
-            extra["correlation_id"] = correlation_id
+            log_extra["correlation_id"] = correlation_id
 
         log_method = getattr(self.logger, level.lower())
-        if extra:
-            log_method(message, extra=extra)
-        else:
-            log_method(message)
+        log_method(message, *args, extra=log_extra, exc_info=exc_info)
 
-    def info(self, message: str, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
-        self._log("info", message, extra, correlation_id)
+    def info(self, message: str, *args, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
+        self._log("info", message, *args, extra=extra, correlation_id=correlation_id)
 
-    def warning(self, message: str, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
-        self._log("warning", message, extra, correlation_id)
+    def warning(self, message: str, *args, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
+        self._log("warning", message, *args, extra=extra, correlation_id=correlation_id)
 
-    def error(self, message: str, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
-        self._log("error", message, extra, correlation_id)
+    def error(self, message: str, *args, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
+        self._log("error", message, *args, extra=extra, correlation_id=correlation_id)
 
-    def debug(self, message: str, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
-        self._log("debug", message, extra, correlation_id)
+    def debug(self, message: str, *args, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
+        self._log("debug", message, *args, extra=extra, correlation_id=correlation_id)
 
-    def exception(self, message: str, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
-        if extra is None:
-            extra = {}
-        if correlation_id:
-            extra["correlation_id"] = correlation_id
-        self.logger.exception(message, extra=extra)
+    def exception(self, message: str, *args, extra: Optional[Dict] = None, correlation_id: Optional[str] = None):
+        self._log(
+            "error",
+            message,
+            *args,
+            extra=extra,
+            correlation_id=correlation_id,
+            exc_info=True,
+        )
 
     def set_level(self, level: str):
         self.logger.setLevel(getattr(logging, level.upper()))

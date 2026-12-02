@@ -28,42 +28,9 @@ export interface UserPermission {
 }
 
 function getLocalPermissionsFallback(msnv: string): UserPermissions {
-  if (typeof window === 'undefined') {
-    return msnv === '1118' ? createAdminPermissions() : Object.fromEntries(
-      PERMISSION_KEYS.map(key => [key, { view: false, add: false, edit: false, delete: false, approve: false, export: false }])
-    ) as UserPermissions;
-  }
-
-  const storedPermissions = localStorage.getItem(`permissions_${msnv}`) || localStorage.getItem(`wms_permissions_${msnv}`);
-  if (storedPermissions) {
-    try {
-      const parsed = JSON.parse(storedPermissions);
-      if (parsed && typeof parsed === 'object') {
-        const fallback: UserPermissions = {};
-        for (const key of PERMISSION_KEYS) {
-          fallback[key] = { view: false, add: false, edit: false, delete: false, approve: false, export: false };
-        }
-
-        for (const [key, value] of Object.entries(parsed)) {
-          if (key in fallback && typeof value === 'object' && value !== null) {
-            fallback[key as keyof typeof fallback] = {
-              view: Boolean((value as any).view),
-              add: Boolean((value as any).add),
-              edit: Boolean((value as any).edit),
-              delete: Boolean((value as any).delete),
-              approve: Boolean((value as any).approve),
-              export: Boolean((value as any).export),
-            };
-          }
-        }
-        return fallback;
-      }
-    } catch {
-      // Ignore malformed local permission data.
-    }
-  }
-
-  return msnv === '1118' ? createAdminPermissions() : createDefaultPermissions();
+  return msnv === '1118'
+    ? createAdminPermissions()
+    : createDefaultPermissions();
 }
 
 /**
@@ -81,7 +48,7 @@ export const PermissionService = {
       const { data, error } = await query;
 
       if (error) {
-        console.warn('⚠️ Supabase permission lookup failed, using local fallback:', error);
+        console.warn('⚠️ Supabase permission lookup failed:', error);
         return getLocalPermissionsFallback(msnv);
       }
 

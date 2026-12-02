@@ -501,7 +501,7 @@ export function MachineManagement() {
         {/* FORM NHẬP */}
         {(canAdd || canEdit) && (
           <div className="xl:col-span-1">
-            <Card className="rounded-xl border border-slate-100 shadow-sm bg-white sticky top-6">
+            <Card className="app-glass-card app-form-surface rounded-xl border border-slate-100 shadow-sm bg-white sticky top-6">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-bold text-slate-800 uppercase tracking-wider">
                   {editingId ? 'Cập nhật máy' : 'Thêm máy mới'}
@@ -510,17 +510,17 @@ export function MachineManagement() {
               <CardContent>
                 <form onSubmit={handleSubmit} className="space-y-3.5">
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold text-slate-600">Mã máy</Label>
-                    <Input value={editingId ? formData.maMay : "Hệ thống tự động sinh"} disabled className="h-9 bg-slate-50 text-xs font-mono text-slate-500" />
+                    <Label className="text-sm font-semibold text-slate-800">Mã máy</Label>
+                    <Input value={editingId ? formData.maMay : "Hệ thống tự động sinh"} disabled className="h-9 bg-slate-50 text-sm font-mono text-slate-700 disabled:opacity-100" />
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold text-slate-600">Tên Máy *</Label>
+                    <Label className="text-sm font-semibold text-slate-800">Tên Máy *</Label>
                     <Input
                       value={formData.tenMay}
                       onChange={(e) => setFormData({ ...formData, tenMay: e.target.value })}
                       placeholder="Nhập tên thiết bị máy móc"
-                      className="h-9 text-sm border-slate-200 focus:border-blue-500"
+                      className="h-9 text-sm border-slate-200 text-slate-900 placeholder:text-slate-500 focus:border-blue-500"
                       required
                     />
                   </div>
@@ -540,13 +540,13 @@ export function MachineManagement() {
                         { label: 'Giá Giờ 12h/2Ca', key: 'gia_12h_2ca' },
                       ].map((field) => (
                         <div key={field.key} className="grid grid-cols-3 items-center gap-2">
-                          <Label className="text-[11px] font-medium text-slate-600 col-span-1">{field.label}</Label>
+                          <Label className="text-xs font-medium text-slate-700 col-span-1">{field.label}</Label>
                           <Input
                             type="number"
                             value={(formData as any)[field.key] || ''}
                             onChange={(e) => setFormData({ ...formData, [field.key]: Number(e.target.value) })}
                             placeholder="Đơn giá"
-                            className="h-8 text-xs bg-white col-span-2"
+                            className="h-8 text-sm bg-white text-slate-900 placeholder:text-slate-500 col-span-2"
                           />
                         </div>
                       ))}
@@ -554,12 +554,12 @@ export function MachineManagement() {
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-xs font-semibold text-slate-600">Ghi chú</Label>
+                    <Label className="text-sm font-semibold text-slate-800">Ghi chú</Label>
                     <Input
                       value={formData.ghi_chu}
                       onChange={(e) => setFormData({ ...formData, ghi_chu: e.target.value })}
                       placeholder="Nhập ghi chú (nếu có)"
-                      className="h-8 text-xs bg-white"
+                      className="h-8 text-sm bg-white text-slate-900 placeholder:text-slate-500"
                     />
                   </div>
 
@@ -587,7 +587,7 @@ export function MachineManagement() {
                     />
                     <Button 
                       variant="outline" 
-                      className="w-full h-10 border-dashed border-2 text-xs text-slate-600"
+                      className="w-full h-10 border-dashed border-2 text-sm text-slate-700"
                       onClick={() => fileInputRef.current?.click()} 
                       disabled={isImporting}
                     >

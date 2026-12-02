@@ -36,7 +36,6 @@ export const useMasterData = () => {
   });
 
   useEffect(() => {
-    // Initialize default master data
     const defaultMasterData: MasterData = {
       machines: [],
       tools: [],
@@ -45,19 +44,7 @@ export const useMasterData = () => {
       projects: [],
     };
 
-    // Load from localStorage or use defaults
-    const savedData = localStorage.getItem('masterData');
-    if (savedData) {
-      try {
-        setMasterData(JSON.parse(savedData));
-      } catch {
-        setMasterData(defaultMasterData);
-        localStorage.setItem('masterData', JSON.stringify(defaultMasterData));
-      }
-    } else {
-      setMasterData(defaultMasterData);
-      localStorage.setItem('masterData', JSON.stringify(defaultMasterData));
-    }
+    setMasterData(defaultMasterData);
   }, []);
 
   const getMachineByName = (name: string) => {

@@ -400,9 +400,9 @@ export function ProjectManagement() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         {/* KHỐI TRÁI: FORM NHẬP / IMPORT */}
         <div className="xl:col-span-1">
-          <Card className="rounded-xl border border-slate-100 shadow-sm bg-white">
+          <Card className="app-glass-card app-form-surface rounded-xl border border-slate-100 shadow-sm bg-white">
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+              <CardTitle className="text-base font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                 <Plus className="w-4 h-4 text-blue-600" />
                 {editingId ? 'Chỉnh sửa dự án' : 'Thêm dự án mới'}
               </CardTitle>
@@ -410,40 +410,40 @@ export function ProjectManagement() {
             <CardContent className="space-y-4">
               <form onSubmit={handleSubmit} className="space-y-3.5">
                 <div className="space-y-1">
-                  <Label htmlFor="maDuAn" className="text-xs font-semibold text-slate-600">Mã dự án *</Label>
+                  <Label htmlFor="maDuAn" className="text-sm font-semibold text-slate-800">Mã dự án *</Label>
                   <Input
                     id="maDuAn"
                     value={formData.maDuAn}
                     onChange={(e) => setFormData({ ...formData, maDuAn: e.target.value })}
                     placeholder="Ví dụ: DA001"
-                    className="h-9 text-sm border-slate-200 uppercase font-mono"
+                    className="h-9 text-sm border-slate-200 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100 uppercase font-mono"
                     disabled={!canAdd && !editingId}
                     required
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <Label htmlFor="tenDuAn" className="text-xs font-semibold text-slate-600">Tên dự án *</Label>
+                  <Label htmlFor="tenDuAn" className="text-sm font-semibold text-slate-800">Tên dự án *</Label>
                   <Input
                     id="tenDuAn"
                     value={formData.tenDuAn}
                     onChange={(e) => setFormData({ ...formData, tenDuAn: e.target.value })}
                     placeholder="Nhập tên dự án hoặc tên khách hàng"
-                    className="h-9 text-sm border-slate-200"
+                    className="h-9 text-sm border-slate-200 text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100"
                     disabled={!canAdd && !editingId}
                     required
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <Label htmlFor="ghiChu" className="text-xs font-semibold text-slate-600">Ghi chú dự án</Label>
+                  <Label htmlFor="ghiChu" className="text-sm font-semibold text-slate-800">Ghi chú dự án</Label>
                   <Textarea
                     id="ghiChu"
                     value={formData.ghiChu}
                     onChange={(e) => setFormData({ ...formData, ghiChu: e.target.value })}
                     placeholder="Nhập ghi chú chi tiết (nếu có)"
                     rows={3}
-                    className="text-xs resize-none border-slate-200"
+                    className="text-sm text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100 disabled:text-slate-700 disabled:opacity-100 resize-none border-slate-200"
                     disabled={!canAdd && !editingId}
                   />
                 </div>
@@ -485,7 +485,7 @@ export function ProjectManagement() {
                     <Upload className="w-3.5 h-3.5 mr-2 text-slate-400" />
                     {isImporting ? 'Đang import...' : 'Import tệp dữ liệu Excel'}
                   </Button>
-                  <p className="text-[10px] text-gray-400 leading-tight">
+                  <p className="text-xs text-slate-600 leading-relaxed">
                     * Yêu cầu file Excel chứa tiêu đề cột rõ ràng: <code className="font-mono bg-slate-50 px-1 py-0.5 rounded text-blue-600">maDuAn</code>, <code className="font-mono bg-slate-50 px-1 py-0.5 rounded text-blue-600">tenDuAn</code>.
                   </p>
                 </div>

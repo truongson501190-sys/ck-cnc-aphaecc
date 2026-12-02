@@ -12,6 +12,7 @@ import {
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Card, CardContent } from '@/components/ui/card';
 import {
   Dialog,
@@ -62,10 +63,13 @@ import { toast } from 'sonner';
 
 import {
   buildLocalId,
-  hasStorageKey,
-  loadArrayFromStorage,
-  saveArrayToStorage,
 } from '@/lib/localStorage';
+import {
+  loadMachineDowntime,
+  loadProductionPlans,
+  saveMachineDowntimeRows,
+  saveProductionPlans,
+} from '@/api/productionPlan';
 import { usePermission } from '@/hooks/usePermission';
 import type {
   CalendarDowntime,
@@ -91,9 +95,6 @@ import {
   normalizeMachineName as featureNormalizeMachineName,
   normalizeShiftValue as featureNormalizeShiftValue,
 } from '@/features/production-plan/domain/machineCatalog';
-
-const STORAGE_KEY = 'productionPlanEntries';
-const DOWNTIME_STORAGE_KEY = 'productionMachineDowntime';
 
 // ============================================================================
 // A. CALENDAR / CAPACITY MODULE (hợp nhất từ file mới)
@@ -735,31 +736,39 @@ export function ProductionPlan() {
 
   // Load & persist
   useEffect(() => {
-    const hasSavedPlans = hasStorageKey(STORAGE_KEY);
-    const saved = loadArrayFromStorage<ExtendedPlanEntry>(STORAGE_KEY);
-    const source = hasSavedPlans ? saved : defaultPlans;
-    const normalized = source.map((item) => ({
-      ...normalizePlanQuantities(item),
-      machine: featureNormalizeMachineName(item.machine),
-      shift: featureNormalizeShiftValue(item.shift || ''),
-    }));
-    if (!hasSavedPlans) saveArrayToStorage(STORAGE_KEY, normalized);
-    setPlans(normalized);
+    let cancelled = false;
+    (async () => {
+      try {
+        const [cloudPlans, cloudDowntime] = await Promise.all([
+          loadProductionPlans(),
+          loadMachineDowntime(),
+        ]);
+        if (cancelled) return;
 
-    const savedDowntime = loadArrayFromStorage<MachineDowntime>(DOWNTIME_STORAGE_KEY);
-    setMachineDowntime(savedDowntime);
+        const normalized = (cloudPlans.length > 0 ? cloudPlans : defaultPlans).map((item) => ({
+          ...normalizePlanQuantities(item),
+          machine: featureNormalizeMachineName(item.machine),
+          shift: featureNormalizeShiftValue(item.shift || ''),
+        }));
+        setPlans(normalized);
+        setMachineDowntime(cloudDowntime);
 
-    // Fix: viewMonth mặc định lấy theo job sớm nhất
-    if (!hasSavedPlans && normalized.length > 0) {
-      const earliest = [...normalized]
-        .map((p) => p.startDate)
-        .filter(Boolean)
-        .sort()[0];
-      if (earliest) setViewMonth(earliest.slice(0, 7));
-    }
+        if (cloudPlans.length === 0 && normalized.length > 0) {
+          const earliest = [...normalized]
+            .map((p) => p.startDate)
+            .filter(Boolean)
+            .sort()[0];
+          if (earliest) setViewMonth(earliest.slice(0, 7));
+        }
+      } catch (error) {
+        console.error('Không thể tải kế hoạch sản xuất:', error);
+        toast.error(error instanceof Error ? error.message : 'Không thể tải kế hoạch sản xuất');
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
-  const savePlans = (next: ExtendedPlanEntry[]): boolean => {
+  const savePlans = async (next: ExtendedPlanEntry[]): Promise<boolean> => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return false;
@@ -805,13 +814,19 @@ export function ProductionPlan() {
       );
       return false;
     }
-    saveArrayToStorage(STORAGE_KEY, normalizedNext as ProductionPlanEntry[]);
-    setPlans(normalizedNext);
-    return true;
+    try {
+      await saveProductionPlans(normalizedNext);
+      setPlans(normalizedNext);
+      return true;
+    } catch (error) {
+      console.error('Không thể lưu kế hoạch sản xuất:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể lưu kế hoạch sản xuất');
+      return false;
+    }
   };
 
   // Downtime CRUD
-  const saveMachineDowntime = () => {
+  const saveMachineDowntime = async () => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền điều độ kế hoạch sản xuất');
       return;
@@ -844,8 +859,14 @@ export function ProductionPlan() {
       note: downtimeNote.trim(),
     };
     const next = [...machineDowntime, window];
-    saveArrayToStorage(DOWNTIME_STORAGE_KEY, next);
-    setMachineDowntime(next);
+    try {
+      await saveMachineDowntimeRows(next);
+      setMachineDowntime(next);
+    } catch (error) {
+      console.error('Không thể lưu lịch ngừng máy:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể lưu lịch ngừng máy');
+      return;
+    }
 
     const affected = plans.filter(
       (p) =>
@@ -866,15 +887,20 @@ export function ProductionPlan() {
     setDowntimeNote('');
   };
 
-  const deleteMachineDowntime = (id: string) => {
+  const deleteMachineDowntime = async (id: string) => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền điều độ kế hoạch sản xuất');
       return;
     }
     const next = machineDowntime.filter((w) => w.id !== id);
-    saveArrayToStorage(DOWNTIME_STORAGE_KEY, next);
-    setMachineDowntime(next);
-    toast.success('Đã xóa lịch ngừng máy');
+    try {
+      await saveMachineDowntimeRows(next);
+      setMachineDowntime(next);
+      toast.success('Đã xóa lịch ngừng máy');
+    } catch (error) {
+      console.error('Không thể xóa lịch ngừng máy:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể xóa lịch ngừng máy');
+    }
   };
 
   const openDowntimeDialog = (machine: string) => {
@@ -1034,7 +1060,7 @@ export function ProductionPlan() {
   }, [filteredPlans]);
 
   // Cascade scheduling dùng calendar
-  const cascadeScheduleForMachine = (targetMachine: string) => {
+  const cascadeScheduleForMachine = async (targetMachine: string) => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền điều độ kế hoạch sản xuất');
       return;
@@ -1118,7 +1144,7 @@ export function ProductionPlan() {
     });
 
     const nextAll = plans.map((p) => updatedMap.get(p.id) || p);
-    if (!savePlans(nextAll)) return;
+    if (!(await savePlans(nextAll))) return;
     toast.success(
       `Đã xếp lịch nối đuôi ${machineJobs.length} Job trên máy ${targetMachine}`
     );
@@ -1197,7 +1223,7 @@ export function ProductionPlan() {
       .filter((x): x is ExtendedPlanEntry => x !== null);
   }, [pasteRawText, skipSunday, machineDowntime]);
 
-  const handleConfirmExcelImport = () => {
+  const handleConfirmExcelImport = async () => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return;
@@ -1206,14 +1232,14 @@ export function ProductionPlan() {
       toast.error('Không đọc được dòng dữ liệu hợp lệ nào từ Excel');
       return;
     }
-    if (!savePlans([...parsedExcelRows, ...plans])) return;
+    if (!(await savePlans([...parsedExcelRows, ...plans]))) return;
     toast.success(`Đã nhập thành công ${parsedExcelRows.length} Job từ Excel`);
     setPasteRawText('');
     setIsPasteModalOpen(false);
   };
 
   // Inline update (dùng calendar)
-  const handleInlineUpdate = (id: string, patch: Partial<ExtendedPlanEntry>) => {
+  const handleInlineUpdate = async (id: string, patch: Partial<ExtendedPlanEntry>) => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return;
@@ -1262,7 +1288,7 @@ export function ProductionPlan() {
       }
       return updated;
     });
-    savePlans(next);
+    await savePlans(next);
   };
 
   // Conflict warnings trong Dialog
@@ -1421,7 +1447,7 @@ export function ProductionPlan() {
     setSelectedIds(checked ? filteredPlans.map((p) => p.id) : []);
   };
 
-  const deleteSelected = () => {
+  const deleteSelected = async () => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền xóa kế hoạch sản xuất');
       return;
@@ -1431,7 +1457,7 @@ export function ProductionPlan() {
       return;
     }
     if (!confirm(`Xóa ${selectedIds.length} Job đã chọn?`)) return;
-    if (!savePlans(plans.filter((x) => !selectedIds.includes(x.id)))) return;
+    if (!(await savePlans(plans.filter((x) => !selectedIds.includes(x.id))))) return;
     setSelectedIds([]);
     toast.success('Đã xóa dữ liệu');
   };
@@ -1465,18 +1491,18 @@ export function ProductionPlan() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền xóa kế hoạch sản xuất');
       return;
     }
     if (!confirm('Xóa Job này?')) return;
-    if (!savePlans(plans.filter((x) => x.id !== id))) return;
+    if (!(await savePlans(plans.filter((x) => x.id !== id)))) return;
     setSelectedIds((prev) => prev.filter((x) => x !== id));
     toast.success('Đã xóa Job');
   };
 
-  const handleSaveSubmit = (e: React.FormEvent) => {
+  const handleSaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
@@ -1521,7 +1547,7 @@ export function ProductionPlan() {
       );
       return;
     }
-    if (!savePlans(candidate)) return;
+    if (!(await savePlans(candidate))) return;
     toast.success(selectedPlan ? 'Đã cập nhật kế hoạch' : 'Đã thêm Job mới');
     setIsDialogOpen(false);
   };
@@ -2370,6 +2396,7 @@ export function ProductionPlan() {
         {/* PASTE DIALOG */}
         <Dialog open={isPasteModalOpen} onOpenChange={setIsPasteModalOpen}>
           <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+            <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
             <DialogHeader>
               <DialogTitle>Dán dữ liệu kế hoạch từ Excel</DialogTitle>
             </DialogHeader>
@@ -2443,6 +2470,7 @@ export function ProductionPlan() {
         {/* DOWNTIME DIALOG */}
         <Dialog open={isDowntimeDialogOpen} onOpenChange={setIsDowntimeDialogOpen}>
           <DialogContent className="max-w-xl">
+            <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
             <DialogHeader>
               <DialogTitle>Lịch bảo trì/ngừng máy: {downtimeMachine}</DialogTitle>
             </DialogHeader>
@@ -2524,6 +2552,7 @@ export function ProductionPlan() {
         {/* ADD/EDIT DIALOG */}
         <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+            <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
             <DialogHeader>
               <DialogTitle>
                 {selectedPlan ? `Edit Job: ${selectedPlan.jobNo}` : 'Add New Job'}

@@ -1,6 +1,7 @@
 // src/features/ocr/services/ocrService.ts
 
 import { ocrApiClient } from './ocrApiClient';
+import { getBackendApiUrl, getBackendAuthHeaders } from '@/lib/backendAuth';
 import { tesseractService } from './tesseractService';
 import { pdfToImage } from './pdfToImage';
 import type {
@@ -46,8 +47,6 @@ export class OCRParser {
 // ============================================================
 // CONSTANTS
 // ============================================================
-
-const API_BASE = import.meta.env.VITE_AI_API_URL || 'http://localhost:8002';
 
 // ============================================================
 // OCR SERVICE
@@ -240,9 +239,9 @@ export class OCRService {
         // Lấy giá trị cũ từ state (nếu có) hoặc để trống
         const oldValue = this._lastParsedData?.fields?.[field] ?? '';
         
-        return fetch(`${API_BASE}/api/ai/learn`, {
+        return fetch(getBackendApiUrl('/api/ai/learn'), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...getBackendAuthHeaders() },
             body: JSON.stringify({
                 scan_id: scanId,
                 field_name: field,
@@ -262,9 +261,9 @@ export class OCRService {
    * Nhập dữ liệu đã xác nhận vào ERP (Sprint 3)
    */
   async importToERP(scanId: string, data: Record<string, any>, userId: string = 'system') {
-    const response = await fetch(`${API_BASE}/api/ai/import`, {
+    const response = await fetch(getBackendApiUrl('/api/ai/import'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getBackendAuthHeaders() },
       body: JSON.stringify({
         scan_id: scanId,
         data: data,

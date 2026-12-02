@@ -10,6 +10,7 @@ import { Search, Plus, Edit2, Trash2, Users, Upload } from 'lucide-react';
 import { Employee } from '@/types/categories';
 import * as XLSX from 'xlsx';
 import { usePermission } from '@/hooks/usePermission';
+import { getSupabase } from '@/supabase';
 
 export function EmployeeManagement() {
   const { canEdit: permCanEdit, canView: permCanView } = usePermission();
@@ -34,28 +35,47 @@ export function EmployeeManagement() {
     return () => window.removeEventListener('app-data-synced', handleSync);
   }, []);
 
-  const loadEmployees = () => {
-    try {
-      const saved = localStorage.getItem('employees');
-      if (saved) {
-        setEmployees(JSON.parse(saved));
-      }
-    } catch (error) {
+  const loadEmployees = async () => {
+    const client = getSupabase();
+    if (!client) {
+      toast.error('Supabase chưa được cấu hình');
+      setEmployees([]);
+      return;
+    }
+    const { data, error } = await client
+      .from('employees')
+      .select('id, msnv, ho_ten, ghi_chu, created_at')
+      .order('msnv');
+    if (error) {
       console.error('Error loading employees:', error);
+      toast.error(error.message);
+      return;
     }
+    setEmployees((data || []).map((row: any) => ({
+      id: row.id,
+      msnv: row.msnv,
+      ten_nhan_vien: row.ho_ten,
+      ghiChu: row.ghi_chu || undefined,
+      createdAt: row.created_at,
+    })));
   };
 
-  const saveEmployees = (newEmployees: Employee[]) => {
-    try {
-      localStorage.setItem('employees', JSON.stringify(newEmployees));
-      setEmployees(newEmployees);
-    } catch (error) {
-      console.error('Error saving employees:', error);
-      toast.error('Lỗi khi lưu dữ liệu');
-    }
+  const saveEmployee = async (employee: Employee) => {
+    const client = getSupabase();
+    if (!client) throw new Error('Supabase chưa được cấu hình');
+    const { error } = await client
+      .from('employees')
+      .upsert({
+        id: employee.id,
+        msnv: employee.msnv,
+        ho_ten: employee.ten_nhan_vien,
+        ghi_chu: employee.ghiChu || null,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'msnv', ignoreDuplicates: false });
+    if (error) throw error;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
     if (!formData.msnv.trim() || !formData.ten_nhan_vien.trim()) {
@@ -79,19 +99,31 @@ export function EmployeeManagement() {
           ? { ...employee, msnv: formData.msnv.trim(), ten_nhan_vien: formData.ten_nhan_vien.trim(), ghiChu: formData.ghiChu.trim() }
           : employee
       );
-      saveEmployees(updatedEmployees);
-      toast.success('Đã cập nhật nhân viên thành công');
+      try {
+        await saveEmployee(updatedEmployees.find(employee => employee.id === editingId)!);
+        await loadEmployees();
+        toast.success('Đã cập nhật nhân viên thành công');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Không thể cập nhật nhân viên');
+        return;
+      }
       setEditingId(null);
     } else {
       const newEmployee: Employee = {
-        id: Date.now().toString(),
+        id: crypto.randomUUID(),
         msnv: formData.msnv.trim(),
         ten_nhan_vien: formData.ten_nhan_vien.trim(),
         ghiChu: formData.ghiChu.trim() || undefined,
         createdAt: new Date().toISOString()
       };
-      saveEmployees([...employees, newEmployee]);
-      toast.success('Đã thêm nhân viên mới thành công');
+      try {
+        await saveEmployee(newEmployee);
+        await loadEmployees();
+        toast.success('Đã thêm nhân viên mới thành công');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Không thể thêm nhân viên');
+        return;
+      }
     }
 
     setFormData({
@@ -110,10 +142,19 @@ export function EmployeeManagement() {
     setEditingId(employee.id);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (window.confirm('Bạn có chắc chắn muốn xóa nhân viên này?')) {
-      const updatedEmployees = employees.filter(employee => employee.id !== id);
-      saveEmployees(updatedEmployees);
+      const client = getSupabase();
+      if (!client) {
+        toast.error('Supabase chưa được cấu hình');
+        return;
+      }
+      const { error } = await client.from('employees').delete().eq('id', id);
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      await loadEmployees();
       toast.success('Đã xóa nhân viên thành công');
     }
   };
@@ -201,8 +242,17 @@ export function EmployeeManagement() {
           }
         });
 
-        saveEmployees(currentEmployees);
-        toast.success(`Đã import thành công: Thêm mới ${addedCount}, cập nhật ${updatedCount}. Bỏ qua ${skippedCount} dòng lỗi.`);
+        (async () => {
+          try {
+            for (const employee of currentEmployees) {
+              await saveEmployee(employee);
+            }
+            await loadEmployees();
+            toast.success(`Đã import thành công: Thêm mới ${addedCount}, cập nhật ${updatedCount}. Bỏ qua ${skippedCount} dòng lỗi.`);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Không thể import nhân viên');
+          }
+        })();
       } catch (error) {
         console.error('Error importing Excel:', error);
         toast.error('Lỗi khi đọc file Excel. Vui lòng kiểm tra định dạng file.');
@@ -237,7 +287,7 @@ export function EmployeeManagement() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Form thêm/sửa nhân viên */}
         <div className="lg:col-span-1">
-          <Card>
+          <Card className="app-form-surface">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Plus className="w-5 h-5" />

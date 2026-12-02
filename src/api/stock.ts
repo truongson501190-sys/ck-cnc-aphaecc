@@ -1,12 +1,9 @@
-import { getSupabase } from '@/supabase';
-import {
-  mapTransactionTypeToKind,
-  postWarehouseMovementToLedger,
-} from '@/core/stock-ledger/postingApi';
-import { resolveProductId, resolveWarehouseId } from '@/core/stock-ledger/resolveIds';
-import type { PostMovementLineInput, WarehouseMovementKind } from '@/core/stock-ledger/types';
+import { mapTransactionTypeToKind } from '@/core/stock-ledger/postingApi';
+import { resolveProductId } from '@/core/stock-ledger/resolveIds';
+import type { WarehouseMovementKind } from '@/core/stock-ledger/types';
 import type { WarehouseTransaction } from '@/types/inventory';
 import type { StockLedgerRow } from '@/core/stock-ledger/types';
+import { createDocument, getDocumentById, postDocument } from '@/api/stockDocument';
 import {
   getMovements,
   getOnHand,
@@ -21,184 +18,117 @@ export type StockDocumentInput = WarehouseTransaction & {
   toLocation?: string;
   fromLocation?: string;
   operator?: string;
+  warehouseIdIsLedgerKey?: boolean;
 };
 
-function buildLines(tx: StockDocumentInput): PostMovementLineInput[] {
-  if (tx.items && tx.items.length > 0) {
-    return tx.items
-      .map((item, idx) => ({
-        productId: resolveProductId(item.category_id || item.itemId || item.itemName || ''),
-        quantity: Number(item.quantity) || 0,
-        unitCost: Number(item.price) || 0,
-        lineId: item.id || `line-${idx}`,
-      }))
-      .filter((l) => l.productId && l.quantity > 0);
-  }
-
-  const productId = resolveProductId(tx.category_id || tx.itemId || tx.itemName || '');
-  const qty = Number(tx.quantity) || 0;
-  if (!productId || qty <= 0) return [];
-
-  return [
-    {
-      productId,
-      quantity: qty,
-      unitCost: Number(tx.price) || 0,
-      lineId: 'line-0',
-    },
-  ];
-}
-
-/**
- * UI → API → stock_ledger (ONLY mutation path for inventory quantity)
- *
- * ⚠️ Thứ tự quan trọng:
- *   1. POST LEDGER trước — đây là nguồn chân lý của tồn kho
- *   2. Nếu ledger OK → mới upsert stock_documents (metadata phiếu)
- *   3. Ghi stock_document_lines (chi tiết items)
- *   4. Nếu ledger fail → KHÔNG ghi document (tránh orphan)
- */
 export async function postStockDocument(
   document: StockDocumentInput
-): Promise<{ ok: boolean; documentId: string }> {
+): Promise<
+  | { ok: true; documentId: string }
+  | { ok: false; documentId: string; error: string; ledgerPosted: boolean }
+> {
   const documentId =
     document.id || `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
   const status = document.status || 'approved';
   const shouldPost = status === 'approved' || status === 'completed';
 
   if (!shouldPost) {
-    return { ok: false, documentId };
+    return {
+      ok: false,
+      documentId,
+      error: `Không ghi sổ vì trạng thái phiếu là "${status}".`,
+      ledgerPosted: false,
+    };
   }
 
   const kind = mapTransactionTypeToKind(document.type);
-  const lines = buildLines(document);
-  if (!kind || lines.length === 0) {
-    return { ok: false, documentId };
+  if (!kind) {
+    return {
+      ok: false,
+      documentId,
+      error: `Không hỗ trợ loại phiếu "${document.type}".`,
+      ledgerPosted: false,
+    };
+  }
+  const rawItems: NonNullable<StockDocumentInput['items']> = document.items?.length
+    ? document.items
+    : [{
+        id: `${documentId}-line-1`,
+        category_id: document.category_id,
+        itemId: document.itemId,
+        itemName: document.category_id || document.itemId || document.itemName || '',
+        quantity: document.quantity ?? 0,
+        price: document.price ?? 0,
+        unit: document.unit ?? '',
+        totalValue: document.totalValue,
+      }];
+  const lines = rawItems
+    .map((item, index) => ({
+      lineNo: index + 1,
+      productId: resolveProductId(item.category_id || item.itemId || item.itemName || ''),
+      quantity: Number(item.quantity) || 0,
+      unit: item.unit || undefined,
+      unitCost: Number(item.price) || 0,
+      totalValue: Number(item.totalValue) || Number(item.quantity) * (Number(item.price) || 0),
+    }))
+    .filter((line) => line.productId && line.quantity > 0);
+  if (lines.length === 0) {
+    return {
+      ok: false,
+      documentId,
+      error: 'Phiếu không có dòng hàng hợp lệ để ghi sổ.',
+      ledgerPosted: false,
+    };
   }
 
-  // Tính total_value từ lines (fallback nếu UI không set)
-  const computedTotal = lines.reduce(
-    (s, l) => s + l.quantity * (l.unitCost ?? 0),
-    0
-  );
-
-  // ─────────────────────────────────────────────────────────────
-  // BƯỚC 1: POST LEDGER TRƯỚC
-  // ─────────────────────────────────────────────────────────────
-  const posted = await postWarehouseMovementToLedger({
-    kind,
-    lines,
-    warehouseId: resolveWarehouseId(document.warehouse_id),
-    fromWarehouseId: resolveWarehouseId(
-      document.from_warehouse_id || document.fromLocation
-    ),
-    toWarehouseId: resolveWarehouseId(
-      document.to_warehouse_id || document.toLocation
-    ),
-    reference: document.referenceNumber || documentId,
-    legacyTransactionId: documentId,
-    documentId,
-    createdBy: document.created_by || document.operator,
-    notes: document.notes,
-    occurredAt: document.transactionDate
-      ? new Date(document.transactionDate).toISOString()
-      : undefined,
-  });
-
-  if (!posted) {
-    console.error('postStockDocument: ledger post failed, document NOT written', documentId);
-    return { ok: false, documentId };
+  const typeByKind: Record<WarehouseMovementKind, 'IN' | 'OUT' | 'OIL_OUT' | 'TRANSFER' | null> = {
+    IN: 'IN',
+    OUT: 'OUT',
+    OIL_OUT: 'OIL_OUT',
+    TRANSFER: 'TRANSFER',
+    ADJUSTMENT: null,
+  };
+  const documentType = typeByKind[kind];
+  if (!documentType) {
+    return {
+      ok: false,
+      documentId,
+      error: `Không hỗ trợ ghi phiếu "${document.type}" theo luồng này.`,
+      ledgerPosted: false,
+    };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // BƯỚC 2: GHI DOCUMENT HEADER (metadata)
-  // ─────────────────────────────────────────────────────────────
-  const client = getSupabase();
-  if (client) {
-    const { error } = await client.from('stock_documents').upsert(
-      {
-        id: documentId,
-        document_type: kind,
-        reference_number: document.referenceNumber || documentId,
-        status: 'posted',
-        transaction_date:
-          document.transactionDate || new Date().toISOString().slice(0, 10),
-        warehouse_id: resolveWarehouseId(
-          document.warehouse_id || document.toLocation
-        ),
-        from_warehouse_id: resolveWarehouseId(
-          document.from_warehouse_id || document.fromLocation
-        ),
-        to_warehouse_id: resolveWarehouseId(
-          document.to_warehouse_id || document.toLocation
-        ),
-        total_value: document.totalValue || computedTotal,
-        created_by: document.created_by || document.operator || null,
-        notes: document.notes || null,
-        posted_at: new Date().toISOString(),
-        legacy_payload: document,
-      },
-      { onConflict: 'reference_number', ignoreDuplicates: false }
-    );
+  const existing = await getDocumentById(documentId);
+  if (!existing.ok) {
+    if (!existing.error.toLowerCase().includes('not found')) {
+      return { ok: false, documentId, error: existing.error, ledgerPosted: false };
+    }
 
-    if (error) {
-      console.error(
-        'postStockDocument: stock_documents upsert failed (ledger OK):',
-        error.message
-      );
+    const created = await createDocument({
+      id: documentId,
+      documentType,
+      referenceNumber: document.referenceNumber || documentId,
+      transactionDate: document.transactionDate,
+      warehouseId: documentType === 'TRANSFER' ? null : document.warehouse_id,
+      fromWarehouseId: document.from_warehouse_id || document.fromLocation,
+      toWarehouseId: document.to_warehouse_id || document.toLocation,
+      projectId: document.project_id,
+      notes: document.notes,
+      createdBy: document.created_by || document.operator,
+      lines: lines.map((line) => ({
+        ...line,
+        projectId: document.project_id || undefined,
+      })),
+    });
+    if (!created.ok) {
+      return { ok: false, documentId, error: created.error, ledgerPosted: false };
     }
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // BƯỚC 3: GHI STOCK_DOCUMENT_LINES (chi tiết items)
-  // ─────────────────────────────────────────────────────────────
-  if (client) {
-    const rawItems = document.items && document.items.length > 0
-      ? document.items
-      : [];
-
-    const docLines = rawItems
-      .map((item, idx) => {
-        const productId = resolveProductId(
-          item.category_id || item.itemId || item.itemName || ''
-        );
-        const qty = Number(item.quantity) || 0;
-        const price = Number(item.price) || 0;
-        return {
-          document_id: documentId,
-          line_no: idx + 1,
-          product_id: productId,
-          quantity: qty,
-          unit: item.unit || null,
-          unit_cost: price,
-          total_value: Number(item.totalValue) || qty * price,
-          notes: item.ghiChu || null,
-          machine_id: null,
-          project_id: document.project_id || null,
-        };
-      })
-      .filter((l) => l.product_id && l.quantity > 0);
-
-    if (docLines.length > 0) {
-      // Xóa lines cũ (nếu upsert lại cùng document_id) rồi insert mới
-      await client
-        .from('stock_document_lines')
-        .delete()
-        .eq('document_id', documentId);
-
-      const { error: linesErr } = await client
-        .from('stock_document_lines')
-        .insert(docLines);
-
-      if (linesErr) {
-        console.error(
-          'postStockDocument: stock_document_lines insert failed (ledger OK):',
-          linesErr.message
-        );
-      }
-    }
+  const posted = await postDocument(documentId, document.created_by || document.operator);
+  if (!posted.ok) {
+    return { ok: false, documentId, error: posted.error, ledgerPosted: false };
   }
-
   return { ok: true, documentId };
 }
 

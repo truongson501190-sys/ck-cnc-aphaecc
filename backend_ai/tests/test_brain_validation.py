@@ -147,7 +147,22 @@ class BrainValidationTests(unittest.TestCase):
         }
         is_valid, reason = validator.check(fields)
         self.assertTrue(is_valid)
-        self.assertIn("hợp lệ", reason)
+        self.assertEqual(reason, "")
+
+    def test_validator_applies_invoice_rules_only_to_invoices(self) -> None:
+        validator = Validator()
+
+        cnc_valid, _ = validator.check({
+            "document_type": "production_report",
+            "machine_code": "MC01",
+            "product_code": "SP100",
+            "quantity": 120,
+        })
+        invoice_valid, reason = validator.check({"document_type": "invoice"})
+
+        self.assertTrue(cnc_valid)
+        self.assertFalse(invoice_valid)
+        self.assertIn("Số hoá đơn", reason)
 
 
 if __name__ == "__main__":

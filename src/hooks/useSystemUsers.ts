@@ -19,7 +19,7 @@ export interface SystemUser {
   updatedAt: string;
 }
 
-const TABLE_NAME = 'users';
+const TABLE_NAME = 'employees';
 
 /**
  * Hook to manage system users
@@ -37,11 +37,21 @@ export function useSystemUsers() {
       const { data, error: fetchError } = await supabase
         .from(TABLE_NAME)
         .select('*')
-        .order('fullName');
+        .order('msnv');
 
       if (fetchError) throw fetchError;
 
-      setUsers(data || []);
+      setUsers((data || []).map((row: Record<string, unknown>) => ({
+        msnv: String(row.msnv || ''),
+        fullName: String(row.ho_ten || row.fullName || row.full_name || ''),
+        department: String(row.phong_ban || row.department || ''),
+        position: String(row.chuc_vu || row.position || ''),
+        role: row.role === 'admin' ? 'admin' : row.role === 'manager' ? 'manager' : 'user',
+        status: row.status === 'inactive' ? 'inactive' : 'active',
+        email: row.email ? String(row.email) : undefined,
+        createdAt: String(row.created_at || row.createdAt || new Date().toISOString()),
+        updatedAt: String(row.updated_at || row.updatedAt || new Date().toISOString()),
+      })));
       setError(null);
     } catch (err) {
       console.error('Error loading users:', err);

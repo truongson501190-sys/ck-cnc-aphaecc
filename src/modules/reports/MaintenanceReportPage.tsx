@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -76,6 +77,7 @@ export default function MaintenanceReport() {
       {/* Modal Thêm Báo Cáo */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
         <DialogContent className="max-w-2xl">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle>Thêm báo cáo bảo trì</DialogTitle>
           </DialogHeader>

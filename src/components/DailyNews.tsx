@@ -116,7 +116,7 @@ export function DailyNews() {
             <Newspaper className="w-4 h-4" />
             <span>Tin nóng VNExpress</span>
           </div>
-          <span className="text-[10px] text-red-500 bg-red-100 px-1.5 py-0.5 rounded-full font-medium shrink-0">
+          <span className="text-xs text-red-600 bg-red-100 px-1.5 py-0.5 rounded-full font-semibold shrink-0">
             🔥 Mới
           </span>
         </CardTitle>
@@ -130,7 +130,7 @@ export function DailyNews() {
         )}
         
         {!loading && error && (
-          <div className="text-center text-slate-400 py-6 text-xs">
+          <div className="text-center text-slate-700 py-6 text-sm">
             {error}
           </div>
         )}
@@ -160,16 +160,16 @@ export function DailyNews() {
                   </div>
                   
                   <div className="flex-1 min-w-0">
-                    <h3 className="text-xs font-semibold text-slate-800 group-hover:text-red-600 transition-colors leading-snug line-clamp-2">
+                    <h3 className="text-sm font-bold text-slate-900 group-hover:text-red-700 transition-colors leading-snug line-clamp-2">
                       {item.title}
                     </h3>
-                    <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                    <p className="text-xs text-slate-700 mt-1 line-clamp-2">
                       {item.description}
                     </p>
-                    <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-slate-400">
-                      <Calendar className="w-2.5 h-2.5" />
+                    <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-600">
+                      <Calendar className="w-3 h-3" />
                       <span>{formatDate(item.pubDate)}</span>
-                      <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-100 transition-opacity ml-auto text-slate-400" />
+                      <ExternalLink className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity ml-auto text-slate-500" />
                     </div>
                   </div>
                 </div>

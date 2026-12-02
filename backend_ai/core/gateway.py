@@ -90,10 +90,10 @@ class Gateway:
         chat: Optional[ChatAssistant] = None,
         learner: Optional[Any] = None,
         llm: Optional[BaseModelAdapter] = None,
-        enable_llm: bool = True,
+        enable_llm: Optional[bool] = None,
         agent_manager: Optional[AgentManager] = None,
         # Database
-        enable_db: bool = True,
+        enable_db: bool = False,
         # Cache
         enable_cache: bool = True,
     ):
@@ -114,7 +114,7 @@ class Gateway:
 
         # LLM
         self._llm: Optional[BaseModelAdapter] = llm
-        self._enable_llm = enable_llm
+        self._enable_llm = settings.enable_llm if enable_llm is None else enable_llm
         self._llm_loaded = False
         self._llm_load_error: Optional[str] = None
 
@@ -144,7 +144,7 @@ class Gateway:
         self._register_all_agents()
 
         logger.info("Gateway ready with %d agents, DB=%s, Cache=%s",
-                   len(self.agent_manager._agents), enable_db, enable_cache)
+                   len(self.agent_manager._agents), self._enable_db, enable_cache)
 
     def _init_database(self):
         """Khởi tạo kết nối database."""
@@ -299,7 +299,7 @@ class Gateway:
         if self._enable_cache and not skip_cache:
             cache_data = ctx.to_dict()
             cache_data.pop("image", None)  # không lưu image vào cache
-            self.cache.set(cache_key, cache_data, ttl=settings.CACHE_TTL)
+            self.cache.set(cache_key, cache_data, ttl=settings.cache_ttl)
 
         # ========== 6. Lưu database ==========
         if self._enable_db and self._db_session:

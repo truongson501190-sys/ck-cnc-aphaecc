@@ -1,0 +1,7 @@
+BEGIN;
+
+ALTER TABLE public.inventory_count_sessions
+  ADD COLUMN IF NOT EXISTS created_by TEXT,
+  ADD COLUMN IF NOT EXISTS notes TEXT;
+
+COMMIT;

@@ -1,13 +1,13 @@
 // src/modules/reports/MachinePerformancePage.tsx
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/supabase';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Search, ArrowLeft, RefreshCw, FileSpreadsheet, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
+import { Search, RefreshCw, FileSpreadsheet, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import * as XLSX from 'xlsx';
@@ -34,7 +34,6 @@ interface GroupedPerformance {
 const MACHINE_OPTIONS = ['Tất cả', 'Máy doa CNC Neway FB160HC', 'Máy CNC 1', 'Máy CNC 2', 'Máy CNC 3'];
 
 export function MachinePerformancePage() {
-  const navigate = useNavigate();
   
   const [entries, setEntries] = useState<any[]>([]);
   const [groupedData, setGroupedData] = useState<GroupedPerformance[]>([]);
@@ -256,9 +255,7 @@ export function MachinePerformancePage() {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" onClick={() => navigate('/')} className="h-8 w-8">
-            <ArrowLeft className="w-4 h-4" />
-          </Button>
+          <HomeButton />
           <div>
             <h1 className="text-xl font-bold">📊 Báo cáo hiệu suất máy</h1>
             <p className="text-xs text-gray-500">

@@ -1,62 +1,105 @@
 // src/modules/warehouse/pages/TransactionHistory.tsx
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { ArrowLeft, Search, FileSpreadsheet, RefreshCw, Eye } from 'lucide-react';
+import { Search, FileSpreadsheet, RefreshCw, Eye } from 'lucide-react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
-import { loadArrayFromStorage, STORAGE_KEYS } from '@/lib/localStorage';
-import type { Category, Transaction, ImportTransaction, ExportTransaction, TransferTransaction, ConsumableTransaction, AdjustmentTransaction } from '@/types/warehouse';
+import type { Category } from '@/types/warehouse';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { getProducts } from '@/api/warehouse';
+import { listMovements } from '@/api/stockLedger';
+import HomeButton from '@/components/HomeButton';
+
+type HistoryTransaction = {
+  id: string;
+  type: string;
+  date: string;
+  items: Array<{ categoryId: string; quantity: number; price?: number }>;
+  status: string;
+  notes?: string;
+  createdAt: string;
+  warehouse?: string;
+  fromWarehouse?: string;
+  toWarehouse?: string;
+  project?: string;
+};
 
 export function TransactionHistory() {
-  const navigate = useNavigate();
   const [categories, setCategories] = useState<Category[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [filtered, setFiltered] = useState<Transaction[]>([]);
+  const [transactions, setTransactions] = useState<HistoryTransaction[]>([]);
+  const [filtered, setFiltered] = useState<HistoryTransaction[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [selectedTx, setSelectedTx] = useState<HistoryTransaction | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
-  const loadData = () => {
+  const loadData = async () => {
     setIsLoading(true);
     try {
-      const cats = loadArrayFromStorage<Category>(STORAGE_KEYS.CATEGORIES);
+      const [movementResult, productsResult] = await Promise.all([
+        listMovements(),
+        getProducts(),
+      ]);
+      if (!movementResult.ok) throw new Error(movementResult.error);
+      if (!productsResult.ok) throw new Error(productsResult.error);
+
+      const cats = productsResult.data.map(product => ({
+        id: product.ten_dao,
+        code: product.ma_dao || '',
+        name: product.ten_dao,
+        unit: product.don_vi || '',
+        minStock: Number(product.ton_toi_thieu) || 0,
+        createdAt: '',
+      }));
       setCategories(cats);
 
-      const imports = loadArrayFromStorage<ImportTransaction>(STORAGE_KEYS.IMPORTS);
-      const exports = loadArrayFromStorage<ExportTransaction>(STORAGE_KEYS.EXPORTS);
-      const transfers = loadArrayFromStorage<TransferTransaction>(STORAGE_KEYS.TRANSFERS);
-      const consumables = loadArrayFromStorage<ConsumableTransaction>(STORAGE_KEYS.CONSUMABLES);
-      const adjustments = loadArrayFromStorage<AdjustmentTransaction>(STORAGE_KEYS.ADJUSTMENTS);
-
-      const allTx: Transaction[] = [
-        ...imports.map(t => ({ ...t, type: 'import' as const })),
-        ...exports.map(t => ({ ...t, type: 'export' as const })),
-        ...transfers.map(t => ({ ...t, type: 'transfer' as const })),
-        ...consumables.map(t => ({ ...t, type: 'consumable' as const })),
-        ...adjustments.map(t => ({ ...t, type: 'adjustment' as const })),
-      ];
+      const allTx: HistoryTransaction[] = movementResult.data.map(movement => {
+        const type = {
+          IN: 'import',
+          OUT: 'export',
+          OIL_OUT: 'oil_export',
+          TRANSFER_IN: 'transfer',
+          TRANSFER_OUT: 'transfer',
+          ADJUSTMENT: 'adjustment',
+        }[movement.movement_type] ?? movement.movement_type;
+        const documentReference = movement.notes?.match(/—\s*([^—]+?)\s*—/)?.[1];
+        return {
+          id: documentReference || movement.reference || movement.document_id || movement.id,
+          type,
+          date: movement.occurred_at,
+          items: [{
+            categoryId: movement.product_id,
+            quantity: Math.abs(Number(movement.qty_delta)),
+            price: Number(movement.unit_cost ?? 0),
+          }],
+          status: 'completed',
+          notes: movement.notes || undefined,
+          createdAt: movement.posted_at,
+          warehouse: movement.warehouse_id,
+        };
+      });
       allTx.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
       setTransactions(allTx);
       setFiltered(allTx);
     } catch (error) {
-      console.error(error);
-      toast.error('Lỗi tải dữ liệu');
+      toast.error(
+        `Không tải được lịch sử giao dịch: ${
+          error instanceof Error ? error.message : 'Lỗi không xác định'
+        }`
+      );
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, []);
 
   useEffect(() => {
@@ -69,9 +112,10 @@ export function TransactionHistory() {
         const warehouseMatch = (tx as any).warehouse?.toLowerCase().includes(term) ||
                                (tx as any).fromWarehouse?.toLowerCase().includes(term) ||
                                (tx as any).toWarehouse?.toLowerCase().includes(term);
-        const itemsMatch = tx.items?.some(item => {
+        const itemsMatch = tx.items.some(item => {
           const cat = categories.find(c => c.id === item.categoryId);
-          return cat?.name.toLowerCase().includes(term) || cat?.code.toLowerCase().includes(term);
+          return item.categoryId.toLowerCase().includes(term) ||
+            Boolean(cat?.name.toLowerCase().includes(term) || cat?.code.toLowerCase().includes(term));
         });
         return idMatch || noteMatch || warehouseMatch || itemsMatch;
       });
@@ -98,8 +142,8 @@ export function TransactionHistory() {
       'Người thực hiện': (tx as any).createdBy || '',
       'Trạng thái': tx.status,
       'Ghi chú': tx.notes || '',
-      'Số lượng mặt hàng': tx.items?.length || 0,
-      'Tổng số lượng': tx.items?.reduce((sum, item) => sum + item.quantity, 0) || 0,
+      'Số lượng mặt hàng': tx.items.length,
+      'Tổng số lượng': tx.items.reduce((sum, item) => sum + item.quantity, 0),
     }));
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
@@ -108,7 +152,7 @@ export function TransactionHistory() {
     toast.success('Xuất Excel thành công');
   };
 
-  const viewDetail = (tx: Transaction) => {
+  const viewDetail = (tx: HistoryTransaction) => {
     setSelectedTx(tx);
     setDetailOpen(true);
   };
@@ -116,6 +160,7 @@ export function TransactionHistory() {
   const typeMap: Record<string, { label: string; icon: string; color: string }> = {
     import: { label: 'Nhập kho', icon: '📥', color: 'bg-green-50 text-green-700 border-green-200' },
     export: { label: 'Xuất kho', icon: '📤', color: 'bg-red-50 text-red-700 border-red-200' },
+    oil_export: { label: 'Xuất dầu', icon: '🛢️', color: 'bg-orange-50 text-orange-700 border-orange-200' },
     transfer: { label: 'Chuyển kho', icon: '🔄', color: 'bg-blue-50 text-blue-700 border-blue-200' },
     consumable: { label: 'Xuất vật tư', icon: '🔧', color: 'bg-orange-50 text-orange-700 border-orange-200' },
     adjustment: { label: 'Điều chỉnh', icon: '⚙️', color: 'bg-purple-50 text-purple-700 border-purple-200' },
@@ -133,9 +178,7 @@ export function TransactionHistory() {
       <div className="max-w-7xl mx-auto">
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
-            <Button variant="outline" size="icon" onClick={() => navigate('/')}>
-              <ArrowLeft className="w-5 h-5" />
-            </Button>
+            <HomeButton />
             <div>
               <h1 className="text-2xl font-bold text-gray-800">Lịch sử giao dịch</h1>
               <p className="text-gray-600 text-sm">Tất cả các giao dịch kho</p>

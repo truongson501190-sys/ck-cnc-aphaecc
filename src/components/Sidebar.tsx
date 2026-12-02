@@ -994,7 +994,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
         onChildClick={onChildClick}
       />
     </ScrollArea>
-    <div className="p-3 border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 shrink-0 space-y-2">
+    <div className="app-glass-panel p-3 border-t border-gray-200/70 dark:border-gray-800 shrink-0 space-y-2">
       <button 
         onClick={onLogout} 
         className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-white bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 transition-all shadow-lg shadow-red-500/25 hover:shadow-red-500/40"
@@ -1019,7 +1019,7 @@ interface SidebarDesktopProps extends SidebarContentProps {
 const SidebarDesktop: React.FC<SidebarDesktopProps> = ({ isOpen, ...props }) => (
   <nav 
     className={cn(
-      "hidden md:flex h-full w-64 bg-white dark:bg-gray-900 flex-col select-none",
+      "app-glass-panel hidden md:flex h-full w-64 flex-col select-none",
       "border-r border-gray-200 dark:border-gray-800 shadow-lg",
       "transition-transform duration-300 ease-in-out fixed top-0 left-0 z-40",
       isOpen ? 'translate-x-0' : '-translate-x-full'
@@ -1049,7 +1049,7 @@ const SidebarMobile: React.FC<SidebarMobileProps> = ({ isOpen, setIsOpen, ...pro
         aria-label="Đóng sidebar"
       />
       <dialog 
-        className="fixed top-0 left-0 z-50 h-full w-[85vw] max-w-sm bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 shadow-2xl md:hidden animate-in slide-in-from-left duration-300 m-0 p-0"
+        className="app-glass-panel fixed top-0 left-0 z-50 h-full w-[85vw] max-w-sm border-r border-gray-200 dark:border-gray-800 shadow-2xl md:hidden animate-in slide-in-from-left duration-300 m-0 p-0"
         open
         aria-label="Mobile sidebar"
       >

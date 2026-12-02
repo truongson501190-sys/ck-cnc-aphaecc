@@ -1,6 +1,7 @@
 // src/modules/warehouse/components/WarehouseImport.tsx
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Label } from '@/components/ui/label';
@@ -12,8 +13,8 @@ import { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventor
 import { useAuth } from '@/contexts/AuthContext';
 import { Category } from '@/types/categories';
 import { Combobox } from '@/components/ui/combobox';
-import { getSystemUsers, type SystemUser } from '@/hooks/useSystemUsers';
-import { getWarehouses, getProducts } from '@/api/warehouse';
+import type { SystemUser } from '@/hooks/useSystemUsers';
+import { getCategories, getEmployees, getWarehouses } from '@/api/warehouse';
 import { format } from 'date-fns';
 
 interface WarehouseImportProps {
@@ -64,11 +65,25 @@ export function WarehouseImport({ onSubmit, onSuccess }: WarehouseImportProps) {
 
   const loadData = async () => {
     try {
-      setSystemUsers(getSystemUsers());
+      const employeeResult = await getEmployees();
+      if (employeeResult.ok) {
+        setSystemUsers(employeeResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            msnv: employee.msnv,
+            fullName: employee.ho_ten,
+            department: '',
+            position: '',
+            role: 'user',
+            status: 'active',
+            createdAt: '',
+            updatedAt: '',
+          })));
+      }
 
-      const [whResult, toolsResult] = await Promise.all([
+      const [whResult, categoriesResult] = await Promise.all([
         getWarehouses(),
-        getProducts(),
+        getCategories(),
       ]);
 
       if (whResult.ok) {
@@ -83,14 +98,14 @@ export function WarehouseImport({ onSubmit, onSuccess }: WarehouseImportProps) {
         console.warn('loadData: warehouses failed', whResult.error);
       }
 
-      if (toolsResult.ok) {
-        const mapped: Category[] = toolsResult.data.map((t) => ({
-          id: t.id,
-          maLoai: t.ma_dao || t.id,
-          tenLoai: t.ten_dao,
-          tenChungLoai: t.ten_dao,
-          donVi: t.don_vi || '',
-          gia: t.gia || 0,
+      if (categoriesResult.ok) {
+        const mapped: Category[] = categoriesResult.data.map((category) => ({
+          id: category.id,
+          maLoai: category.maLoai,
+          tenLoai: category.tenLoai,
+          tenChungLoai: category.tenLoai,
+          donVi: category.donVi,
+          gia: category.gia,
           createdAt: '',
         }));
         setCategories(mapped);
@@ -266,6 +281,7 @@ export function WarehouseImport({ onSubmit, onSuccess }: WarehouseImportProps) {
 
       <div className="p-6 space-y-6">
         <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="flex justify-end"><DialogHomeButton /></div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-lg border">
             <div>
               <Label>Số phiếu *</Label>
@@ -283,8 +299,8 @@ export function WarehouseImport({ onSubmit, onSuccess }: WarehouseImportProps) {
                 </SelectTrigger>
                 <SelectContent>
                   {warehouses.map((w) => (
-                    <SelectItem key={w.id} value={w.tenKho}>
-                      {w.tenKho}
+                    <SelectItem key={w.id} value={w.id}>
+                      {w.tenKho} ({w.maKho})
                     </SelectItem>
                   ))}
                 </SelectContent>

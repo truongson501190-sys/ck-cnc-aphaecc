@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Label } from '@/components/ui/label';
@@ -11,11 +12,12 @@ import { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventor
 import { useAuth } from '@/contexts/AuthContext';
 import { Category, Machine, Employee } from '@/types/categories';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { getSavedCategories } from '@/lib/utils';
-import { getSystemUsers, type SystemUser } from '@/hooks/useSystemUsers';
+import type { SystemUser } from '@/hooks/useSystemUsers';
+import { getCategories, getEmployees, getWarehouses, type WarehouseRow } from '@/api/warehouse';
+import { getSupabase } from '@/supabase';
 
 interface ConsumableExportProps {
-  onSubmit?: (transaction: Omit<WarehouseTransaction, 'id' | 'createdAt'>) => void | Promise<void>;
+  onSubmit: (transaction: Omit<WarehouseTransaction, 'id' | 'createdAt'>) => Promise<void>;
   onSuccess?: () => void;
 }
 
@@ -26,6 +28,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
   const [machines, setMachines] = useState<Machine[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseRow[]>([]);
   const [isAddCategoryOpen, setIsAddCategoryOpen] = useState(false);
   const [newCategory, setNewCategory] = useState({ tenChungLoai: '', donVi: '', gia: '' });
   
@@ -33,6 +36,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
   const [soPhieu, setSoPhieu] = useState('');
   const [ngayXuat, setNgayXuat] = useState(new Date().toISOString().split('T')[0]);
   const [mayMoc, setMayMoc] = useState('');
+  const [warehouseId, setWarehouseId] = useState('');
   const [nguoiNhan, setNguoiNhan] = useState('');
   const [lyDo, setLyDo] = useState('');
   const [ghiChu, setGhiChu] = useState('');
@@ -58,40 +62,86 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
     setSoPhieu(generatePhieuNumber());
   }, []);
 
-  const loadData = () => {
+  const loadData = async () => {
     try {
-      setCategories(getSavedCategories());
-      setSystemUsers(getSystemUsers());
-
-      const savedMachines = localStorage.getItem('machines') || localStorage.getItem('category_machines');
-      if (savedMachines) {
-        const parsed = JSON.parse(savedMachines);
-        if (Array.isArray(parsed)) {
-          setMachines(parsed.map(m => ({
-            id: m.id,
-            tenMay: m.tenMay || m.tenMayMoc || '',
-            maMay: m.maMay || m.maMayMoc || '',
-            status: m.status || 'active',
-            createdAt: m.createdAt || new Date().toISOString()
+      const employeeResult = await getEmployees();
+      if (employeeResult.ok) {
+        setSystemUsers(employeeResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            msnv: employee.msnv,
+            fullName: employee.ho_ten,
+            department: '',
+            position: '',
+            role: 'user',
+            status: 'active',
+            createdAt: '',
+            updatedAt: '',
           })));
-        }
       }
 
-      const savedEmployees = localStorage.getItem('employees');
-      if (savedEmployees) {
-        const parsed = JSON.parse(savedEmployees);
-        if (Array.isArray(parsed)) setEmployees(parsed);
+      const [warehouseResult, categoriesResult] = await Promise.all([
+        getWarehouses(),
+        getCategories(),
+      ]);
+      if (!warehouseResult.ok) throw new Error(warehouseResult.error);
+      setWarehouses(warehouseResult.data.filter(warehouse => warehouse.status !== 'inactive'));
+
+      if (categoriesResult.ok) {
+        setCategories(categoriesResult.data
+          .filter(category => category.status !== 'inactive')
+          .map(category => ({
+            id: category.id,
+            maLoai: category.maLoai,
+            tenLoai: category.tenLoai,
+            tenChungLoai: category.tenLoai,
+            donVi: category.donVi,
+            gia: category.gia,
+            createdAt: '',
+          })));
+      } else {
+        throw new Error(categoriesResult.error);
+      }
+
+      const client = getSupabase();
+      if (client) {
+        const { data: machineData, error: machineError } = await client
+          .from('machines')
+          .select('*')
+          .eq('status', 'active');
+        if (machineError) throw new Error(machineError.message);
+        setMachines((machineData || []).map((machine: Record<string, unknown>) => ({
+          id: String(machine.id),
+          tenMay: String(machine.tenMay ?? machine.ten_may ?? ''),
+          maMay: String(machine.maMay ?? machine.ma_may ?? ''),
+          status: String(machine.status ?? 'active'),
+          createdAt: String(machine.createdAt ?? machine.created_at ?? new Date().toISOString()),
+        })));
+      }
+
+      const employeeListResult = await getEmployees();
+      if (employeeListResult.ok) {
+        setEmployees(employeeListResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            id: employee.id,
+            msnv: employee.msnv,
+            ten_nhan_vien: employee.ho_ten,
+            ghiChu: employee.ghi_chu || undefined,
+            createdAt: '',
+          })));
       }
     } catch (error) {
       console.error(error);
+      toast.error(`Không tải được dữ liệu phiếu xuất: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
     }
   };
 
-  const handleAddCategory = () => {
+  const handleAddCategory = async () => {
     if (!newCategory.tenChungLoai || !newCategory.donVi) {
       toast.error('Vui lòng nhập tên và đơn vị');
       return;
@@ -105,15 +155,36 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
       gia: parseFloat(newCategory.gia) || 0,
       createdAt: new Date().toISOString()
     };
-    const updated = [...categories, categoryToAdd];
-    setCategories(updated);
-    localStorage.setItem('category_items', JSON.stringify(updated.map(cat => ({
-      id: cat.id,
-      maChungLoai: cat.maLoai,
-      tenChungLoai: cat.tenLoai,
-      donViTinh: cat.donVi,
-      donGia: cat.gia || '0'
-    }))));
+    const client = getSupabase();
+    if (!client) {
+      toast.error('Supabase chưa được cấu hình');
+      return;
+    }
+    const { error } = await client.from('categories').insert({
+      ma_loai: categoryToAdd.maLoai,
+      ten_loai: categoryToAdd.tenLoai,
+      don_vi: categoryToAdd.donVi,
+      gia: categoryToAdd.gia,
+      status: 'active',
+    });
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    const categoriesResult = await getCategories();
+    if (categoriesResult.ok) {
+      setCategories(categoriesResult.data
+        .filter(category => category.status !== 'inactive')
+        .map(category => ({
+          id: category.id,
+          maLoai: category.maLoai,
+          tenLoai: category.tenLoai,
+          tenChungLoai: category.tenLoai,
+          donVi: category.donVi,
+          gia: category.gia,
+          createdAt: '',
+        })));
+    }
     setIsAddCategoryOpen(false);
     setNewCategory({ tenChungLoai: '', donVi: '', gia: '' });
     toast.success('Đã thêm vật tư tiêu hao mới');
@@ -164,6 +235,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
     setSoPhieu(generatePhieuNumber());
     setNgayXuat(new Date().toISOString().split('T')[0]);
     setMayMoc('');
+    setWarehouseId('');
     setNguoiNhan('');
     setLyDo('');
     setGhiChu('');
@@ -185,59 +257,44 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
       toast.error('Vui lòng chọn máy móc hoặc bộ phận sử dụng');
       return;
     }
+    if (!warehouseId) {
+      toast.error('Vui lòng chọn kho xuất');
+      return;
+    }
     if (items.some(item => !item.itemId || (item.quantity || 0) <= 0)) {
       toast.error('Vui lòng điền đầy đủ vật tư và số lượng');
       return;
     }
 
     const totalValue = items.reduce((sum, item) => sum + (item.totalValue || 0), 0);
-    // Sử dụng type 'export' nhưng lưu thêm thông tin là vật tư tiêu hao
     const baseTransaction: Omit<WarehouseTransaction, 'id' | 'createdAt'> = {
-      type: 'export',
+      type: 'oil_export',
       itemId: Date.now().toString(),
       itemName: items.map(i => i.itemName).join(', '),
       quantity: items.reduce((sum, i) => sum + (i.quantity || 0), 0),
       unit: items[0]?.unit || '',
       price: totalValue / (items.reduce((sum, i) => sum + (i.quantity || 0), 0) || 1),
       totalValue: totalValue,
-      fromLocation: mayMoc,
+      warehouse_id: warehouseId,
+      machine_id: machines.find(machine => machine.id === mayMoc)?.tenMay || mayMoc,
       reason: lyDo || 'Xuất vật tư tiêu hao',
       referenceNumber: soPhieu,
       operator: nguoiNhan || user?.name || '',
+      recipient: nguoiNhan,
+      created_by: user?.name || '',
       status: 'pending',
       transactionDate: ngayXuat,
       notes: `[VẬT TƯ TIÊU HAO] ${ghiChu} - Chi tiết: ${items.map(i => `${i.itemName} (${i.quantity} ${i.unit})`).join('; ')}`,
+      items: items.map(item => ({ ...item, category_id: item.itemId })),
     };
 
-    if (onSubmit) {
-      try {
-        await onSubmit(baseTransaction);
-        toast.success(`Đã ghi sổ xuất vật tư tiêu hao (${items.length} loại)`);
-        onSuccess?.();
-        resetForm();
-      } catch (error) {
-        toast.error('Lỗi khi ghi sổ xuất vật tư');
-      }
-    } else {
-      try {
-        const existing = JSON.parse(localStorage.getItem('warehouseTransactions') || '[]');
-        const newTransaction = { ...baseTransaction, id: Date.now().toString() + Math.random(), createdAt: new Date().toISOString() };
-        localStorage.setItem('warehouseTransactions', JSON.stringify([...existing, newTransaction]));
-        const existingConsumable = JSON.parse(localStorage.getItem('consumableExports') || '[]');
-        existingConsumable.push({
-          soPhieu, ngayXuat, mayMoc, nguoiNhan, lyDo, ghiChu,
-          items: items,
-          totalValue,
-          createdAt: new Date().toISOString(),
-          status: 'pending'
-        });
-        localStorage.setItem('consumableExports', JSON.stringify(existingConsumable));
-        toast.success('Đã lưu phiếu xuất vật tư tiêu hao thành công!');
-        onSuccess?.();
-        resetForm();
-      } catch (error) {
-        toast.error('Lỗi khi lưu phiếu xuất vật tư');
-      }
+    try {
+      await onSubmit(baseTransaction);
+      toast.success(`Đã tạo phiếu xuất vật tư tiêu hao (${items.length} loại), chờ duyệt`);
+      onSuccess?.();
+      resetForm();
+    } catch (error) {
+      toast.error(`Lỗi khi tạo phiếu xuất vật tư: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
     }
   };
 
@@ -250,6 +307,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
       </div>
       <div className="p-6 space-y-6">
         <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="flex justify-end"><DialogHomeButton /></div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg border">
             <div><Label>Số phiếu *</Label><Input value={soPhieu} readOnly className="bg-gray-100" /></div>
             <div><Label>Ngày xuất *</Label><DateInput value={ngayXuat} onChange={setNgayXuat} required /></div>
@@ -260,7 +318,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
               <div className="flex gap-2">
                 <Dialog open={isAddCategoryOpen} onOpenChange={setIsAddCategoryOpen}>
                   <DialogTrigger asChild><Button type="button" variant="outline" size="sm"><Plus className="w-4 h-4 mr-1" /> Thêm vật tư</Button></DialogTrigger>
-                  <DialogContent><DialogHeader><DialogTitle>Thêm vật tư tiêu hao mới</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên vật tư" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} /></div><Button onClick={handleAddCategory} className="w-full">Lưu</Button></div></DialogContent>
+                  <DialogContent><div className="mb-3 flex justify-end"><DialogHomeButton /></div><DialogHeader><DialogTitle>Thêm vật tư tiêu hao mới</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên vật tư" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} /></div><Button onClick={handleAddCategory} className="w-full">Lưu</Button></div></DialogContent>
                 </Dialog>
                 <Button type="button" onClick={addItem} size="sm" className="bg-teal-500 hover:bg-teal-600"><Plus className="w-4 h-4 mr-1" /> Thêm dòng</Button>
               </div>
@@ -287,8 +345,9 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
                 </tfoot>
               </table>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-lg border">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 bg-gray-50 p-4 rounded-lg border">
               <div><Label>Máy móc / Bộ phận sử dụng *</Label><Combobox value={mayMoc} onValueChange={setMayMoc} placeholder="Chọn máy hoặc nhập tên" options={machines.map(m => ({ label: `${m.tenMay || ''} ${m.maMay ? `(${m.maMay})` : ''}`, value: m.id })).filter(opt => opt.label.trim())} allowCustom={true} /></div>
+              <div><Label>Kho xuất *</Label><Combobox value={warehouseId} onValueChange={setWarehouseId} placeholder="Chọn kho xuất" options={warehouses.map(warehouse => ({ label: `${warehouse.tenKho} (${warehouse.maKho})`, value: warehouse.tenKho }))} /></div>
               <div><Label>Người nhận</Label><Combobox value={nguoiNhan} onValueChange={setNguoiNhan} placeholder="Chọn người nhận" options={systemUsers.map(u => ({ label: u.fullName || '', value: u.fullName || '' })).filter(opt => opt.label)} allowCustom={true} /></div>
               <div><Label>Lý do xuất</Label><Input value={lyDo} onChange={e => setLyDo(e.target.value)} placeholder="Sản xuất, bảo trì, ..." /></div>
             </div>

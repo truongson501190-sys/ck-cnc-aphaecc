@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Eye } from 'lucide-react';
 import { useProductionReports } from '@/hooks/useProductionReports';
 import { ReportTable, Column } from '@/components/ReportTable';
@@ -239,6 +240,9 @@ export function ProductionSummary() {
 
   return (
     <div className="p-6">
+      <div className="mb-4 flex justify-end">
+        <HomeButton />
+      </div>
       <ReportTable
         data={data}
         columns={columns}

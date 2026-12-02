@@ -3,6 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { ConsumableExport } from '@/modules/warehouse/components/ConsumableExport';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Plus, Eye, Download, Truck, UserCheck, Upload, X, Trash2, CheckSquare, Square, CheckCircle, Clock, AlertCircle, UserCheck as UserCheckIcon, XCircle, Edit, Save } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -12,11 +14,25 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import {
+  createDocument,
+  deleteDocument,
+  listDocuments,
+  postDocument,
+  updateDocument,
+  updateWorkflowStatus,
+} from '@/api/stockDocument';
+import { getWarehouses, validateStock } from '@/api/warehouse';
+import { getCategories } from '@/api/warehouse';
+import { resolveProductId } from '@/core/stock-ledger/resolveIds';
+import type { WarehouseTransaction } from '@/types/inventory';
 
 interface ConsumableRecord {
+  id: string;
   soPhieu: string;
   ngayXuat: string;
   mayMoc: string;
+  warehouseId: string;
   nguoiNhan: string;
   nguoiDuyet?: string;
   nguoiXacNhanXuat?: string;
@@ -25,6 +41,7 @@ interface ConsumableRecord {
   ghiChu?: string;
   lyDoTuChoi?: string;
   totalValue: number;
+  metadata: Record<string, unknown>;
   status: 'pending' | 'approved' | 'transferred' | 'received' | 'rejected';
   items: Array<{
     itemName: string;
@@ -38,6 +55,31 @@ interface ConsumableRecord {
   transferredAt?: string;
   receivedAt?: string;
   rejectedAt?: string;
+}
+
+function normalizeExcelDate(value: unknown): string {
+  if (typeof value === 'number') {
+    const parsed = XLSX.SSF.parse_date_code(value);
+    if (!parsed) throw new Error(`Ngày xuất không hợp lệ: ${value}`);
+    return normalizeExcelDate(`${parsed.day}/${parsed.month}/${parsed.year}`);
+  }
+
+  const text = String(value ?? '').trim();
+  const localDate = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const year = Number(localDate?.[3] ?? isoDate?.[1]);
+  const month = Number(localDate?.[2] ?? isoDate?.[2]);
+  const day = Number(localDate?.[1] ?? isoDate?.[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    !year || !month || !day ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    throw new Error(`Ngày xuất không hợp lệ: ${text}`);
+  }
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 export const XuatVatTuTieuHao: React.FC = () => {
@@ -85,81 +127,166 @@ export const XuatVatTuTieuHao: React.FC = () => {
   const [rejectReason, setRejectReason] = useState('');
   const [isRejecting, setIsRejecting] = useState(false);
 
-  const loadExports = () => {
+  const loadExports = async () => {
     try {
-      const data = localStorage.getItem('consumableExports');
-      if (data) {
-        const parsed = JSON.parse(data);
-        const withStatus = parsed.map((exp: any) => ({
-          ...exp,
-          status: exp.status || 'pending'
-        }));
-        setExportsList(withStatus);
-        setSelectedIds(new Set());
-        setIsAllSelected(false);
-        localStorage.setItem('consumableExports', JSON.stringify(withStatus));
+      const result = await listDocuments({ documentType: 'OIL_OUT' });
+      if (!result.ok) throw new Error(result.error);
+      const categoriesResult = await getCategories();
+      const categories = categoriesResult.ok ? categoriesResult.data : [];
+      const records: ConsumableRecord[] = [];
+
+      for (const doc of result.data) {
+        const metadata = doc.metadata || {};
+        const status = doc.workflow_status ||
+          (doc.status === 'posted' ? 'transferred' : doc.status) ||
+          'pending';
+        records.push({
+          id: doc.id,
+          soPhieu: doc.reference_number,
+          ngayXuat: doc.transaction_date,
+          mayMoc: String(metadata.machineName || metadata.machineId || ''),
+          warehouseId: doc.warehouse_id || '',
+          nguoiNhan: String(metadata.recipient || ''),
+          lyDo: String(metadata.reason || ''),
+          ghiChu: doc.notes || '',
+          lyDoTuChoi: doc.rejected_reason || undefined,
+          totalValue: Number(doc.total_value) || 0,
+          metadata,
+          status: status as ConsumableRecord['status'],
+          items: (doc.lines ?? []).map(line => {
+            const category = categories.find(item =>
+              item.id === line.product_id ||
+              item.maLoai === line.product_id
+            );
+            return {
+              itemName: category?.tenLoai || line.product_id,
+              quantity: Number(line.quantity) || 0,
+              unit: line.unit || '',
+              price: Number(line.unit_cost) || 0,
+              totalValue: Number(line.total_value) || 0,
+            };
+          }),
+          createdAt: doc.created_at,
+          approvedAt: doc.approved_at || undefined,
+          transferredAt: doc.transferred_at || undefined,
+          receivedAt: doc.received_at || undefined,
+          rejectedAt: doc.rejected_at || undefined,
+        });
       }
+      setExportsList(records);
+      setSelectedIds(new Set());
+      setIsAllSelected(false);
     } catch (error) {
       console.error(error);
+      toast.error(`Không tải được phiếu xuất vật tư: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
     }
   };
 
   useEffect(() => {
-    loadExports();
+    void loadExports();
   }, []);
 
   const handleSuccess = () => {
     setOpen(false);
-    loadExports();
-    toast.success('Phiếu xuất vật tư đã được thêm');
+    void loadExports();
   };
 
-  // Cập nhật trạng thái
-  const updateExportStatus = (soPhieu: string, newStatus: 'approved' | 'transferred' | 'received' | 'rejected', lyDo?: string) => {
-    const updatedList = exportsList.map(exp => {
-      if (exp.soPhieu === soPhieu) {
-        const updated: ConsumableRecord = { ...exp, status: newStatus };
-        const now = new Date().toISOString();
-        const currentUser = user?.fullName || user?.name || 'System';
-        
-        if (newStatus === 'approved') {
-          updated.approvedAt = now;
-          updated.nguoiDuyet = currentUser;
-        } else if (newStatus === 'transferred') {
-          updated.transferredAt = now;
-          updated.nguoiXacNhanXuat = currentUser;
-        } else if (newStatus === 'received') {
-          updated.receivedAt = now;
-          updated.nguoiNhanXacNhan = currentUser;
-        } else if (newStatus === 'rejected') {
-          updated.rejectedAt = now;
-          updated.lyDoTuChoi = lyDo || 'Không có lý do';
-        }
-        
-        return updated;
-      }
-      return exp;
+  const handleSubmitAPI = async (
+    transaction: Omit<WarehouseTransaction, 'id' | 'createdAt'>
+  ) => {
+    if (!transaction.warehouse_id) throw new Error('Vui lòng chọn kho xuất.');
+    const warehouseResult = await getWarehouses();
+    if (!warehouseResult.ok) throw new Error(warehouseResult.error);
+    if (!warehouseResult.data.some(warehouse =>
+      warehouse.tenKho === transaction.warehouse_id && warehouse.status !== 'inactive'
+    )) {
+      throw new Error(`Kho xuất "${transaction.warehouse_id}" không tồn tại hoặc đã ngừng hoạt động.`);
+    }
+
+    const result = await createDocument({
+      documentType: 'OIL_OUT',
+      referenceNumber: transaction.referenceNumber,
+      transactionDate: transaction.transactionDate,
+      warehouseId: transaction.warehouse_id,
+      createdBy: transaction.created_by,
+      notes: transaction.notes,
+      metadata: {
+        machineName: transaction.machine_id || '',
+        recipient: transaction.recipient || '',
+        reason: transaction.reason || '',
+      },
+      lines: (transaction.items ?? []).map((item, index) => ({
+        lineNo: index + 1,
+        productId: resolveProductId(item.category_id || item.itemId || item.itemName),
+        quantity: item.quantity,
+        unit: item.unit,
+        unitCost: item.price ?? 0,
+        totalValue: item.totalValue ?? item.quantity * (item.price ?? 0),
+        notes: item.ghiChu,
+      })),
     });
-    
-    setExportsList(updatedList);
-    localStorage.setItem('consumableExports', JSON.stringify(updatedList));
-    
-    const statusMessages = {
-      approved: 'đã được duyệt',
-      transferred: 'đã được xác nhận xuất',
-      received: 'đã được xác nhận nhận',
-      rejected: 'đã bị từ chối'
-    };
-    
-    toast.success(`Phiếu ${soPhieu} ${statusMessages[newStatus]}`);
+    if (!result.ok) throw new Error(result.error);
+  };
+
+  const updateExportStatus = async (
+    soPhieu: string,
+    newStatus: 'approved' | 'transferred' | 'received' | 'rejected',
+    lyDo?: string
+  ): Promise<boolean> => {
+    const exp = exportsList.find(record => record.soPhieu === soPhieu);
+    if (!exp) {
+      toast.error(`Không tìm thấy phiếu ${soPhieu}`);
+      return false;
+    }
+
+    try {
+      if (newStatus === 'transferred') {
+        for (const item of exp.items) {
+          const productId = resolveProductId(item.itemName);
+          const validation = await validateStock(productId, exp.warehouseId, item.quantity);
+          if (!validation.ok) throw new Error(validation.error);
+          if (!validation.sufficient) {
+            throw new Error(`Kho ${exp.warehouseId} không đủ tồn ${item.itemName}: cần ${item.quantity}, còn ${validation.onHand}.`);
+          }
+        }
+
+        const postingResult = await postDocument(exp.id, user?.msnv || '');
+        if (!postingResult.ok) throw new Error(postingResult.error);
+      }
+
+      if (newStatus !== 'transferred') {
+        const statusResult = await updateWorkflowStatus(
+          exp.id,
+          newStatus,
+          user?.fullName || user?.name || '',
+          lyDo
+        );
+        if (!statusResult.ok) throw new Error(statusResult.error);
+      }
+
+      const statusMessages = {
+        approved: 'đã được duyệt',
+        transferred: 'đã được xác nhận xuất',
+        received: 'đã được xác nhận nhận',
+        rejected: 'đã bị từ chối',
+      };
+      toast.success(`Phiếu ${soPhieu} ${statusMessages[newStatus]}`);
+      void loadExports();
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Lỗi cập nhật phiếu xuất vật tư');
+      return false;
+    }
   };
 
   // ===== EDIT HANDLERS =====
   const handleEdit = (exp: ConsumableRecord) => {
     setEditFormData({
+      id: exp.id,
       soPhieu: exp.soPhieu,
       ngayXuat: exp.ngayXuat,
       mayMoc: exp.mayMoc,
+      warehouseId: exp.warehouseId,
       nguoiNhan: exp.nguoiNhan,
       lyDo: exp.lyDo || '',
       ghiChu: exp.ghiChu || '',
@@ -174,39 +301,36 @@ export const XuatVatTuTieuHao: React.FC = () => {
     
     setIsSaving(true);
     try {
-      // Tính lại tổng tiền
-      const newTotalValue = editFormData.items.reduce((sum: number, item: any) => sum + (item.quantity * item.price), 0);
-      
-      // Cập nhật dữ liệu
-      const updatedExports = exportsList.map(exp => {
-        if (exp.soPhieu === editFormData.soPhieu) {
-          return {
-            ...exp,
-            ngayXuat: editFormData.ngayXuat,
-            mayMoc: editFormData.mayMoc,
-            nguoiNhan: editFormData.nguoiNhan,
-            lyDo: editFormData.lyDo,
-            ghiChu: editFormData.ghiChu,
-            items: editFormData.items.map((item: any) => ({
-              ...item,
-              totalValue: item.quantity * item.price
-            })),
-            totalValue: newTotalValue
-          };
-        }
-        return exp;
+      const current = exportsList.find(exp => exp.id === editFormData.id);
+      if (!current) throw new Error('Không tìm thấy phiếu cần cập nhật.');
+      const result = await updateDocument(current.id, {
+        transactionDate: editFormData.ngayXuat,
+        notes: editFormData.ghiChu || null,
+        metadata: {
+          ...current.metadata,
+          machineName: editFormData.mayMoc,
+          recipient: editFormData.nguoiNhan,
+          reason: editFormData.lyDo,
+        },
+        lines: editFormData.items.map((item: any, index: number) => ({
+          lineNo: index + 1,
+          productId: resolveProductId(item.itemName),
+          quantity: Number(item.quantity),
+          unit: item.unit || null,
+          unitCost: Number(item.price) || 0,
+          totalValue: Number(item.quantity) * (Number(item.price) || 0),
+        })),
       });
-      
-      localStorage.setItem('consumableExports', JSON.stringify(updatedExports));
-      setExportsList(updatedExports);
-      
+      if (!result.ok) throw new Error(result.error);
+
       setEditOpen(false);
       setEditFormData(null);
       toast.success('Đã cập nhật phiếu xuất vật tư thành công!');
-      loadExports();
+      void loadExports();
     } catch (error) {
       console.error('Error updating:', error);
-      toast.error('Lỗi cập nhật phiếu xuất vật tư');
+      toast.error(error instanceof Error ? error.message : 'Lỗi cập nhật phiếu xuất vật tư');
+      void loadExports();
     } finally {
       setIsSaving(false);
     }
@@ -307,32 +431,19 @@ export const XuatVatTuTieuHao: React.FC = () => {
     setIsApproving(true);
     try {
       let approvedCount = 0;
-      const now = new Date().toISOString();
-      const currentUser = user?.fullName || user?.name || 'System';
-      
-      const updatedList = exportsList.map(exp => {
+      for (const exp of exportsList) {
         if (selectedIds.has(exp.soPhieu) && exp.status === 'pending') {
+          if (!await updateExportStatus(exp.soPhieu, 'approved')) return;
           approvedCount++;
-          return {
-            ...exp,
-            status: 'approved' as const,
-            approvedAt: now,
-            nguoiDuyet: currentUser
-          };
         }
-        return exp;
-      });
-      
-      localStorage.setItem('consumableExports', JSON.stringify(updatedList));
-      setExportsList(updatedList);
+      }
       setSelectedIds(new Set());
       setIsAllSelected(false);
-      
       toast.success(`Đã duyệt thành công ${approvedCount} phiếu xuất vật tư`);
       setApproveDialogOpen(false);
     } catch (error) {
-      console.error('Error approving:', error);
-      toast.error('Lỗi khi duyệt phiếu xuất vật tư');
+      toast.error(error instanceof Error ? error.message : 'Lỗi khi duyệt phiếu xuất vật tư');
+      void loadExports();
     } finally {
       setIsApproving(false);
     }
@@ -361,32 +472,19 @@ export const XuatVatTuTieuHao: React.FC = () => {
     setIsTransferring(true);
     try {
       let transferCount = 0;
-      const now = new Date().toISOString();
-      const currentUser = user?.fullName || user?.name || 'System';
-      
-      const updatedList = exportsList.map(exp => {
+      for (const exp of exportsList) {
         if (selectedIds.has(exp.soPhieu) && exp.status === 'approved') {
+          if (!await updateExportStatus(exp.soPhieu, 'transferred')) return;
           transferCount++;
-          return {
-            ...exp,
-            status: 'transferred' as const,
-            transferredAt: now,
-            nguoiXacNhanXuat: currentUser
-          };
         }
-        return exp;
-      });
-      
-      localStorage.setItem('consumableExports', JSON.stringify(updatedList));
-      setExportsList(updatedList);
+      }
       setSelectedIds(new Set());
       setIsAllSelected(false);
-      
       toast.success(`Đã xác nhận xuất thành công ${transferCount} phiếu`);
       setTransferDialogOpen(false);
     } catch (error) {
-      console.error('Error transferring:', error);
-      toast.error('Lỗi khi xác nhận xuất phiếu');
+      toast.error(error instanceof Error ? error.message : 'Lỗi khi xác nhận xuất phiếu');
+      void loadExports();
     } finally {
       setIsTransferring(false);
     }
@@ -415,32 +513,19 @@ export const XuatVatTuTieuHao: React.FC = () => {
     setIsReceiving(true);
     try {
       let receiveCount = 0;
-      const now = new Date().toISOString();
-      const currentUser = user?.fullName || user?.name || 'System';
-      
-      const updatedList = exportsList.map(exp => {
+      for (const exp of exportsList) {
         if (selectedIds.has(exp.soPhieu) && exp.status === 'transferred') {
+          if (!await updateExportStatus(exp.soPhieu, 'received')) return;
           receiveCount++;
-          return {
-            ...exp,
-            status: 'received' as const,
-            receivedAt: now,
-            nguoiNhanXacNhan: currentUser
-          };
         }
-        return exp;
-      });
-      
-      localStorage.setItem('consumableExports', JSON.stringify(updatedList));
-      setExportsList(updatedList);
+      }
       setSelectedIds(new Set());
       setIsAllSelected(false);
-      
       toast.success(`Đã xác nhận nhận thành công ${receiveCount} phiếu`);
       setReceiveDialogOpen(false);
     } catch (error) {
-      console.error('Error receiving:', error);
-      toast.error('Lỗi khi xác nhận nhận phiếu');
+      toast.error(error instanceof Error ? error.message : 'Lỗi khi xác nhận nhận phiếu');
+      void loadExports();
     } finally {
       setIsReceiving(false);
     }
@@ -475,32 +560,20 @@ export const XuatVatTuTieuHao: React.FC = () => {
     setIsRejecting(true);
     try {
       let rejectedCount = 0;
-      const now = new Date().toISOString();
-      
-      const updatedList = exportsList.map(exp => {
+      for (const exp of exportsList) {
         if (selectedIds.has(exp.soPhieu) && (exp.status === 'pending' || exp.status === 'approved')) {
+          if (!await updateExportStatus(exp.soPhieu, 'rejected', rejectReason)) return;
           rejectedCount++;
-          return {
-            ...exp,
-            status: 'rejected' as const,
-            rejectedAt: now,
-            lyDoTuChoi: rejectReason
-          };
         }
-        return exp;
-      });
-      
-      localStorage.setItem('consumableExports', JSON.stringify(updatedList));
-      setExportsList(updatedList);
+      }
       setSelectedIds(new Set());
       setIsAllSelected(false);
-      
       toast.success(`Đã từ chối thành công ${rejectedCount} phiếu xuất vật tư`);
       setRejectDialogOpen(false);
       setRejectReason('');
     } catch (error) {
-      console.error('Error rejecting:', error);
-      toast.error('Lỗi khi từ chối phiếu xuất vật tư');
+      toast.error(error instanceof Error ? error.message : 'Lỗi từ chối phiếu xuất vật tư');
+      void loadExports();
     } finally {
       setIsRejecting(false);
     }
@@ -531,6 +604,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
 
         const columnMap: { [key: string]: string } = {
           'Ngày xuất': 'ngayXuat',
+          'Kho xuất': 'warehouseId',
           'Máy móc': 'mayMoc',
           'Người nhận': 'nguoiNhan',
           'Lý do': 'lyDo',
@@ -542,7 +616,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
           'Ghi chú': 'ghiChu'
         };
 
-        const requiredFields = ['Ngày xuất', 'Máy móc', 'Người nhận', 'Tên vật tư', 'Số lượng', 'Đơn vị', 'Đơn giá'];
+        const requiredFields = ['Ngày xuất', 'Kho xuất', 'Máy móc', 'Người nhận', 'Tên vật tư', 'Số lượng', 'Đơn vị', 'Đơn giá'];
         const missingFields = requiredFields.filter(field => !columns.includes(field));
         
         if (missingFields.length > 0) {
@@ -559,7 +633,11 @@ export const XuatVatTuTieuHao: React.FC = () => {
             mappedRow[mappedKey] = row[key];
           });
 
-          mappedRow.quantity = Number(mappedRow.quantity) || 1;
+          mappedRow.ngayXuat = normalizeExcelDate(mappedRow.ngayXuat);
+          mappedRow.quantity = Number(mappedRow.quantity);
+          if (!Number.isFinite(mappedRow.quantity) || mappedRow.quantity <= 0) {
+            throw new Error(`Số lượng không hợp lệ: ${mappedRow.quantity}`);
+          }
           mappedRow.price = Number(String(mappedRow.price).replace(/,/g, '')) || 0;
           mappedRow.totalValue = Number(String(mappedRow.totalValue).replace(/,/g, '')) || 0;
           
@@ -598,12 +676,13 @@ export const XuatVatTuTieuHao: React.FC = () => {
     setIsProcessing(true);
     try {
       const groupedData = excelData.reduce((acc: any, row: any) => {
-        const key = `${row.mayMoc || 'unknown'}_${row.ngayXuat}`;
+        const key = `${row.warehouseId}_${row.mayMoc || 'unknown'}_${row.ngayXuat}`;
         
         if (!acc[key]) {
           acc[key] = {
             soPhieu: `VT${Date.now()}_${Object.keys(acc).length + 1}`,
             ngayXuat: row.ngayXuat || new Date().toISOString().split('T')[0],
+            warehouseId: row.warehouseId,
             mayMoc: row.mayMoc || '',
             nguoiNhan: row.nguoiNhan || '',
             lyDo: row.lyDo || '',
@@ -627,17 +706,44 @@ export const XuatVatTuTieuHao: React.FC = () => {
         return acc;
       }, {});
 
-      const importRecords = Object.values(groupedData) as ConsumableRecord[];
-      
-      const existingExports = JSON.parse(localStorage.getItem('consumableExports') || '[]');
-      const updatedExports = [...existingExports, ...importRecords];
-      localStorage.setItem('consumableExports', JSON.stringify(updatedExports));
-      
-      setExportsList(updatedExports);
-      
+      const importRecords = Object.values(groupedData) as Array<{
+        soPhieu: string;
+        ngayXuat: string;
+        warehouseId: string;
+        mayMoc: string;
+        nguoiNhan: string;
+        lyDo: string;
+        ghiChu: string;
+        items: ConsumableRecord['items'];
+      }>;
+      for (const record of importRecords) {
+        await handleSubmitAPI({
+          type: 'oil_export',
+          referenceNumber: record.soPhieu,
+          transactionDate: record.ngayXuat,
+          warehouse_id: record.warehouseId,
+          machine_id: record.mayMoc,
+          recipient: record.nguoiNhan,
+          reason: record.lyDo,
+          created_by: user?.name || '',
+          operator: record.nguoiNhan || user?.name || '',
+          status: 'pending',
+          notes: record.ghiChu,
+          items: record.items.map((item, index) => ({
+            id: `excel-${index}`,
+            itemName: item.itemName,
+            quantity: item.quantity,
+            unit: item.unit,
+            price: item.price,
+            totalValue: item.totalValue,
+          })),
+        });
+      }
+
       toast.success(`Import thành công ${importRecords.length} phiếu xuất vật tư`);
       setExcelData([]);
       setImportExcelOpen(false);
+      void loadExports();
     } catch (error) {
       console.error('Error importing Excel:', error);
       toast.error('Lỗi import dữ liệu: ' + (error as Error).message);
@@ -679,17 +785,19 @@ export const XuatVatTuTieuHao: React.FC = () => {
   const confirmDelete = async () => {
     setIsDeleting(true);
     try {
-      const remainingExports = exportsList.filter(exp => !selectedIds.has(exp.soPhieu));
-      localStorage.setItem('consumableExports', JSON.stringify(remainingExports));
-      setExportsList(remainingExports);
+      for (const record of exportsList.filter(exp => selectedIds.has(exp.soPhieu))) {
+        const result = await deleteDocument(record.id);
+        if (!result.ok) throw new Error(`Phiếu ${record.soPhieu}: ${result.error}`);
+      }
+      await loadExports();
       setSelectedIds(new Set());
       setIsAllSelected(false);
-      
       toast.success(`Đã xóa thành công ${selectedIds.size} phiếu xuất vật tư`);
       setDeleteDialogOpen(false);
     } catch (error) {
       console.error('Error deleting:', error);
-      toast.error('Lỗi khi xóa phiếu xuất vật tư');
+      toast.error(error instanceof Error ? error.message : 'Lỗi khi xóa phiếu xuất vật tư');
+      void loadExports();
     } finally {
       setIsDeleting(false);
     }
@@ -731,6 +839,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
       <div style={{ marginBottom: 20 }}>
         <p><strong>Số phiếu:</strong> {data.soPhieu}</p>
         <p><strong>Ngày xuất:</strong> {data.ngayXuat}</p>
+        <p><strong>Kho xuất:</strong> {data.warehouseId}</p>
         <p><strong>Máy móc / Bộ phận:</strong> {data.mayMoc}</p>
         <p><strong>Người nhận:</strong> {data.nguoiNhan}</p>
         {data.nguoiDuyet && <p><strong>Người duyệt:</strong> {data.nguoiDuyet}</p>}
@@ -799,6 +908,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
           </p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          <HomeButton />
           {/* Nút Import Excel */}
           <Dialog open={importExcelOpen} onOpenChange={setImportExcelOpen}>
             <DialogTrigger asChild>
@@ -807,6 +917,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
               </Button>
             </DialogTrigger>
             <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-white p-6">
+              <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
               <DialogHeader className="mb-4">
                 <DialogTitle className="text-xl">Import phiếu xuất vật tư từ Excel</DialogTitle>
               </DialogHeader>
@@ -834,10 +945,10 @@ export const XuatVatTuTieuHao: React.FC = () => {
                 <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
                   <h4 className="font-medium text-blue-900 mb-2">📋 Cấu trúc file Excel:</h4>
                   <div className="text-sm text-blue-800 space-y-1">
-                    <p><span className="font-semibold">Cột bắt buộc:</span> Ngày xuất, Máy móc, Người nhận, Tên vật tư, Số lượng, Đơn vị, Đơn giá</p>
+                    <p><span className="font-semibold">Cột bắt buộc:</span> Ngày xuất, Kho xuất, Máy móc, Người nhận, Tên vật tư, Số lượng, Đơn vị, Đơn giá</p>
                     <p><span className="font-semibold">Cột tùy chọn:</span> Thành tiền, Lý do, Ghi chú</p>
                     <p className="text-xs text-blue-600 mt-1">* Nếu không có cột "Thành tiền", hệ thống sẽ tự động tính = Số lượng × Đơn giá</p>
-                    <p className="text-xs text-blue-600">* Các vật tư cùng "Máy móc" và "Ngày xuất" sẽ được nhóm thành 1 phiếu xuất</p>
+                    <p className="text-xs text-blue-600">* Các vật tư cùng "Kho xuất", "Máy móc" và "Ngày xuất" sẽ được nhóm thành 1 phiếu xuất</p>
                   </div>
                   <Button 
                     variant="link" 
@@ -845,7 +956,8 @@ export const XuatVatTuTieuHao: React.FC = () => {
                     onClick={() => {
                       const sampleData = [
                         {
-                          'Ngày xuất': '22/01/2025',
+                          'Ngày xuất': '2025-01-22',
+                          'Kho xuất': 'Kho Tổng',
                           'Máy móc': 'Máy CNC 001',
                           'Người nhận': 'Nguyễn Văn A',
                           'Lý do': 'Bảo trì máy',
@@ -887,6 +999,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
                           <tr>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">STT</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Ngày xuất</th>
+                            <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Kho xuất</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Máy móc</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Người nhận</th>
                             <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Tên vật tư</th>
@@ -901,6 +1014,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
                             <tr key={idx} className="hover:bg-gray-50">
                               <td className="px-4 py-2 text-sm text-gray-900">{idx + 1}</td>
                               <td className="px-4 py-2 text-sm text-gray-900">{row.ngayXuat}</td>
+                              <td className="px-4 py-2 text-sm text-gray-900">{row.warehouseId}</td>
                               <td className="px-4 py-2 text-sm text-gray-900">{row.mayMoc}</td>
                               <td className="px-4 py-2 text-sm text-gray-900">{row.nguoiNhan}</td>
                               <td className="px-4 py-2 text-sm text-gray-900">{row.itemName}</td>
@@ -956,7 +1070,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
               <DialogHeader>
                 <DialogTitle className="text-xl">Tạo phiếu xuất vật tư tiêu hao mới</DialogTitle>
               </DialogHeader>
-              <ConsumableExport onSuccess={handleSuccess} />
+              <ConsumableExport onSubmit={handleSubmitAPI} onSuccess={handleSuccess} />
             </DialogContent>
           </Dialog>
 
@@ -1067,6 +1181,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Số phiếu</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ngày xuất</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Kho xuất</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Máy móc</th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Người nhận</th>
                 <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Tổng tiền</th>
@@ -1094,6 +1209,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{exp.soPhieu}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{exp.ngayXuat}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{exp.warehouseId}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{exp.mayMoc}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{exp.nguoiNhan}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-right text-teal-600 font-semibold">
@@ -1181,7 +1297,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
               ))}
               {exportsList.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-6 py-10 text-center text-gray-400">
+                  <td colSpan={10} className="px-6 py-10 text-center text-gray-400">
                     Chưa có phiếu xuất vật tư nào. Nhấn "Thêm phiếu xuất" để tạo mới hoặc "Import Excel" để nhập từ file.
                   </td>
                 </tr>
@@ -1194,6 +1310,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
       {/* EDIT DIALOG */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="max-w-6xl max-h-[90vh] overflow-y-auto bg-white p-6">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle className="text-xl">✏️ Chỉnh sửa phiếu xuất vật tư</DialogTitle>
             <p className="text-sm text-gray-500">Sửa thông tin phiếu {editFormData?.soPhieu}</p>
@@ -1214,6 +1331,10 @@ export const XuatVatTuTieuHao: React.FC = () => {
                     value={editFormData.ngayXuat}
                     onChange={(e) => setEditFormData({...editFormData, ngayXuat: e.target.value})}
                   />
+                </div>
+                <div>
+                  <Label className="text-sm font-medium">Kho xuất</Label>
+                  <Input value={editFormData.warehouseId} disabled className="bg-gray-100" />
                 </div>
                 <div>
                   <Label className="text-sm font-medium">Máy móc</Label>
@@ -1495,6 +1616,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
       {/* Dialog từ chối hàng loạt */}
       <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
         <DialogContent className="bg-white p-6">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle>Xác nhận từ chối</DialogTitle>
           </DialogHeader>

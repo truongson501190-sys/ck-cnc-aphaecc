@@ -44,26 +44,6 @@ export function hasWmsPermission(user: PermissionUser | null | undefined, menuLa
   
   if (user.role === 'admin') return true;
   
-  const wmsPermissionsStr = localStorage.getItem('wms_permissions');
-  if (!wmsPermissionsStr) return false;
-  
-  try {
-    const wmsPermissions = JSON.parse(wmsPermissionsStr);
-    const userRole = user.roleGroup || user.position || 'Thợ CNC';
-    const userMsnv = user.msnv || '';
-    const menuKey = MENU_LABEL_TO_KEY[menuLabel] || menuLabel;
-    
-    if (wmsPermissions[userMsnv]?.[menuKey]) {
-      return true;
-    }
-    
-    if (wmsPermissions[userRole]?.[menuKey]) {
-      return true;
-    }
-    
-    return false;
-  } catch (e) {
-    console.error('Error checking wms_permissions:', e);
-    return false;
-  }
+  // Permission checks are handled by usePermission/AuthContext against Supabase.
+  return false;
 }

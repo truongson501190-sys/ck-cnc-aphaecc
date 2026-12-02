@@ -51,6 +51,7 @@ export interface PostWarehouseMovementInput {
   kind: WarehouseMovementKind;
   lines: PostMovementLineInput[];
   warehouseId?: string;
+  warehouseIdIsLedgerKey?: boolean;
   fromWarehouseId?: string;
   toWarehouseId?: string;
   reference: string;

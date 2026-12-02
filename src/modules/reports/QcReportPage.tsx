@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -12,8 +13,9 @@ import type { QcReport } from '@/types/qc';
 import { useAuth } from '@/contexts/AuthContext';
 import { Plus, ArrowLeft, ClipboardCheck, CheckCircle2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import { loadReports, saveReports } from '@/lib/reportsStorage';
+import { loadReports, saveReport } from '@/lib/reportsStorage';
 import { usePermission } from '@/hooks/usePermission';
+import { deleteReport } from '@/api/reports';
 
 export function QcReportPage() {
   const navigate = useNavigate();
@@ -41,11 +43,6 @@ export function QcReportPage() {
     return () => window.removeEventListener('app-data-synced', onSynced);
   }, []);
 
-  const persistReports = async (updated: QcReport[]) => {
-    setReports(updated);
-    await saveReports('qc', updated);
-  };
-
   const filteredReports = useMemo(() => {
     return reports.filter((r) => {
       const q = searchTerm.toLowerCase();
@@ -71,21 +68,31 @@ export function QcReportPage() {
     return { total: reports.length, thisMonth, ok, ng, passRate };
   }, [reports]);
 
-  const handleAdd = (data: Omit<QcReport, 'id' | 'createdAt'>) => {
+  const handleAdd = async (data: Omit<QcReport, 'id' | 'createdAt'>) => {
     const newReport: QcReport = {
       ...data,
       id: Date.now().toString(),
       createdAt: new Date().toISOString(),
     };
-    void persistReports([...reports, newReport]);
-    setIsDialogOpen(false);
-    toast.success('Thêm báo cáo QC thành công');
+    try {
+      await saveReport('qc', newReport);
+      setReports((current) => [newReport, ...current]);
+      setIsDialogOpen(false);
+      toast.success('Thêm báo cáo QC thành công');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không thể lưu báo cáo QC');
+    }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('Bạn có chắc chắn muốn xóa báo cáo này?')) {
-      void persistReports(reports.filter((r) => r.id !== id));
-      toast.success('Đã xóa báo cáo');
+      try {
+        await deleteReport('qc', id);
+        setReports(reports.filter((r) => r.id !== id));
+        toast.success('Đã xóa báo cáo');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Không thể xóa báo cáo QC');
+      }
     }
   };
 
@@ -117,6 +124,7 @@ export function QcReportPage() {
                 </Button>
               </DialogTrigger>
               <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+                <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
                 <DialogHeader>
                   <DialogTitle>Thêm báo cáo QC mới</DialogTitle>
                 </DialogHeader>

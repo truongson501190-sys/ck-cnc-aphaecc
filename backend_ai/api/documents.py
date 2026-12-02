@@ -10,8 +10,7 @@ from typing import Optional, List
 from pydantic import BaseModel
 import tempfile
 
-from backend_ai.gateway import get_gateway
-from backend_ai.processing_context import ProcessingContext
+from core.gateway import get_gateway
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 

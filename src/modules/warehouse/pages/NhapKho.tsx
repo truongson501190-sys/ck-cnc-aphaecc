@@ -2,11 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import { WarehouseImport } from '@/modules/warehouse/components/WarehouseImport';
 import { toast } from 'sonner';
-import { listDocuments, deleteDocument, createDocument, postDocument } from '@/api/stockDocument';
-import { getSupabase } from '@/supabase';
+import { listDocuments, deleteDocument, createDocument, postDocument, updateDocument } from '@/api/stockDocument';
 import type { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventory';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Plus, Eye, Download, Upload, X, Trash2, CheckSquare, Square, FileSpreadsheet, Edit, Save } from 'lucide-react';
 import { usePermission } from '@/hooks/usePermission';
@@ -123,19 +124,10 @@ export const NhapKho: React.FC = () => {
       }
 
       // Fetch kèm lines cho từng document (Supabase nested hoặc query riêng)
-      const client = getSupabase();
       const records: ImportRecord[] = [];
 
       for (const doc of result.data) {
-        let lines: any[] = [];
-        if (client) {
-          const { data: lineData } = await client
-            .from('stock_document_lines')
-            .select('*')
-            .eq('document_id', doc.id)
-            .order('line_no');
-          lines = lineData ?? [];
-        }
+        const lines = doc.lines ?? [];
 
         records.push({
           id: doc.id,
@@ -271,20 +263,13 @@ export const NhapKho: React.FC = () => {
     if (!editFormData) return;
     setIsSaving(true);
     try {
-      const client = getSupabase();
-      if (!client) throw new Error('Supabase not available');
-
-      const { error } = await client
-        .from('stock_documents')
-        .update({
-          transaction_date: editFormData.ngayNhap,
-          warehouse_id: editFormData.khoNhap,
-          supplier: editFormData.nhaCungCap || null,
-          notes: editFormData.ghiChu || null,
-        })
-        .eq('id', editFormData.id);
-
-      if (error) throw new Error(error.message);
+      const result = await updateDocument(editFormData.id, {
+        transactionDate: editFormData.ngayNhap,
+        warehouseId: editFormData.khoNhap,
+        supplier: editFormData.nhaCungCap || null,
+        notes: editFormData.ghiChu || null,
+      });
+      if (!result.ok) throw new Error(result.error);
 
       toast.success('Đã cập nhật phiếu nhập');
       setEditOpen(false);
@@ -633,6 +618,7 @@ export const NhapKho: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <HomeButton />
           {/* Import Excel */}
           <Dialog open={importExcelOpen} onOpenChange={setImportExcelOpen}>
             <DialogTrigger asChild>
@@ -641,6 +627,7 @@ export const NhapKho: React.FC = () => {
               </Button>
             </DialogTrigger>
             <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-white p-6">
+              <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
               <DialogHeader className="mb-4">
                 <DialogTitle className="text-xl">Import phiếu nhập từ Excel</DialogTitle>
               </DialogHeader>
@@ -983,6 +970,7 @@ export const NhapKho: React.FC = () => {
       {/* EDIT DIALOG — chỉ metadata */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-white p-6">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle className="text-xl">✏️ Chỉnh sửa phiếu nhập</DialogTitle>
             <p className="text-sm text-gray-500">

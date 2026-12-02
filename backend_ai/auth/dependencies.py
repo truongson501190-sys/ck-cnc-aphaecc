@@ -1,32 +1,41 @@
-from fastapi import Depends, HTTPException, status
+from typing import TypedDict
+
+from fastapi import Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
-from database import get_db
+
+from config.settings import settings
 from core.security import decode_token
-from models.user import User
+from jose import JWTError
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
-def get_current_user(
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-) -> User:
+class AuthenticatedEmployee(TypedDict):
+    msnv: str
+    role: str
+    role_group: str
+
+def get_current_user(token: str = Depends(oauth2_scheme)) -> AuthenticatedEmployee:
+    if not settings.jwt_secret_key:
+        raise HTTPException(status_code=503, detail="JWT authentication is not configured")
     try:
         payload = decode_token(token)
-        username = payload.get("sub")
-        if not username:
-            raise HTTPException(status_code=401, detail="Invalid token")
-    except:
+    except JWTError as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
+
+    msnv = payload.get("sub")
+    if not isinstance(msnv, str) or not msnv:
         raise HTTPException(status_code=401, detail="Invalid token")
-    
-    user = db.query(User).filter(User.username == username).first()
-    if not user or not user.is_active:
-        raise HTTPException(status_code=401, detail="User inactive")
-    return user
+
+    return {
+        "msnv": msnv,
+        "role": str(payload.get("role") or "user"),
+        "role_group": str(payload.get("role_group") or ""),
+    }
 
 def require_role(role_name: str):
-    def dependency(user: User = Depends(get_current_user)):
-        if not any(role.name == role_name for role in user.roles):
+    def dependency(user: AuthenticatedEmployee = Depends(get_current_user)):
+        roles = {user["role"].casefold(), user["role_group"].casefold()}
+        if role_name.casefold() not in roles:
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return user
     return dependency

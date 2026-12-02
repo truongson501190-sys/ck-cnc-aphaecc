@@ -1,6 +1,7 @@
 // src/modules/warehouse/components/WarehouseImport.tsx
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/DateInput';
 import { Label } from '@/components/ui/label';
@@ -14,7 +15,8 @@ import { Category, Warehouse, Employee } from '@/types/categories';
 import { getSavedCategories } from '@/lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Combobox } from '@/components/ui/combobox';
-import { getSystemUsers, type SystemUser } from '@/hooks/useSystemUsers';
+import type { SystemUser } from '@/hooks/useSystemUsers';
+import { getEmployees } from '@/api/warehouse';
 import { format } from 'date-fns';
 
 interface WarehouseImportProps {
@@ -67,10 +69,24 @@ export function WarehouseImport({ onSubmit }: WarehouseImportProps) {
     return () => window.removeEventListener('focus', handleFocus);
   }, []);
 
-  const loadData = () => {
+  const loadData = async () => {
     try {
       setCategories(getSavedCategories());
-      setSystemUsers(getSystemUsers());
+      const employeeResult = await getEmployees();
+      if (employeeResult.ok) {
+        setSystemUsers(employeeResult.data
+          .filter(employee => employee.status !== 'inactive')
+          .map(employee => ({
+            msnv: employee.msnv,
+            fullName: employee.ho_ten,
+            department: '',
+            position: '',
+            role: 'user',
+            status: 'active',
+            createdAt: '',
+            updatedAt: '',
+          })));
+      }
 
       const savedWarehouses = localStorage.getItem('warehouses') || localStorage.getItem('category_warehouses');
       if (savedWarehouses) {
@@ -287,7 +303,7 @@ export function WarehouseImport({ onSubmit }: WarehouseImportProps) {
               <div className="flex gap-2">
                 <Dialog open={isAddCategoryOpen} onOpenChange={setIsAddCategoryOpen}>
                   <DialogTrigger asChild><Button type="button" variant="outline" size="sm"><Plus className="w-4 h-4 mr-1" /> Thêm chủng loại</Button></DialogTrigger>
-                  <DialogContent><DialogHeader><DialogTitle>Thêm chủng loại</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên chủng loại" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} /></div><Button onClick={handleAddCategory} className="w-full">Lưu</Button></div></DialogContent>
+                  <DialogContent><div className="mb-3 flex justify-end"><DialogHomeButton /></div><DialogHeader><DialogTitle>Thêm chủng loại</DialogTitle></DialogHeader><div className="space-y-4"><Input placeholder="Tên chủng loại" value={newCategory.tenChungLoai} onChange={e => setNewCategory({...newCategory, tenChungLoai: e.target.value})} /><div className="grid grid-cols-2 gap-4"><Input placeholder="Đơn vị tính" value={newCategory.donVi} onChange={e => setNewCategory({...newCategory, donVi: e.target.value})} /><Input type="number" placeholder="Đơn giá" value={newCategory.gia} onChange={e => setNewCategory({...newCategory, gia: e.target.value})} /></div><Button onClick={handleAddCategory} className="w-full">Lưu</Button></div></DialogContent>
                 </Dialog>
                 <Button type="button" onClick={addRow} size="sm" className="bg-green-500 hover:bg-green-600"><Plus className="w-4 h-4 mr-1" /> Thêm dòng</Button>
               </div>

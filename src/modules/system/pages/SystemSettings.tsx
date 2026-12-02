@@ -2,37 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Camera, Globe2, Mail, Server, ShieldCheck, Clock, Building2 } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from 'sonner';
-import { loadArrayFromStorage, saveArrayToStorage } from '@/lib/localStorage';
+import { loadSystemSettings, saveSystemSettings, type SystemSettingsData } from '@/api/systemSettings';
 import { usePermission } from '@/hooks/usePermission';
-
-interface EmailConfig {
-  smtpServer: string;
-  port: string;
-  fromAddress: string;
-}
-
-interface BackupConfig {
-  enabled: boolean;
-  frequency: 'daily' | 'weekly' | 'monthly';
-  retentionDays: number;
-}
-
-interface SystemSettingsData {
-  companyName: string;
-  logoUrl: string;
-  currency: 'VND' | 'USD' | 'EUR';
-  theme: 'light' | 'dark';
-  language: 'vi' | 'en';
-  emailConfig: EmailConfig;
-  backupConfig: BackupConfig;
-}
-
-const STORAGE_KEY = 'erp-system-settings';
 
 const DEFAULT_SETTINGS: SystemSettingsData = {
   companyName: 'CNC-CK ERP',
@@ -71,14 +48,30 @@ export default function SystemSettings() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const stored = loadArrayFromStorage<SystemSettingsData>(STORAGE_KEY);
-    if (stored.length) {
-      setSettings(stored[0]);
-      applyTheme(stored[0].theme);
-    } else {
-      applyTheme(DEFAULT_SETTINGS.theme);
-    }
-  }, []);
+    if (!canView) return;
+    let active = true;
+    void loadSystemSettings()
+      .then((loaded) => {
+        if (!active) return;
+        const merged: SystemSettingsData = loaded
+          ? {
+              ...DEFAULT_SETTINGS,
+              ...loaded,
+              emailConfig: { ...DEFAULT_SETTINGS.emailConfig, ...loaded.emailConfig },
+              backupConfig: { ...DEFAULT_SETTINGS.backupConfig, ...loaded.backupConfig },
+            }
+          : DEFAULT_SETTINGS;
+        setSettings(merged);
+        applyTheme(merged.theme);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error('Không thể tải cài đặt hệ thống:', error);
+        toast.error(error instanceof Error ? error.message : 'Không thể tải cài đặt hệ thống');
+        applyTheme(DEFAULT_SETTINGS.theme);
+      });
+    return () => { active = false; };
+  }, [canView]);
 
   const canSave = useMemo(() => Boolean(settings.companyName.trim() && settings.emailConfig.fromAddress.trim()), [settings]);
 
@@ -98,18 +91,19 @@ export default function SystemSettings() {
     reader.readAsDataURL(file);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!canSave) {
       toast.error('Vui lòng điền đầy đủ thông tin');
       return;
     }
     setSubmitting(true);
     try {
-      saveArrayToStorage(STORAGE_KEY, [settings]);
+      await saveSystemSettings(settings);
       applyTheme(settings.theme);
       toast.success('Đã lưu cài đặt hệ thống');
     } catch (error) {
-      toast.error('Lưu cài đặt thất bại');
+      console.error('Không thể lưu cài đặt hệ thống:', error);
+      toast.error(error instanceof Error ? error.message : 'Lưu cài đặt thất bại');
     } finally {
       setSubmitting(false);
     }
@@ -124,11 +118,14 @@ export default function SystemSettings() {
             <h1 className="text-3xl font-semibold text-slate-900 dark:text-slate-100">Cài đặt hệ thống</h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">Quản lý cấu hình công ty, giao diện, email và backup tự động.</p>
           </div>
-          {canEdit && (
-            <Button onClick={handleSave} disabled={submitting || !canSave || !canEdit}>
-              {submitting ? 'Đang lưu...' : 'Lưu cài đặt'}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <HomeButton />
+            {canEdit && (
+              <Button onClick={handleSave} disabled={submitting || !canSave || !canEdit}>
+                {submitting ? 'Đang lưu...' : 'Lưu cài đặt'}
+              </Button>
+            )}
+          </div>
         </div>
 
         <Card>
@@ -313,7 +310,10 @@ export default function SystemSettings() {
                         value={settings.backupConfig.frequency}
                         onValueChange={(value) => setSettings((prev) => ({
                           ...prev,
-                          backupConfig: { ...prev.backupConfig, frequency: value as BackupConfig['frequency'] },
+                          backupConfig: {
+                            ...prev.backupConfig,
+                            frequency: value as SystemSettingsData['backupConfig']['frequency'],
+                          },
                         }))}
                         disabled={!canEdit}
                       >

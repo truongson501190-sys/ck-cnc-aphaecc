@@ -1,23 +1,12 @@
 import { CategoryTypeManagement } from '@/components/categories/CategoryTypeManagement';
-import { Button } from '@/components/ui/button';
-import { ArrowLeft } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import HomeButton from '@/components/HomeButton';
 
 /** Chủng loại — material / inventory / product / tooling categories only. */
 export function CategoriesPage() {
-  const navigate = useNavigate();
   return (
     <div className="container mx-auto py-6">
-      <div className="mb-6 flex items-center gap-4">
-        {/* Nút quay lại */}
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => navigate('/trang-chu')}
-              className="mt-1 h-10 w-10 border-slate-300 hover:bg-slate-100 shadow-sm rounded-lg"
-            >
-              <ArrowLeft className="w-5 h-5 text-slate-600" />
-            </Button>
+      <div className="app-page-header mb-6 flex items-center gap-4">
+        <HomeButton />
 
         {/* Tiêu đề */}
         <div>

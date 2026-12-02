@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { PieChart, Pie, Cell, Tooltip as ReTooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
@@ -66,12 +67,15 @@ export default function QCReport() {
   return (
     <div className="min-h-screen p-6 bg-slate-50">
       <div className="max-w-7xl mx-auto space-y-6">
-        <div className="flex justify-between items-end">
+        <div className="flex flex-wrap justify-between items-end gap-3">
           <div>
             <h1 className="text-3xl font-bold">Báo cáo QC</h1>
             <p className="text-slate-600">Thống kê chất lượng sản xuất</p>
           </div>
-          <Button onClick={handleExportXlsx}>Export Excel</Button>
+          <div className="flex flex-wrap gap-2">
+            <HomeButton />
+            <Button onClick={handleExportXlsx}>Export Excel</Button>
+          </div>
         </div>
 
         {isLoading ? <Skeleton className="h-64" /> : (

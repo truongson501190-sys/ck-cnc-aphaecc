@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Save } from 'lucide-react';
 import { toast } from 'sonner';
+import { getSupabase } from '@/supabase';
 import type { QcReport, QcResult } from '@/types/qc';
 
 interface QcFormProps {
@@ -34,22 +35,27 @@ export function QcForm({ onSubmit, onCancel }: QcFormProps) {
   const [inspectors, setInspectors] = useState<string[]>([]);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('projects');
-      if (saved) setProjects(JSON.parse(saved));
-    } catch {
-      /* ignore */
-    }
-    try {
-      const savedEmployees = localStorage.getItem('employees');
-      if (savedEmployees) {
-        const list = JSON.parse(savedEmployees) as { hoTen?: string; fullName?: string }[];
-        const names = list.map((e) => e.hoTen || e.fullName).filter((n): n is string => !!n);
-        if (names.length > 0) setInspectors(names);
+    const client = getSupabase();
+    if (!client) return;
+
+    void (async () => {
+      const [projectResult, employeeResult] = await Promise.all([
+        client.from('projects').select('id, ma_du_an, ten_du_an, ten_khach_hang').order('ma_du_an'),
+        client.from('employees').select('msnv, ho_ten').order('ho_ten'),
+      ]);
+      if (!projectResult.error) {
+        setProjects((projectResult.data || []).map((row: any) => ({
+          id: row.id,
+          maDuAn: row.ma_du_an || '',
+          tenKhachHang: row.ten_khach_hang || row.ten_du_an || '',
+        })));
       }
-    } catch {
-      /* ignore */
-    }
+      if (!employeeResult.error) {
+        setInspectors((employeeResult.data || [])
+          .map((row: any) => row.ho_ten)
+          .filter((name: unknown): name is string => typeof name === 'string' && name.trim().length > 0));
+      }
+    })();
   }, []);
 
   const handleChange = (field: string, value: string | number) => {

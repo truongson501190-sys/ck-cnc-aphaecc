@@ -145,10 +145,10 @@ export function ReportTable<T extends Record<string, any>>({
     <div className="space-y-4">
       {/* Header */}
       {(title || description) && (
-        <div className="flex justify-between items-start">
+        <div className="app-page-header flex justify-between items-start">
           <div>
-            {title && <h2 className="text-2xl font-bold">{title}</h2>}
-            {description && <p className="text-sm text-gray-500">{description}</p>}
+            {title && <h2 className="text-2xl font-bold text-slate-900">{title}</h2>}
+            {description && <p className="text-sm text-slate-600">{description}</p>}
           </div>
         </div>
       )}
@@ -178,7 +178,7 @@ export function ReportTable<T extends Record<string, any>>({
       )}
 
       {/* Table */}
-      <div className="border rounded-lg overflow-hidden">
+      <div className="border rounded-lg overflow-hidden bg-white text-slate-900 shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="bg-gray-50 border-b">
@@ -196,7 +196,7 @@ export function ReportTable<T extends Record<string, any>>({
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody className="bg-white">
               {paginatedData.length === 0 ? (
                 <tr>
                   <td colSpan={columns.length} className="text-center py-8 text-gray-500">
@@ -205,7 +205,7 @@ export function ReportTable<T extends Record<string, any>>({
                 </tr>
               ) : (
                 paginatedData.map((row, index) => (
-                  <tr key={index} className="border-b hover:bg-gray-50">
+                  <tr key={index} className="border-b bg-white hover:bg-gray-50">
                     {columns.map((col) => (
                       <td
                         key={String(col.key)}
@@ -226,7 +226,7 @@ export function ReportTable<T extends Record<string, any>>({
         
         {/* Pagination */}
         {totalItems > 0 && (
-          <div className="flex justify-between items-center px-4 py-3 border-t">
+          <div className="flex justify-between items-center px-4 py-3 border-t bg-white">
             <div className="flex items-center gap-2 text-sm text-gray-500">
               <span>Hiển thị</span>
               <select

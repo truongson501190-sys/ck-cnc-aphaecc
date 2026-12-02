@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { toast } from 'sonner';
 
 export type WarehouseOption = { id: string; name: string };
 export type ProductOption = { id: string; name: string; sku?: string };
@@ -44,6 +45,8 @@ export function InventoryCountForm({
     try {
       const qty = await getSystemQty(whId, productId);
       setLines(p => p.map((it, i) => (i === idx ? { ...it, systemQty: qty } : it)));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không tải được tồn kho hệ thống');
     } finally {
       setLoadingSystem(s => ({ ...s, [idx]: false }));
     }
@@ -85,7 +88,7 @@ export function InventoryCountForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="border rounded-lg p-4 space-y-4">
+    <form onSubmit={handleSubmit} className="border border-slate-200 rounded-lg p-4 space-y-4 bg-white text-slate-900 shadow-sm">
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-sm mb-1">Kho kiểm kê</label>

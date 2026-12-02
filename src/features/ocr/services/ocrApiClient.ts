@@ -1,8 +1,7 @@
 // src/features/ocr/services/ocrApiClient.ts
 
 import { AIResponse } from '../types/documentTypes';
-
-const API_BASE = import.meta.env.VITE_AI_API_URL || 'http://localhost:8002';
+import { getBackendApiUrl, getBackendAuthHeaders } from '@/lib/backendAuth';
 
 export interface OCRResponse {
   success: boolean;
@@ -20,8 +19,9 @@ class OCRApiClient {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await fetch(`${API_BASE}/api/ai/document/parse`, {
+    const response = await fetch(getBackendApiUrl('/api/ai/document/parse'), {
       method: 'POST',
+      headers: getBackendAuthHeaders(),
       body: formData,
     });
 
@@ -35,9 +35,9 @@ class OCRApiClient {
   }
 
   async learn(documentId: string, correctedFields: Record<string, any>, userId: string) {
-    const response = await fetch(`${API_BASE}/api/ai/learn`, {
+    const response = await fetch(getBackendApiUrl('/api/ai/learn'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getBackendAuthHeaders() },
       body: JSON.stringify({
         document_id: documentId,
         corrected_fields: correctedFields,
@@ -49,7 +49,9 @@ class OCRApiClient {
   }
 
   async getStats() {
-    const response = await fetch(`${API_BASE}/api/ai/stats`);
+    const response = await fetch(getBackendApiUrl('/assistant/stats'), {
+      headers: getBackendAuthHeaders(),
+    });
     return response.json();
   }
 

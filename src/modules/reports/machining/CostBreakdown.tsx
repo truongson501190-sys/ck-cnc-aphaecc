@@ -2,6 +2,7 @@
 import { useMemo, useState, useEffect } from 'react';
 import { useProductionReports } from '@/hooks/useProductionReports';
 import { ReportTable, Column } from '@/components/ReportTable';
+import HomeButton from '@/components/HomeButton';
 import { supabase } from '@/supabase';
 
 interface CostRow {
@@ -770,6 +771,9 @@ const columns: Column<CostRow>[] = [
   
   return (
     <div className="p-6">
+      <div className="mb-4 flex justify-end">
+        <HomeButton />
+      </div>
       <ReportTable
         data={dataWithPrices}
         columns={columns}

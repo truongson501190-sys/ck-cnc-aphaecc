@@ -1,100 +1,118 @@
 // src/modules/reports/InventoryPage.tsx
-import { useMemo, useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
-import { Package, AlertTriangle, ArrowLeft, Trash2, CheckSquare, FileSpreadsheet, RefreshCw, Square } from 'lucide-react';
+import { Package, AlertTriangle, FileSpreadsheet, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
-import { loadArrayFromStorage, saveArrayToStorage, STORAGE_KEYS } from '@/lib/localStorage';
-import type { Category, Transaction, ImportTransaction, ExportTransaction, TransferTransaction, ConsumableTransaction, AdjustmentTransaction, InventoryCountEntry } from '@/types/warehouse';
+import { getOnHand, getProducts } from '@/api/warehouse';
+import { listMovements } from '@/api/stockLedger';
+import HomeButton from '@/components/HomeButton';
+
+type InventoryRow = {
+  uniqueId: string;
+  code: string;
+  name: string;
+  unit: string;
+  minimumStock: number;
+  currentStock: number;
+  importQuantity: number;
+  exportQuantity: number;
+  isLowStock: boolean;
+  lastCountedAt: string | null;
+  difference: number;
+  isUncatalogued: boolean;
+};
 
 export function InventoryPage() {
-  const navigate = useNavigate();
   const { user } = useAuth();
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [inventoryData, setInventoryData] = useState<any[]>([]);
+  const [inventoryData, setInventoryData] = useState<InventoryRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  const calculateInventory = () => {
+  const calculateInventory = useCallback(async () => {
     setIsLoading(true);
     try {
-      const cats = loadArrayFromStorage<Category>(STORAGE_KEYS.CATEGORIES);
-      setCategories(cats);
+      const [productsResult, onHandResult, movementResult] = await Promise.all([
+        getProducts(),
+        getOnHand(),
+        listMovements(),
+      ]);
+      if (!productsResult.ok) throw new Error(productsResult.error);
+      if (!onHandResult.ok) throw new Error(onHandResult.error);
+      if (!movementResult.ok) throw new Error(movementResult.error);
 
-      // Load all transactions
-      const imports = loadArrayFromStorage<ImportTransaction>(STORAGE_KEYS.IMPORTS);
-      const exports = loadArrayFromStorage<ExportTransaction>(STORAGE_KEYS.EXPORTS);
-      const transfers = loadArrayFromStorage<TransferTransaction>(STORAGE_KEYS.TRANSFERS);
-      const consumables = loadArrayFromStorage<ConsumableTransaction>(STORAGE_KEYS.CONSUMABLES);
-      const adjustments = loadArrayFromStorage<AdjustmentTransaction>(STORAGE_KEYS.ADJUSTMENTS);
+      const productsByName = new Map(
+        productsResult.data.map(product => [product.ten_dao, product])
+      );
+      const onHandByProduct = new Map<string, number>();
+      for (const row of onHandResult.data) {
+        onHandByProduct.set(
+          row.product_id,
+          (onHandByProduct.get(row.product_id) ?? 0) + Number(row.quantity_on_hand)
+        );
+      }
 
-      const allTx: Transaction[] = [
-        ...imports.map(t => ({ ...t, type: 'import' as const })),
-        ...exports.map(t => ({ ...t, type: 'export' as const })),
-        ...transfers.map(t => ({ ...t, type: 'transfer' as const })),
-        ...consumables.map(t => ({ ...t, type: 'consumable' as const })),
-        ...adjustments.map(t => ({ ...t, type: 'adjustment' as const })),
-      ];
+      const movementTotals = new Map<string, { imported: number; exported: number }>();
+      for (const movement of movementResult.data) {
+        const totals = movementTotals.get(movement.product_id) ?? { imported: 0, exported: 0 };
+        const quantity = Number(movement.qty_delta);
+        if (movement.movement_type === 'IN' || movement.movement_type === 'TRANSFER_IN') {
+          totals.imported += quantity;
+        } else if (
+          movement.movement_type === 'OUT' ||
+          movement.movement_type === 'OIL_OUT' ||
+          movement.movement_type === 'TRANSFER_OUT'
+        ) {
+          totals.exported += Math.abs(quantity);
+        } else if (movement.movement_type === 'ADJUSTMENT') {
+          if (quantity > 0) totals.imported += quantity;
+          else totals.exported += Math.abs(quantity);
+        }
+        movementTotals.set(movement.product_id, totals);
+      }
 
-      // Load inventory counts applied
-      const counts = loadArrayFromStorage<InventoryCountEntry>(STORAGE_KEYS.INVENTORY_COUNTS)
-        .filter(c => c.status === 'applied');
-
-      const inventory = cats.map(cat => {
-        let totalImport = 0;
-        let totalExport = 0;
-
-        allTx.forEach(tx => {
-          const items = tx.items || [];
-          items.forEach(item => {
-            if (item.categoryId === cat.id) {
-              const qty = item.quantity || 0;
-              if (tx.type === 'import') totalImport += qty;
-              else if (tx.type === 'export' || tx.type === 'transfer' || tx.type === 'consumable') {
-                totalExport += qty;
-              } else if (tx.type === 'adjustment') {
-                if (qty > 0) totalImport += qty;
-                else totalExport += Math.abs(qty);
-              }
-            }
-          });
-        });
-
-        const currentStock = totalImport - totalExport;
-        const latestCount = counts
-          .filter(c => c.categoryId === cat.id)
-          .sort((a, b) => new Date(b.countedAt).getTime() - new Date(a.countedAt).getTime())[0];
-
+      const productIds = new Set([
+        ...productsByName.keys(),
+        ...onHandByProduct.keys(),
+      ]);
+      const inventory = Array.from(productIds, productId => {
+        const product = productsByName.get(productId);
+        const currentStock = onHandByProduct.get(productId) ?? 0;
+        const totals = movementTotals.get(productId) ?? { imported: 0, exported: 0 };
+        const minimumStock = Number(product?.ton_toi_thieu) || 0;
         return {
-          category: cat,
-          uniqueId: cat.id,
-          currentStock: Math.max(0, currentStock),
-          totalValue: 0,
-          isLowStock: currentStock <= cat.minStock && cat.minStock > 0,
-          importQuantity: totalImport,
-          exportQuantity: totalExport,
-          lastCountedAt: latestCount?.countedAt || null,
-          lastCountedQuantity: latestCount?.countedQuantity || null,
-          difference: latestCount ? latestCount.countedQuantity - currentStock : 0,
+          uniqueId: productId,
+          code: product?.ma_dao || '—',
+          name: product?.ten_dao || productId,
+          unit: product?.don_vi || '—',
+          minimumStock,
+          currentStock,
+          importQuantity: totals.imported,
+          exportQuantity: totals.exported,
+          isLowStock: minimumStock > 0 && currentStock <= minimumStock,
+          lastCountedAt: null,
+          difference: 0,
+          isUncatalogued: !product,
         };
-      });
+      }).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 
       setInventoryData(inventory);
     } catch (error) {
-      console.error('Error calculating inventory:', error);
-      toast.error('Lỗi tính toán tồn kho');
+      toast.error(
+        `Không tải được tồn kho: ${
+          error instanceof Error ? error.message : 'Lỗi không xác định'
+        }`
+      );
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    calculateInventory();
-  }, []);
+    void calculateInventory();
+  }, [calculateInventory]);
 
   const summary = useMemo(() => {
     const totalQuantity = inventoryData.reduce((sum, item) => sum + item.currentStock, 0);
@@ -103,32 +121,6 @@ export function InventoryPage() {
     return { totalQuantity, lowStockCount, totalItems };
   }, [inventoryData]);
 
-  const isAllItemsSelected = inventoryData.length > 0 && inventoryData.every(item => selectedIds.includes(item.uniqueId));
-
-  const handleSelectAllToggle = () => {
-    if (isAllItemsSelected) setSelectedIds([]);
-    else setSelectedIds(inventoryData.map(item => item.uniqueId));
-  };
-
-  const handleSelectRowToggle = (id: string) => {
-    setSelectedIds(prev => prev.includes(id) ? prev.filter(pid => pid !== id) : [...prev, id]);
-  };
-
-  const handleBulkDelete = () => {
-    if (selectedIds.length === 0) {
-      toast.warning('Vui lòng chọn ít nhất một mặt hàng');
-      return;
-    }
-    if (confirm(`Bạn có chắc chắn muốn xóa ${selectedIds.length} mặt hàng?`)) {
-      const remaining = categories.filter(cat => !selectedIds.includes(cat.id));
-      saveArrayToStorage(STORAGE_KEYS.CATEGORIES, remaining);
-      setCategories(remaining);
-      setSelectedIds([]);
-      toast.success(`Đã xóa ${selectedIds.length} mặt hàng`);
-      calculateInventory();
-    }
-  };
-
   const handleExportExcel = () => {
     if (inventoryData.length === 0) {
       toast.error('Không có dữ liệu');
@@ -136,15 +128,15 @@ export function InventoryPage() {
     }
     const rows = inventoryData.map((item, idx) => ({
       'STT': idx + 1,
-      'Mã loại': item.category.code,
-      'Tên loại': item.category.name,
-      'Đơn vị': item.category.unit,
+      'Mã loại': item.code,
+      'Tên loại': item.name,
+      'Đơn vị': item.unit,
       'Nhập': item.importQuantity,
       'Xuất': item.exportQuantity,
       'Tồn': item.currentStock,
-      'Tồn tối thiểu': item.category.minStock,
+      'Tồn tối thiểu': item.minimumStock,
       'Trạng thái': item.isLowStock ? 'Sắp hết' : 'Bình thường',
-      'Kiểm kê gần nhất': item.lastCountedAt ? new Date(item.lastCountedAt).toLocaleDateString('vi-VN') : 'Chưa kiểm kê',
+      'Kiểm kê gần nhất': item.lastCountedAt ? new Date(item.lastCountedAt).toLocaleDateString('vi-VN') : 'Chưa có dữ liệu',
       'Chênh lệch': item.difference || 0,
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
@@ -163,9 +155,7 @@ export function InventoryPage() {
       <div className="max-w-7xl mx-auto">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
-            <Button variant="outline" size="sm" onClick={() => navigate('/')} className="h-8 w-8">
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
+            <HomeButton />
             <div>
               <h1 className="text-xl font-bold text-gray-800">Tồn kho</h1>
               <p className="text-xs text-gray-500">Tổng hợp từ nhập, xuất, chuyển, tiêu hao, điều chỉnh</p>
@@ -178,11 +168,6 @@ export function InventoryPage() {
             <Button variant="outline" size="sm" onClick={calculateInventory} className="h-7 text-xs px-2.5">
               <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Tính lại
             </Button>
-            {selectedIds.length > 0 && (
-              <Button variant="destructive" size="sm" onClick={handleBulkDelete} className="h-7 text-xs px-2.5">
-                <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Xóa ({selectedIds.length})
-              </Button>
-            )}
           </div>
         </div>
 
@@ -208,11 +193,6 @@ export function InventoryPage() {
               <table className="w-full border-collapse">
                 <thead>
                   <tr className="border-b border-gray-200 bg-gray-50">
-                    <th className="w-8 px-2 py-1.5 text-center">
-                      <Button variant="ghost" size="sm" onClick={handleSelectAllToggle} className="p-0 h-5 w-5" disabled={inventoryData.length === 0}>
-                        {isAllItemsSelected ? <CheckSquare className="w-3.5 h-3.5 text-blue-600" /> : <Square className="w-3.5 h-3.5 text-gray-400" />}
-                      </Button>
-                    </th>
                     <th className="text-left px-2 py-1.5 text-[10px] font-medium text-gray-500 uppercase">Mã loại</th>
                     <th className="text-left px-2 py-1.5 text-[10px] font-medium text-gray-500 uppercase">Tên loại</th>
                     <th className="text-left px-2 py-1.5 text-[10px] font-medium text-gray-500 uppercase">Đơn vị</th>
@@ -226,24 +206,21 @@ export function InventoryPage() {
                 </thead>
                 <tbody>
                   {isLoading ? (
-                    <tr><td colSpan={10} className="p-6 text-center text-sm">Đang tính toán...</td></tr>
+                    <tr><td colSpan={9} className="p-6 text-center text-sm">Đang tải...</td></tr>
                   ) : inventoryData.length === 0 ? (
-                    <tr><td colSpan={10} className="p-6 text-center text-sm text-gray-500">Chưa có dữ liệu tồn kho</td></tr>
+                    <tr><td colSpan={9} className="p-6 text-center text-sm text-gray-500">Chưa có dữ liệu tồn kho</td></tr>
                   ) : (
                     inventoryData.map((item) => (
                       <tr key={item.uniqueId} className="border-b border-gray-100 hover:bg-gray-50">
-                        <td className="px-2 py-1.5 text-center">
-                          <Button variant="ghost" size="sm" onClick={() => handleSelectRowToggle(item.uniqueId)} className="p-0 h-5 w-5">
-                            {selectedIds.includes(item.uniqueId) ? <CheckSquare className="w-3.5 h-3.5 text-blue-600" /> : <Square className="w-3.5 h-3.5 text-gray-400" />}
-                          </Button>
+                        <td className="px-2 py-1.5 text-xs font-medium">{item.code}</td>
+                        <td className="px-2 py-1.5 text-xs">
+                          {item.name}{item.isUncatalogued ? ' (chưa có trong danh mục)' : ''}
                         </td>
-                        <td className="px-2 py-1.5 text-xs font-medium">{item.category.code}</td>
-                        <td className="px-2 py-1.5 text-xs">{item.category.name}</td>
-                        <td className="px-2 py-1.5 text-xs text-gray-500">{item.category.unit}</td>
+                        <td className="px-2 py-1.5 text-xs text-gray-500">{item.unit}</td>
                         <td className="px-2 py-1.5 text-right text-xs text-green-600">{item.importQuantity}</td>
                         <td className="px-2 py-1.5 text-right text-xs text-red-600">{item.exportQuantity}</td>
                         <td className="px-2 py-1.5 text-right text-xs font-semibold">{item.currentStock}</td>
-                        <td className="px-2 py-1.5 text-right text-xs text-gray-500">{item.category.minStock}</td>
+                        <td className="px-2 py-1.5 text-right text-xs text-gray-500">{item.minimumStock}</td>
                         <td className="px-2 py-1.5 text-center text-xs">
                           {item.isLowStock ? (
                             <span className="text-red-700 flex items-center justify-center gap-0.5 text-[10px]">

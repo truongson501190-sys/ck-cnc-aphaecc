@@ -4,6 +4,65 @@
 
 :root {
   color-scheme: light;
+  --background: 0 0% 100%;
+  --foreground: 222.2 84% 4.9%;
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 84% 4.9%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222.2 84% 4.9%;
+  --primary: 221.2 83.2% 53.3%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 210 40% 96.1%;
+  --secondary-foreground: 222.2 47.4% 11.2%;
+  --muted: 210 40% 96.1%;
+  --muted-foreground: 215.4 16.3% 46.9%;
+  --accent: 210 40% 96.1%;
+  --accent-foreground: 222.2 47.4% 11.2%;
+  --destructive: 0 84.2% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 214.3 31.8% 91.4%;
+  --input: 214.3 31.8% 91.4%;
+  --ring: 221.2 83.2% 53.3%;
+  --radius: 0.5rem;
+  --sidebar-background: 0 0% 100%;
+  --sidebar-foreground: 222.2 84% 4.9%;
+  --sidebar-primary: 221.2 83.2% 53.3%;
+  --sidebar-primary-foreground: 210 40% 98%;
+  --sidebar-accent: 210 40% 96.1%;
+  --sidebar-accent-foreground: 222.2 47.4% 11.2%;
+  --sidebar-border: 214.3 31.8% 91.4%;
+  --sidebar-ring: 221.2 83.2% 53.3%;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: 222.2 84% 4.9%;
+  --foreground: 210 40% 98%;
+  --card: 222.2 84% 4.9%;
+  --card-foreground: 210 40% 98%;
+  --popover: 222.2 84% 4.9%;
+  --popover-foreground: 210 40% 98%;
+  --primary: 210 40% 98%;
+  --primary-foreground: 222.2 47.4% 11.2%;
+  --secondary: 217.2 32.6% 17.5%;
+  --secondary-foreground: 210 40% 98%;
+  --muted: 217.2 32.6% 17.5%;
+  --muted-foreground: 215 20.2% 65.1%;
+  --accent: 217.2 32.6% 17.5%;
+  --accent-foreground: 210 40% 98%;
+  --destructive: 0 62.8% 30.6%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 217.2 32.6% 17.5%;
+  --input: 217.2 32.6% 17.5%;
+  --ring: 212.7 26.8% 83.9%;
+  --sidebar-background: 222.2 84% 4.9%;
+  --sidebar-foreground: 210 40% 98%;
+  --sidebar-primary: 210 40% 98%;
+  --sidebar-primary-foreground: 222.2 47.4% 11.2%;
+  --sidebar-accent: 217.2 32.6% 17.5%;
+  --sidebar-accent-foreground: 210 40% 98%;
+  --sidebar-border: 217.2 32.6% 17.5%;
+  --sidebar-ring: 212.7 26.8% 83.9%;
 }
 
 body {
@@ -14,4 +73,321 @@ body {
 
 #root {
   min-height: 100vh;
+}
+
+.app-waterfall-shell {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
+}
+
+.app-waterfall-background {
+  position: fixed;
+  z-index: -2;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.app-waterfall-overlay {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.2);
+  pointer-events: none;
+}
+
+.app-waterfall-content {
+  position: relative;
+  z-index: 1;
+}
+
+.app-glass-panel,
+.app-glass-card {
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.app-glass-card-header {
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.app-page-header {
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  border-radius: 0.75rem;
+  background: rgba(255, 255, 255, 0.97);
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.app-page-header p {
+  color: #475569;
+}
+
+.app-waterfall-content main table {
+  background-color: #fff;
+  color: #0f172a;
+}
+
+.app-waterfall-content main table tbody {
+  background-color: #fff;
+}
+
+.app-form-surface {
+  background-color: #fff;
+  color: #0f172a;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.app-form-surface input,
+.app-form-surface textarea,
+.app-form-surface select,
+.app-form-surface [role="combobox"] {
+  background-color: #fff;
+  color: #0f172a;
+}
+
+.dark .app-glass-panel,
+.dark .app-glass-card {
+  background: rgba(17, 24, 39, 0.96);
+}
+
+.dark .app-glass-card.app-form-surface {
+  background-color: #fff;
+  color: #0f172a;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.dark .app-glass-card-header {
+  background: rgba(31, 41, 55, 0.96);
+}
+
+.dark .app-page-header {
+  border-color: rgba(71, 85, 105, 0.95);
+  background: rgba(17, 24, 39, 0.97);
+  color: #f8fafc;
+}
+
+.dark .app-page-header p {
+  color: #cbd5e1;
+}
+
+.dark .app-waterfall-content main table {
+  background-color: #111827;
+  color: #f8fafc;
+}
+
+.dark .app-waterfall-content main table tbody {
+  background-color: #111827;
+}
+
+.dark [role="dialog"].bg-white {
+  color: #0f172a;
+}
+
+.dark [role="dialog"].bg-white input,
+.dark [role="dialog"].bg-white textarea,
+.dark [role="dialog"].bg-white select,
+.dark [role="dialog"].bg-white [role="combobox"] {
+  background-color: #fff;
+  color: #0f172a;
+}
+
+.login-page {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-height: 100vh;
+  min-height: 100svh;
+  align-items: center;
+  justify-content: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 1.5rem;
+  background: #f3f7fc;
+  color-scheme: light;
+  font-family: Montserrat, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.login-background-video {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.login-background-overlay {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+}
+
+.login-blue-accents {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+  pointer-events: none;
+}
+
+.login-left-image,
+.login-right-image {
+  position: fixed;
+  z-index: 2;
+  top: 0;
+  width: min(35vw, 430px);
+  height: 100vh;
+  height: 100dvh;
+  object-fit: cover;
+  pointer-events: none;
+  filter: contrast(1.12) saturate(1.08);
+}
+
+.login-left-image {
+  left: 0;
+  object-position: left center;
+  -webkit-mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+}
+
+.login-right-image {
+  right: 0;
+  width: min(30vw, 350px);
+  height: 100dvh;
+  transform: translateX(120px);
+  object-position: right center;
+  -webkit-mask-image: linear-gradient(to left, #000 25%, transparent 100%);
+  mask-image: linear-gradient(to left, #000 25%, transparent 100%);
+}
+
+.login-blue-accents::after {
+  position: absolute;
+  content: "";
+}
+
+.login-blue-accents::after {
+  right: 0;
+  bottom: 0;
+  width: min(43vw, 470px);
+  height: 11rem;
+  background: linear-gradient(165deg, transparent 0 43%, #003b7a 43% 78%, #f28b21 78% 82%, #003b7a 82%);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+@media (max-width: 640px) {
+  .login-page {
+    padding: 1rem;
+  }
+
+  .login-left-image,
+  .login-right-image {
+    display: none;
+  }
+
+  .login-blue-accents::after {
+    width: 55vw;
+    height: 7rem;
+  }
+
+  .login-footer-tagline {
+    gap: 0.35rem;
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 900px) {
+  .login-right-image {
+    display: none;
+  }
+}
+
+.login-logo-image {
+  display: block;
+  width: 300px;
+  max-width: 100%;
+  height: auto;
+  object-fit: contain;
+}
+
+.login-heading {
+  font-family: Montserrat, Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.login-title-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  color: #0056b3;
+}
+
+.login-title-divider span {
+  width: min(30%, 13rem);
+  height: 1px;
+  background: rgba(0, 59, 122, 0.35);
+}
+
+.login-card {
+  background: #fff;
+  border: 1px solid rgba(0, 86, 179, 0.24);
+  border-radius: 12px;
+  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+}
+
+.login-submit-button {
+  border: 1px solid #0056b3;
+  background: #0056b3;
+  color: #fff;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.login-submit-button:hover {
+  border-color: #0b70dd;
+  background: #0b70dd;
+}
+
+.login-submit-button:focus-visible {
+  outline: 2px solid #0056b3;
+  outline-offset: 3px;
+}
+
+.login-submit-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.login-footer-tagline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 1.5rem;
+  color: #334155;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.login-footer-tagline span {
+  flex: 1;
+  height: 1px;
+  min-width: 0.75rem;
+  background: rgba(0, 43, 92, 0.28);
 }

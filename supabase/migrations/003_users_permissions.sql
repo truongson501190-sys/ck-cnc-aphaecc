@@ -6,6 +6,7 @@
 CREATE TABLE IF NOT EXISTS public.users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   msnv TEXT NOT NULL UNIQUE,
+  name TEXT,
   full_name TEXT NOT NULL,
   department TEXT,
   position TEXT,
@@ -29,7 +30,8 @@ CREATE TABLE IF NOT EXISTS public.user_records (
   status BOOLEAN NOT NULL DEFAULT true,
   password_hash TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_login TIMESTAMPTZ
+  last_login TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ DEFAULT now()
 );
 
 -- ---------------------------------------------------------------------------

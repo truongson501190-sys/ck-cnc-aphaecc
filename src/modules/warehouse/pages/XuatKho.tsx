@@ -3,6 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { WarehouseExport } from '@/modules/warehouse/components/WarehouseExport';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Plus, Eye, Download, Truck, UserCheck, Upload, X, Trash2, CheckSquare, Square, CheckCircle, Clock, AlertCircle, UserCheck as UserCheckIcon, XCircle, Edit, Save } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -12,10 +14,8 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { listDocuments, deleteDocument, createDocument } from '@/api/stockDocument';
+import { listDocuments, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus } from '@/api/stockDocument';
 import { validateStock } from '@/api/warehouse';
-import { postStockDocument } from '@/api/stock';
-import { getSupabase } from '@/supabase';
 import { WarehouseTransaction } from '@/types/inventory';
 
 interface ExportRecord {
@@ -38,12 +38,15 @@ interface ExportRecord {
 }
 
 export const XuatKho: React.FC = () => {
-  const { user } = useAuth();
+  const { user, getUserDisplayName } = useAuth();
   const { canEdit } = usePermission();
   const canAddOrEdit = canEdit('xuat_kho');
   const canDelete = canEdit('xuat_kho');
   const canEditData = canEdit('xuat_kho');
-  const isAdmin = user?.role === 'admin';
+  const canApproveWms = user?.role === 'admin'
+    || user?.msnv === '1118'
+    || Boolean(user?.permissions.xuat_kho?.approve);
+  const actionUser = getUserDisplayName();
   
   const [open, setOpen] = useState(false);
   const [exportsList, setExportsList] = useState<ExportRecord[]>([]);
@@ -80,18 +83,11 @@ export const XuatKho: React.FC = () => {
   const loadExports = async () => {
     try {
       const result = await listDocuments({ documentType: 'OUT' });
-      if (!result.ok) { toast.error('Lỗi tải dữ liệu xuất kho'); return; }
+      if (!result.ok) throw new Error(result.error);
 
-      const client = getSupabase();
       const records: ExportRecord[] = [];
 
       for (const doc of result.data) {
-        let lines: any[] = [];
-        if (client) {
-          const { data } = await client.from('stock_document_lines').select('*').eq('document_id', doc.id).order('line_no');
-          lines = data ?? [];
-        }
-        
         let parsedNguoiNhan = '';
         let parsedGhiChu = doc.notes || '';
         if (doc.notes) {
@@ -108,14 +104,17 @@ export const XuatKho: React.FC = () => {
           nguoiXuat: doc.created_by || '', nguoiNhan: parsedNguoiNhan,
           ghiChu: parsedGhiChu, tongTien: doc.total_value || 0,
           status: (doc.workflow_status as any) || 'pending', createdAt: doc.created_at,
-          items: lines.map(l => ({
+          items: (doc.lines ?? []).map(l => ({
             tenChungLoai: l.product_id, soLuong: l.quantity, donVi: l.unit || '', donGia: l.unit_cost || 0, thanhTien: l.total_value || 0
           }))
         });
       }
       setExportsList(records);
       setSelectedIds(new Set()); setIsAllSelected(false);
-    } catch (error) { console.error(error); toast.error('Lỗi tải dữ liệu'); }
+    } catch (error) {
+      console.error(error);
+      toast.error(`Lỗi tải dữ liệu xuất kho: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+    }
   };
 
   useEffect(() => { void loadExports(); }, []);
@@ -137,42 +136,35 @@ export const XuatKho: React.FC = () => {
   const handleSuccess = () => { setOpen(false); void loadExports(); toast.success('Phiếu xuất đã được thêm'); };
 
   // ===== UPDATE STATUS (CÓ VALIDATE KHO) =====
-  const updateExportStatus = async (id: string, newStatus: 'approved' | 'transferred' | 'received' | 'rejected', lyDo?: string) => {
+  const updateExportStatus = async (id: string, newStatus: 'approved' | 'transferred' | 'received' | 'rejected', lyDo?: string): Promise<boolean> => {
     const exp = exportsList.find(e => e.id === id);
-    if (!exp) return;
+    if (!exp) return false;
 
     try {
       setIsProcessing(true);
-      const client = getSupabase();
-      if (!client) throw new Error('No DB client');
 
       if (newStatus === 'transferred') {
         for (const item of exp.items) {
           const val = await validateStock(item.tenChungLoai, exp.khoXuat, item.soLuong);
-          if (!val.ok) { toast.error(`Lỗi kiểm tra tồn kho: ${val.error}`); setIsProcessing(false); return; }
-          if (!val.sufficient) { toast.error(`Kho ${exp.khoXuat} không đủ tồn kho cho ${item.tenChungLoai} (Cần ${item.soLuong}, Còn ${val.onHand})`); setIsProcessing(false); return; }
+          if (!val.ok) { toast.error(`Lỗi kiểm tra tồn kho: ${val.error}`); return false; }
+          if (!val.sufficient) { toast.error(`Kho ${exp.khoXuat} không đủ tồn kho cho ${item.tenChungLoai} (Cần ${item.soLuong}, Còn ${val.onHand})`); return false; }
         }
-        const tx: any = {
-          id: exp.id, type: 'export', referenceNumber: exp.soPhieu, warehouse_id: exp.khoXuat,
-          items: exp.items.map(i => ({ itemName: i.tenChungLoai, quantity: i.soLuong, price: 0 })), status: 'approved', created_by: user?.name || '', operator: user?.name || ''
-        };
-        const postRes = await postStockDocument(tx);
-        if (!postRes.ok) { toast.error('Ghi sổ kho thất bại'); setIsProcessing(false); return; }
+        const postRes = await postDocument(id, actionUser);
+        if (!postRes.ok) { toast.error(postRes.error); return false; }
       }
 
-      const now = new Date().toISOString();
-      const patch: any = { workflow_status: newStatus };
-      if (newStatus === 'approved') { patch.approved_by = user?.name; patch.approved_at = now; }
-      if (newStatus === 'transferred') { patch.transferred_by = user?.name; patch.transferred_at = now; }
-      if (newStatus === 'received') { patch.received_by = user?.name; patch.received_at = now; }
-      if (newStatus === 'rejected') { patch.rejected_by = user?.name; patch.rejected_at = now; patch.rejected_reason = lyDo; }
-
-      const { error } = await client.from('stock_documents').update(patch).eq('id', id);
-      if (error) throw error;
+      if (newStatus !== 'transferred') {
+        const statusResult = await updateWorkflowStatus(id, newStatus, actionUser, lyDo);
+        if (!statusResult.ok) throw new Error(statusResult.error);
+      }
 
       toast.success(`Đã chuyển trạng thái thành công`);
       void loadExports();
-    } catch (error: any) { toast.error(error.message || 'Lỗi cập nhật trạng thái'); } 
+      return true;
+    } catch (error: any) {
+      toast.error(error.message || 'Lỗi cập nhật trạng thái');
+      return false;
+    }
     finally { setIsProcessing(false); }
   };
 
@@ -180,16 +172,19 @@ export const XuatKho: React.FC = () => {
   const confirmApprove = async () => {
     setIsApproving(true);
     try {
-      const now = new Date().toISOString();
       for (const id of Array.from(selectedIds)) {
         const exp = exportsList.find(e => e.id === id);
         if (exp && exp.status === 'pending') {
-          await getSupabase()?.from('stock_documents').update({ workflow_status: 'approved', approved_by: user?.name, approved_at: now }).eq('id', id);
+          const result = await updateWorkflowStatus(id, 'approved', actionUser);
+          if (!result.ok) throw new Error(`Phiếu ${exp.soPhieu}: ${result.error}`);
         }
       }
       toast.success(`Đã duyệt thành công các phiếu chọn`);
       setSelectedIds(new Set()); setIsAllSelected(false);
       setApproveDialogOpen(false); void loadExports();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Lỗi duyệt phiếu xuất');
+      void loadExports();
     } finally { setIsApproving(false); }
   };
 
@@ -199,7 +194,10 @@ export const XuatKho: React.FC = () => {
       for (const id of Array.from(selectedIds)) {
         const exp = exportsList.find(e => e.id === id);
         if (exp && exp.status === 'approved') {
-           await updateExportStatus(id, 'transferred');
+          if (!await updateExportStatus(id, 'transferred')) {
+            void loadExports();
+            return;
+          }
         }
       }
       setSelectedIds(new Set()); setIsAllSelected(false);
@@ -210,16 +208,19 @@ export const XuatKho: React.FC = () => {
   const confirmReceive = async () => {
     setIsReceiving(true);
     try {
-      const now = new Date().toISOString();
       for (const id of Array.from(selectedIds)) {
         const exp = exportsList.find(e => e.id === id);
         if (exp && exp.status === 'transferred') {
-          await getSupabase()?.from('stock_documents').update({ workflow_status: 'received', received_by: user?.name, received_at: now }).eq('id', id);
+          const result = await updateWorkflowStatus(id, 'received', actionUser);
+          if (!result.ok) throw new Error(`Phiếu ${exp.soPhieu}: ${result.error}`);
         }
       }
       toast.success(`Đã xác nhận nhận thành công`);
       setSelectedIds(new Set()); setIsAllSelected(false);
       setReceiveDialogOpen(false); void loadExports();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Lỗi xác nhận nhận hàng');
+      void loadExports();
     } finally { setIsReceiving(false); }
   };
 
@@ -227,16 +228,19 @@ export const XuatKho: React.FC = () => {
     if (!rejectReason.trim()) return;
     setIsRejecting(true);
     try {
-      const now = new Date().toISOString();
       for (const id of Array.from(selectedIds)) {
         const exp = exportsList.find(e => e.id === id);
         if (exp && (exp.status === 'pending' || exp.status === 'approved')) {
-          await getSupabase()?.from('stock_documents').update({ workflow_status: 'rejected', rejected_by: user?.name, rejected_at: now, rejected_reason: rejectReason }).eq('id', id);
+          const result = await updateWorkflowStatus(id, 'rejected', actionUser, rejectReason);
+          if (!result.ok) throw new Error(`Phiếu ${exp.soPhieu}: ${result.error}`);
         }
       }
       toast.success(`Đã từ chối thành công`);
       setSelectedIds(new Set()); setIsAllSelected(false);
       setRejectDialogOpen(false); setRejectReason(''); void loadExports();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Lỗi từ chối phiếu xuất');
+      void loadExports();
     } finally { setIsRejecting(false); }
   };
 
@@ -245,21 +249,23 @@ export const XuatKho: React.FC = () => {
     if (!editFormData) return;
     setIsSaving(true);
     try {
-      const client = getSupabase();
-      if (!client) throw new Error('No DB client');
-      
-      await client.from('stock_documents').update({
-        transaction_date: editFormData.ngayXuat,
-        project_id: editFormData.duAn,
-        warehouse_id: editFormData.khoXuat,
-        notes: editFormData.ghiChu ? `${editFormData.ghiChu} | Người nhận: ${editFormData.nguoiNhan}` : `Người nhận: ${editFormData.nguoiNhan}`,
-      }).eq('id', editFormData.id);
-
-      await client.from('stock_document_lines').delete().eq('document_id', editFormData.id);
-      const lines = editFormData.items.map((it: any, idx: number) => ({
-        document_id: editFormData.id, line_no: idx + 1, product_id: it.tenChungLoai, quantity: it.soLuong, unit: it.donVi, unit_cost: 0, total_value: 0
-      }));
-      await client.from('stock_document_lines').insert(lines);
+      const result = await updateDocument(editFormData.id, {
+        transactionDate: editFormData.ngayXuat,
+        projectId: editFormData.duAn,
+        warehouseId: editFormData.khoXuat,
+        notes: editFormData.ghiChu
+          ? `${editFormData.ghiChu} | Người nhận: ${editFormData.nguoiNhan}`
+          : `Người nhận: ${editFormData.nguoiNhan}`,
+        lines: editFormData.items.map((item: any, index: number) => ({
+          lineNo: index + 1,
+          productId: item.tenChungLoai,
+          quantity: Number(item.soLuong),
+          unit: item.donVi,
+          unitCost: 0,
+          totalValue: 0,
+        })),
+      });
+      if (!result.ok) throw new Error(result.error);
 
       toast.success('Đã cập nhật phiếu xuất'); setEditOpen(false); void loadExports();
     } catch (error: any) { toast.error(error.message); } finally { setIsSaving(false); }
@@ -366,9 +372,15 @@ export const XuatKho: React.FC = () => {
   const confirmDelete = async () => {
     setIsDeleting(true);
     try {
-      for (const id of selectedIds) await deleteDocument(id);
+      for (const id of selectedIds) {
+        const result = await deleteDocument(id);
+        if (!result.ok) throw new Error(result.error);
+      }
       toast.success(`Đã xóa ${selectedIds.size} phiếu xuất`);
       setDeleteDialogOpen(false); setSelectedIds(new Set()); void loadExports();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Lỗi xóa phiếu xuất');
+      void loadExports();
     } finally { setIsDeleting(false); }
   };
 
@@ -383,10 +395,10 @@ export const XuatKho: React.FC = () => {
     }
   };
 
-  const canApprove = (exp: ExportRecord) => isAdmin && exp.status === 'pending';
-  const canConfirmTransfer = (exp: ExportRecord) => isAdmin && exp.status === 'approved';
-  const canConfirmReceive = (exp: ExportRecord) => exp.status === 'transferred';
-  const canReject = (exp: ExportRecord) => isAdmin && (exp.status === 'pending' || exp.status === 'approved');
+  const canApprove = (exp: ExportRecord) => canApproveWms && exp.status === 'pending';
+  const canConfirmTransfer = (exp: ExportRecord) => canApproveWms && exp.status === 'approved';
+  const canConfirmReceive = (exp: ExportRecord) => canApproveWms && exp.status === 'transferred';
+  const canReject = (exp: ExportRecord) => canApproveWms && (exp.status === 'pending' || exp.status === 'approved');
 
   const hasPendingItems = exportsList.some(exp => selectedIds.has(exp.id) && exp.status === 'pending');
   const hasTransferableItems = exportsList.some(exp => selectedIds.has(exp.id) && exp.status === 'transferred');
@@ -400,6 +412,7 @@ export const XuatKho: React.FC = () => {
           <p className="text-sm text-gray-500 mt-1">Quản lý phiếu xuất kho | <strong>{exportsList.length}</strong> phiếu</p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          <HomeButton />
           
           {/* ===== IMPORT EXCEL DIALOG (ĐÃ KHÔI PHỤC GIAO DIỆN) ===== */}
           <Dialog open={importExcelOpen} onOpenChange={setImportExcelOpen}>
@@ -409,6 +422,7 @@ export const XuatKho: React.FC = () => {
               </Button>
             </DialogTrigger>
             <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto bg-white p-6 text-black">
+              <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
               <DialogHeader className="mb-4">
                 <DialogTitle className="text-xl">Import phiếu xuất từ Excel</DialogTitle>
               </DialogHeader>
@@ -513,10 +527,10 @@ export const XuatKho: React.FC = () => {
             <DialogContent className="max-w-6xl max-h-[90vh] overflow-y-auto bg-white p-0"><WarehouseExport onSubmit={handleSubmitAPI} onSuccess={handleSuccess} /></DialogContent>
           </Dialog>
 
-          {isAdmin && hasPendingItems && <Button variant="outline" onClick={() => setApproveDialogOpen(true)} className="border-green-500 text-green-600 hover:bg-green-50"><CheckCircle className="w-4 h-4 mr-2" /> Duyệt ({selectedIds.size})</Button>}
-          {isAdmin && hasApprovedItems && <Button variant="outline" onClick={() => setTransferDialogOpen(true)} className="border-blue-500 text-blue-600 hover:bg-blue-50"><Truck className="w-4 h-4 mr-2" /> Xác nhận xuất ({selectedIds.size})</Button>}
+          {canApproveWms && hasPendingItems && <Button variant="outline" onClick={() => setApproveDialogOpen(true)} className="border-green-500 text-green-600 hover:bg-green-50"><CheckCircle className="w-4 h-4 mr-2" /> Duyệt ({selectedIds.size})</Button>}
+          {canApproveWms && hasApprovedItems && <Button variant="outline" onClick={() => setTransferDialogOpen(true)} className="border-blue-500 text-blue-600 hover:bg-blue-50"><Truck className="w-4 h-4 mr-2" /> Xác nhận xuất ({selectedIds.size})</Button>}
           {hasTransferableItems && <Button variant="outline" onClick={() => setReceiveDialogOpen(true)} className="border-green-500 text-green-600 hover:bg-green-50"><UserCheckIcon className="w-4 h-4 mr-2" /> Đã nhận ({selectedIds.size})</Button>}
-          {isAdmin && <Button variant="outline" onClick={() => { setRejectReason(''); setRejectDialogOpen(true); }} disabled={selectedIds.size === 0} className="border-red-500 text-red-600 hover:bg-red-50"><XCircle className="w-4 h-4 mr-2" /> Từ chối ({selectedIds.size})</Button>}
+          {canApproveWms && <Button variant="outline" onClick={() => { setRejectReason(''); setRejectDialogOpen(true); }} disabled={selectedIds.size === 0} className="border-red-500 text-red-600 hover:bg-red-50"><XCircle className="w-4 h-4 mr-2" /> Từ chối ({selectedIds.size})</Button>}
           {canDelete && <Button variant="destructive" onClick={() => setDeleteDialogOpen(true)} disabled={selectedIds.size === 0} className="bg-red-600 hover:bg-red-700"><Trash2 className="w-4 h-4 mr-2" /> Xóa ({selectedIds.size})</Button>}
         </div>
       </div>
@@ -576,6 +590,7 @@ export const XuatKho: React.FC = () => {
       {/* EDIT DIALOG */}
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="max-w-4xl bg-white text-black">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader><DialogTitle>✏️ Chỉnh sửa phiếu xuất: {editFormData?.soPhieu}</DialogTitle></DialogHeader>
           {editFormData && (
             <div className="space-y-4">
@@ -646,6 +661,7 @@ export const XuatKho: React.FC = () => {
 
       <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
         <DialogContent className="bg-white text-black">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader><DialogTitle>Xác nhận từ chối</DialogTitle></DialogHeader>
           <p className="py-2">Bạn có chắc chắn muốn từ chối <strong>{selectedIds.size}</strong> phiếu đã chọn?</p>
           <div className="space-y-4">

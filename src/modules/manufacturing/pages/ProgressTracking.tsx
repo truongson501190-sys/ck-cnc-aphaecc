@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -11,11 +12,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Search, Plus, Edit3, Trash2, Activity, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
-import { buildLocalId, loadArrayFromStorage, saveArrayToStorage } from '@/lib/localStorage';
+import { buildLocalId } from '@/lib/localStorage';
+import { deleteProgressUpdate, loadProgressUpdates, saveProgressUpdate } from '@/api/progressTracking';
 import type { ProgressUpdateEntry } from '@/types/manufacturing';
 import { usePermission } from '@/hooks/usePermission';
 
-const STORAGE_KEY = 'progressUpdateEntries';
 const PAGE_SIZE = 8;
 
 const defaultUpdates: ProgressUpdateEntry[] = [];
@@ -43,14 +44,18 @@ export function ProgressTracking() {
   });
 
   useEffect(() => {
-    const saved = loadArrayFromStorage<ProgressUpdateEntry>(STORAGE_KEY);
-    setUpdates(saved.length ? saved : defaultUpdates);
+    let cancelled = false;
+    (async () => {
+      try {
+        const saved = await loadProgressUpdates();
+        if (!cancelled) setUpdates(saved.length ? saved : defaultUpdates);
+      } catch (error) {
+        console.error('Không thể tải tiến độ sản xuất:', error);
+        toast.error(error instanceof Error ? error.message : 'Không thể tải tiến độ sản xuất');
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
-
-  const saveUpdates = (next: ProgressUpdateEntry[]) => {
-    saveArrayToStorage(STORAGE_KEY, next);
-    setUpdates(next);
-  };
 
   const filtered = useMemo(() => {
     return updates.filter((update) => {
@@ -90,14 +95,20 @@ export function ProgressTracking() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('Bạn có chắc chắn muốn xóa cập nhật này?')) {
-      saveUpdates(updates.filter((item) => item.id !== id));
-      toast.success('Xóa cập nhật tiến độ thành công');
+      try {
+        await deleteProgressUpdate(id);
+        setUpdates(updates.filter((item) => item.id !== id));
+        toast.success('Xóa cập nhật tiến độ thành công');
+      } catch (error) {
+        console.error('Không thể xóa tiến độ:', error);
+        toast.error(error instanceof Error ? error.message : 'Không thể xóa tiến độ');
+      }
     }
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!formData.orderNumber.trim() || !formData.productCode.trim() || !formData.productName.trim() || !formData.operator.trim()) {
       toast.error('Vui lòng điền đầy đủ thông tin bắt buộc');
@@ -111,14 +122,20 @@ export function ProgressTracking() {
       id: selectedUpdate?.id ?? buildLocalId('progress'),
       ...formData,
     };
-    if (selectedUpdate) {
-      saveUpdates(updates.map((item) => (item.id === selectedUpdate.id ? nextUpdate : item)));
-      toast.success('Cập nhật tiến độ thành công');
-    } else {
-      saveUpdates([nextUpdate, ...updates]);
-      toast.success('Thêm tiến độ mới thành công');
+    try {
+      await saveProgressUpdate(nextUpdate);
+      if (selectedUpdate) {
+        setUpdates(updates.map((item) => (item.id === selectedUpdate.id ? nextUpdate : item)));
+        toast.success('Cập nhật tiến độ thành công');
+      } else {
+        setUpdates([nextUpdate, ...updates]);
+        toast.success('Thêm tiến độ mới thành công');
+      }
+      setIsDialogOpen(false);
+    } catch (error) {
+      console.error('Không thể lưu tiến độ:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể lưu tiến độ');
     }
-    setIsDialogOpen(false);
   };
 
   const statusBadge = (status: ProgressUpdateEntry['status']) => {
@@ -260,6 +277,7 @@ export function ProgressTracking() {
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-3xl">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle>{selectedUpdate ? 'Chỉnh sửa tiến độ' : 'Ghi tiến độ mới'}</DialogTitle>
           </DialogHeader>

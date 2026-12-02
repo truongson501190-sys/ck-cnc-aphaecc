@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -10,13 +11,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Search, Plus, Edit3, Trash2, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { buildLocalId, loadArrayFromStorage, saveArrayToStorage } from '@/lib/localStorage';
+import { buildLocalId } from '@/lib/localStorage';
+import { deleteReport, listReportRows, upsertReportRows } from '@/api/reports';
 import type { QaReportEntry } from '@/types/reports';
 
-const STORAGE_KEY = 'qaReportEntries';
 const PAGE_SIZE = 8;
-
-const defaultEntries: QaReportEntry[] = [];
 
 export function QaReportsAnalyticsPage() {
   const [entries, setEntries] = useState<QaReportEntry[]>([]);
@@ -36,12 +35,26 @@ export function QaReportsAnalyticsPage() {
   });
 
   useEffect(() => {
-    const saved = loadArrayFromStorage<QaReportEntry>(STORAGE_KEY);
-    setEntries(saved.length ? saved : defaultEntries);
+    void listReportRows('qc')
+      .then((data) => {
+        setEntries(data.map((row) => ({
+          id: String(row.id),
+          inspectionDate: String(row.ngay ?? ''),
+          orderNumber: String(row.du_an ?? ''),
+          inspectionType: row.inspector ? 'Kiểm tra theo nhân viên' : 'Kiểm tra đầu vào',
+          result: row.result === 'NG' ? 'failed' : 'passed',
+          defectCount: row.result === 'NG' ? 1 : 0,
+          inspector: String(row.inspector ?? ''),
+          notes: String(row.notes ?? ''),
+        })));
+      })
+      .catch((error: unknown) => {
+        console.error('Không thể tải báo cáo QA:', error);
+        toast.error(error instanceof Error ? error.message : 'Không thể tải báo cáo QA');
+      });
   }, []);
 
   const saveEntries = (next: QaReportEntry[]) => {
-    saveArrayToStorage(STORAGE_KEY, next);
     setEntries(next);
   };
 
@@ -80,14 +93,19 @@ export function QaReportsAnalyticsPage() {
     setIsDialogOpen(true);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm('Xóa báo cáo QC này?')) {
-      saveEntries(entries.filter((item) => item.id !== id));
-      toast.success('Đã xóa báo cáo QC');
+      try {
+        await deleteReport('qc', id);
+        saveEntries(entries.filter((item) => item.id !== id));
+        toast.success('Đã xóa báo cáo QC');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Không thể xóa báo cáo QC');
+      }
     }
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!formData.orderNumber.trim() || !formData.inspector.trim()) {
       toast.error('Vui lòng điền đầy đủ thông tin bắt buộc');
@@ -101,14 +119,28 @@ export function QaReportsAnalyticsPage() {
       id: selectedEntry?.id ?? buildLocalId('qa'),
       ...formData,
     };
-    if (selectedEntry) {
-      saveEntries(entries.map((item) => (item.id === selectedEntry.id ? nextEntry : item)));
-      toast.success('Cập nhật báo cáo QC thành công');
-    } else {
-      saveEntries([nextEntry, ...entries]);
-      toast.success('Tạo báo cáo QC thành công');
+    try {
+      await upsertReportRows('qc', [{
+        id: nextEntry.id,
+        ngay: nextEntry.inspectionDate,
+        du_an: nextEntry.orderNumber,
+        inspected_quantity: Math.max(1, nextEntry.defectCount),
+        result: nextEntry.result === 'passed' ? 'OK' : 'NG',
+        inspector: nextEntry.inspector,
+        notes: nextEntry.notes || null,
+        status: 'approved',
+      }]);
+      if (selectedEntry) {
+        saveEntries(entries.map((item) => (item.id === selectedEntry.id ? nextEntry : item)));
+        toast.success('Cập nhật báo cáo QC thành công');
+      } else {
+        saveEntries([nextEntry, ...entries]);
+        toast.success('Tạo báo cáo QC thành công');
+      }
+      setIsDialogOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không thể lưu báo cáo QC');
     }
-    setIsDialogOpen(false);
   };
 
   const badgeVariant = (result: QaReportEntry['result']) => {
@@ -233,6 +265,7 @@ export function QaReportsAnalyticsPage() {
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-3xl">
+          <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader>
             <DialogTitle>{selectedEntry ? 'Chỉnh sửa báo cáo QC' : 'Thêm báo cáo QC mới'}</DialogTitle>
           </DialogHeader>

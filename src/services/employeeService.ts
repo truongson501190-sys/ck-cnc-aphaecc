@@ -95,16 +95,16 @@ export const EmployeeService = {
   async getAll(): Promise<Employee[]> {
     try {
       const query = supabase?.from('employees')?.select('*')?.order('msnv', { ascending: true });
-      if (!query) return syncLocalEmployeeSeed();
+      if (!query) return [];
       const { data, error } = await query;
       if (error) {
-        console.warn('⚠️ Supabase employee query failed, using local fallback:', error);
-        return syncLocalEmployeeSeed();
+        console.warn('⚠️ Supabase employee query failed:', error);
+        return [];
       }
       return (data || []) as Employee[];
     } catch (error) {
-      console.warn('⚠️ EmployeeService.getAll fallback triggered:', error);
-      return syncLocalEmployeeSeed();
+      console.warn('⚠️ EmployeeService.getAll failed:', error);
+      return [];
     }
   },
 
@@ -121,20 +121,20 @@ export const EmployeeService = {
   async getByMsnv(msnv: string): Promise<Employee | null> {
     try {
       const query = supabase?.from('employees')?.select('*')?.eq('msnv', msnv);
-      if (!query) return getLocalEmployeeFallback(msnv);
+      if (!query) return null;
 
       const { data, error } = await query.single();
 
       if (error && error.code !== 'PGRST116') {
-        console.warn('⚠️ Supabase employee lookup failed, using local fallback:', error);
-        return getLocalEmployeeFallback(msnv);
+        console.warn('⚠️ Supabase employee lookup failed:', error);
+        return null;
       }
 
       if (data) return data as Employee;
-      return getLocalEmployeeFallback(msnv);
+      return null;
     } catch (error) {
-      console.warn('⚠️ EmployeeService.getByMsnv fallback triggered:', error);
-      return getLocalEmployeeFallback(msnv);
+      console.warn('⚠️ EmployeeService.getByMsnv failed:', error);
+      return null;
     }
   },
 
@@ -144,20 +144,20 @@ export const EmployeeService = {
   async getActiveByMsnv(msnv: string): Promise<Employee | null> {
     try {
       const query = supabase?.from('employees')?.select('*')?.eq('msnv', msnv)?.eq('status', 'active');
-      if (!query) return getLocalEmployeeFallback(msnv);
+      if (!query) return null;
 
       const { data, error } = await query.single();
 
       if (error && error.code !== 'PGRST116') {
-        console.warn('⚠️ Supabase active employee lookup failed, using local fallback:', error);
-        return getLocalEmployeeFallback(msnv);
+        console.warn('⚠️ Supabase active employee lookup failed:', error);
+        return null;
       }
 
       if (data) return data as Employee;
-      return getLocalEmployeeFallback(msnv);
+      return null;
     } catch (error) {
-      console.warn('⚠️ EmployeeService.getActiveByMsnv fallback triggered:', error);
-      return getLocalEmployeeFallback(msnv);
+      console.warn('⚠️ EmployeeService.getActiveByMsnv failed:', error);
+      return null;
     }
   },
 

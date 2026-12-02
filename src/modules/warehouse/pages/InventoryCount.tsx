@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import DialogHomeButton from '@/components/DialogHomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -421,6 +422,7 @@ export function InventoryCount() {
                 </Button>
               </DialogTrigger>
               <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-white p-6">
+                <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
                 <DialogHeader><DialogTitle>Import phiếu kiểm kê từ Excel</DialogTitle></DialogHeader>
                 <div className="space-y-4">
                   <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-blue-400 transition-colors bg-gray-50">
@@ -505,6 +507,7 @@ export function InventoryCount() {
                 </Button>
               </DialogTrigger>
               <DialogContent className="max-w-3xl bg-white p-6">
+                <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
                 <DialogHeader><DialogTitle>{selectedEntry ? 'Chỉnh sửa kiểm kê' : 'Thêm kiểm kê mới'}</DialogTitle></DialogHeader>
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

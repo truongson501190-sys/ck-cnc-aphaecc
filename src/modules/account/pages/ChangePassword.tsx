@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import HomeButton from '@/components/HomeButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -132,6 +133,9 @@ export default function ChangePassword() {
   return (
     <div className="min-h-screen bg-slate-50 p-4 md:p-6 dark:bg-slate-950">
       <div className="mx-auto max-w-3xl space-y-6">
+        <div className="flex justify-end">
+          <HomeButton />
+        </div>
         <Card>
           <CardHeader>
             <CardTitle>Đổi mật khẩu</CardTitle>

@@ -43,9 +43,10 @@ const FEATURE_GROUPS = {
     color: 'orange',
     bgLight: 'bg-orange-50',
     borderLight: 'border-orange-200',
-    textLight: 'text-orange-600',
-    buttonBg: 'bg-orange-500',
-    buttonHover: 'hover:bg-orange-600',
+    textLight: 'text-orange-700',
+    textDark: 'dark:text-orange-300',
+    buttonBg: 'bg-orange-700',
+    buttonHover: 'hover:bg-orange-800',
     features: [
       { key: 'ke_hoach_san_xuat', label: 'Kế hoạch sản xuất', route: ERP_ROUTE.manufacturing.plan },
       { key: 'nhat_ky_gia_cong', label: 'Nhật ký gia công', route: ERP_ROUTE.manufacturing.machiningLog },
@@ -60,9 +61,10 @@ const FEATURE_GROUPS = {
     color: 'green',
     bgLight: 'bg-green-50',
     borderLight: 'border-green-200',
-    textLight: 'text-green-600',
-    buttonBg: 'bg-green-500',
-    buttonHover: 'hover:bg-green-600',
+    textLight: 'text-green-700',
+    textDark: 'dark:text-green-300',
+    buttonBg: 'bg-green-700',
+    buttonHover: 'hover:bg-green-800',
     features: [
       { key: 'nhap_kho', label: 'Nhập kho', route: ERP_ROUTE.warehouse.import },
       { key: 'xuat_kho', label: 'Xuất kho', route: ERP_ROUTE.warehouse.export },
@@ -80,9 +82,10 @@ const FEATURE_GROUPS = {
     color: 'indigo',
     bgLight: 'bg-indigo-50',
     borderLight: 'border-indigo-200',
-    textLight: 'text-indigo-600',
-    buttonBg: 'bg-indigo-500',
-    buttonHover: 'hover:bg-indigo-600',
+    textLight: 'text-indigo-700',
+    textDark: 'dark:text-indigo-300',
+    buttonBg: 'bg-indigo-700',
+    buttonHover: 'hover:bg-indigo-800',
     features: [
       { key: 'dashboard_tong_hop', label: 'Dashboard tổng hợp', route: ERP_ROUTE.reports.summary },
       { key: 'bao_cao_kho', label: 'Báo cáo kho', route: ERP_ROUTE.reports.warehouse },
@@ -99,9 +102,10 @@ const FEATURE_GROUPS = {
     color: 'yellow',
     bgLight: 'bg-yellow-50',
     borderLight: 'border-yellow-200',
-    textLight: 'text-yellow-600',
-    buttonBg: 'bg-yellow-500',
-    buttonHover: 'hover:bg-yellow-600',
+    textLight: 'text-amber-800',
+    textDark: 'dark:text-amber-300',
+    buttonBg: 'bg-yellow-700',
+    buttonHover: 'hover:bg-yellow-800',
     features: [
       { key: 'chung_loai', label: 'Chủng loại', route: ERP_ROUTE.masterData.categories },
       { key: 'kho', label: 'Kho', route: ERP_ROUTE.masterData.locations },
@@ -115,9 +119,10 @@ const FEATURE_GROUPS = {
     color: 'gray',
     bgLight: 'bg-gray-50',
     borderLight: 'border-gray-200',
-    textLight: 'text-gray-600',
-    buttonBg: 'bg-gray-500',
-    buttonHover: 'hover:bg-gray-600',
+    textLight: 'text-gray-700',
+    textDark: 'dark:text-gray-300',
+    buttonBg: 'bg-gray-700',
+    buttonHover: 'hover:bg-gray-800',
     features: [
       { key: 'quan_ly_nguoi_dung', label: 'Quản lý người dùng', route: ERP_ROUTE.system.users },
       { key: 'phan_quyen', label: 'Phân quyền', route: ERP_ROUTE.system.roles },
@@ -164,17 +169,15 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
 
   return (
     <Card className={`
-      border-0 shadow-md hover:shadow-xl transition-all duration-300 rounded-xl overflow-hidden
-      ${group.bgLight} dark:bg-gray-800/50
+      app-glass-card border-0 shadow-md hover:shadow-xl transition-all duration-300 rounded-xl overflow-hidden
       hover:scale-[1.01] hover:-translate-y-0.5
     `}>
       <div className={`
+        app-glass-card-header
         py-3 sm:py-4 px-4 sm:px-6
-        ${group.bgLight} dark:bg-gray-800/80
         border-b ${group.borderLight} dark:border-gray-700
-        backdrop-blur-sm
       `}>
-        <div className={`flex items-center gap-2 ${group.textLight} dark:text-${group.color}-400 text-sm sm:text-base font-semibold`}>
+        <div className={`flex items-center gap-2 ${group.textLight} ${group.textDark} text-sm sm:text-base font-semibold`}>
           <div className={`p-1.5 rounded-lg ${group.bgLight} dark:bg-gray-700/50`}>
             <IconComponent size={18} className="sm:w-5 sm:h-5" />
           </div>
@@ -182,14 +185,14 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
           <span className={`
             ml-auto text-[10px] sm:text-xs px-2 py-0.5 h-5 rounded-full
             ${group.bgLight} dark:bg-gray-700 
-            ${group.textLight} dark:text-${group.color}-400
+            ${group.textLight} ${group.textDark}
             border-0
           `}>
             {features.length}
           </span>
         </div>
       </div>
-      <div className="p-3 sm:p-4 bg-white/50 dark:bg-gray-800/30 backdrop-blur-sm">
+      <div className="p-3 sm:p-4 bg-white dark:bg-gray-800">
         <div className="grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
           {features.map((feature: any) => {
             const isBookmarked = bookmarks.includes(feature.key);
@@ -198,7 +201,7 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
                 <Button
                   className={`
                     ${group.buttonBg} ${group.buttonHover}
-                    text-white text-[10px] xs:text-xs
+                    text-white text-xs sm:text-sm font-semibold
                     h-auto min-h-[40px] sm:min-h-[44px]
                     py-2 sm:py-2.5
                     px-3 sm:px-4
@@ -214,7 +217,7 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
                   `}
                   onClick={() => navigate(feature.route)}
                 >
-                  <span className="block truncate leading-tight font-medium">
+                  <span className="block truncate leading-tight">
                     {feature.label}
                   </span>
                 </Button>
@@ -492,8 +495,8 @@ export default function Index() {
 
   if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100 dark:from-gray-900 dark:to-gray-800">
-        <div className="text-center p-8">
+      <div className="min-h-screen flex items-center justify-center bg-transparent">
+        <div className="app-glass-panel rounded-xl p-8 text-center shadow-lg">
           <div className="text-5xl mb-4">🔐</div>
           <h2 className="text-2xl font-bold text-gray-700 dark:text-gray-300 mb-2">Vui lòng đăng nhập</h2>
           <p className="text-gray-500 dark:text-gray-400 mb-4">Bạn cần đăng nhập để truy cập hệ thống</p>
@@ -506,11 +509,11 @@ export default function Index() {
   }
 
   return (
-    <div className={`min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 dark:from-gray-900 dark:to-gray-800 transition-colors duration-300`}>
+    <div className="min-h-screen bg-transparent transition-colors duration-300">
       <div className="px-3 sm:px-4 md:px-6 py-2 sm:py-3 md:py-4 max-w-7xl mx-auto">
 
         {/* ===== HEADER ===== */}
-        <header className="flex items-center justify-between gap-2 mb-3 sm:mb-4 md:mb-6 p-3 sm:p-4 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
+        <header className="app-glass-panel flex items-center justify-between gap-2 mb-3 sm:mb-4 md:mb-6 p-3 sm:p-4 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
           <div className="flex items-center gap-2 sm:gap-3">
             <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
               <SheetTrigger asChild>
@@ -682,7 +685,7 @@ export default function Index() {
         />
 
         {/* ===== OCR SECTION ===== */}
-        <div className="mb-3 sm:mb-4 p-3 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
+        <div className="app-glass-panel mb-3 sm:mb-4 p-3 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">📷 Đọc dữ liệu báo cáo</h2>
@@ -729,7 +732,7 @@ export default function Index() {
 
         {/* ===== BOOKMARKS SECTION ===== */}
         {bookmarkedFeatures.length > 0 && (
-          <div id="bookmarks-section" className="mb-3 sm:mb-4 p-3 bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
+          <div id="bookmarks-section" className="app-glass-panel mb-3 sm:mb-4 p-3 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
             <div className="flex items-center justify-between">
               <Button
                 variant="ghost"
@@ -866,15 +869,15 @@ export default function Index() {
         </div>
 
         {/* ===== FOOTER ===== */}
-        <footer className="mt-6 sm:mt-8 md:mt-10 pt-4 border-t border-gray-200 dark:border-gray-700">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-            <div className="flex items-center gap-1">
+        <footer className="app-page-header mt-6 sm:mt-8 md:mt-10">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-200">
+            <div className="flex flex-wrap items-center gap-1">
               <span>© {new Date().getFullYear()}</span>
-              <span className="hidden xs:inline">ERP/WMS CK-CNC</span>
-              <span className="hidden sm:inline">- Hệ thống quản lý sản xuất và kho bãi</span>
+              <span>ERP/WMS CK-CNC</span>
+              <span>- Hệ thống quản lý sản xuất và kho bãi</span>
             </div>
             <div className="flex items-center gap-3">
-              <span>{greeting.icon} {greeting.text}</span>
+              <span className="font-medium">{greeting.icon} {greeting.text}</span>
               <span className="flex items-center gap-1">
                 <Clock size={12} />
                 {formattedTime}

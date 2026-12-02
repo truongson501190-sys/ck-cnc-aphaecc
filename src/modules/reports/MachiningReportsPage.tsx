@@ -40,6 +40,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { getSupabase } from '@/supabase';
+import { mapReportFromDb } from '@/lib/reportSyncMapping';
 
 interface ToolEntry {
   tenDao: string;
@@ -88,7 +90,6 @@ interface MachineRate {
   ghiChu?: string;
 }
 
-const STORAGE_KEY = 'PRODUCTION_LOGS_DATA';
 const MACHINE_STORAGE_KEY = 'machines';
 
 export function MachiningReportsPage() {
@@ -119,15 +120,26 @@ export function MachiningReportsPage() {
   };
 
   // Load dữ liệu máy móc
-  const loadMachineRates = () => {
-    try {
-      const saved = localStorage.getItem(MACHINE_STORAGE_KEY);
-      if (saved) {
-        setMachineRates(JSON.parse(saved));
-      }
-    } catch (error) {
+  const loadMachineRates = async () => {
+    const client = getSupabase();
+    if (!client) return;
+    const { data, error } = await client.from('machines').select('*');
+    if (error) {
       console.error('Error loading machine rates:', error);
+      return;
     }
+    setMachineRates((data || []).map((row: any) => ({
+      id: row.id,
+      maMay: row.ma_may || row.maMay || '',
+      tenMay: row.ten_may || row.tenMay || '',
+      gia8h1Ca: row.gia_8h_1ca,
+      gia10h1Ca: row.gia_10h_1ca,
+      gia8h2Ca: row.gia_8h_2ca,
+      gia10h2Ca: row.gia_10h_2ca,
+      gia12h1Ca: row.gia_12h_1ca,
+      gia12h2Ca: row.gia_12h_2ca,
+      ghiChu: row.ghi_chu || '',
+    })));
   };
 
   const getMachineRate = (tenMay: string, loaiCa: string, soGio: number): number => {
@@ -167,35 +179,49 @@ export function MachiningReportsPage() {
     return (gioThucTe / soGioChuan) * donGiaCaChuan;
   };
 
-  const loadReports = () => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        setReports([]);
-        return;
-      }
-
-      const parsed: any[] = JSON.parse(raw);
-      const converted = parsed.map(item => ({
-        ...item,
-        tenChiTiet: item.tenChiTiet || '',
-        noiDung: item.noiDung || '',
-        vatLieu: item.vatLieu || '',
-        ca: item.ca || 'Ngày',
-        chiPhiGa: 0,
-        chiPhiChayMay: 0,
-        chiPhiDao: item.chiPhiDao || 0,
-        tongChiPhi: 0,
-        toolEntries: item.toolEntries || [],
-        createdAt: item.createdAt || new Date().toISOString(),
-      }));
-
-      const approved = converted.filter(item => item.status === 'approved');
-      setReports(approved);
-    } catch (error) {
+  const loadReports = async () => {
+    const client = getSupabase();
+    if (!client) {
+      setReports([]);
+      return;
+    }
+    const { data, error } = await client
+      .from('production_reports')
+      .select('*')
+      .eq('status', 'approved')
+      .order('ngay_thang', { ascending: false });
+    if (error) {
       console.error('Error loading reports:', error);
       setReports([]);
+      return;
     }
+    const converted = (data || []).map((row: any) => {
+      const item = mapReportFromDb('production_reports', row);
+      return {
+        id: item.id,
+        ngay: item.ngayThang || '',
+        may: item.maySanXuat || '',
+        maDuAn: item.duAn || '',
+        tenDuAn: item.khach_hang || '',
+        banVeSo: item.banVeSo || '',
+        tenChiTiet: item.tenChiTiet || '',
+        noiDung: item.noiDungGiaCong || '',
+        vatLieu: item.vatLieu || '',
+        sanLuong: Number(item.soLuongHoanThanh) || 0,
+        gioGa: Number(item.gioGa) || 0,
+        gioChay: Number(item.gioChay) || 0,
+        nguoiVanHanh: item.nguoiVanHanh || '',
+        ca: item.ca || 'Ngày',
+        chiPhiGa: Number(item.chiPhiGa) || 0,
+        chiPhiChayMay: Number(item.chiPhiChayMay) || 0,
+        chiPhiDao: Number(item.chiPhiDao) || 0,
+        tongChiPhi: 0,
+        toolEntries: item.toolEntries || [],
+        status: item.status || 'approved',
+        createdAt: item.createdAt || new Date().toISOString(),
+      } as ProductionLog;
+    });
+    setReports(converted);
   };
 
   const processedReports = useMemo(() => {

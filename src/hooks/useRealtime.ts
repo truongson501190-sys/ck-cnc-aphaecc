@@ -98,7 +98,7 @@ export function useRealtime<T = any>({
         },
         handleRealtimePayload
       )
-      .subscribe((status, err) => {
+      .subscribe((status: string, err: Error | null) => {
         if (status === 'SUBSCRIBED') {
           setIsLoading(false);
         }

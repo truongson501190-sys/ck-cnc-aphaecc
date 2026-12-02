@@ -3,10 +3,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Search, Check, X, Eye, FileText, ArrowLeft, CheckSquare, XSquare } from "lucide-react";
-// ❌ Xóa import Home: import { Home } from "lucide-react";
+import { Search, Check, X, Eye, FileText, CheckSquare, XSquare } from "lucide-react";
 import { toast } from 'sonner';
-import { Link } from 'react-router-dom';
+import { getSupabase } from '@/supabase';
+import { mapReportFromDb } from '@/lib/reportSyncMapping';
+import HomeButton from '@/components/HomeButton';
 
 // Định nghĩa cấu trúc dữ liệu Nhật ký Sản xuất chuẩn kết nối trực tiếp
 interface ProductionLog {
@@ -27,20 +28,38 @@ export function PendingApprovalList() {
   const [selectedItems, setSelectedItems] = useState<Set<string>>(new Set());
   const [selectAll, setSelectAll] = useState(false);
 
-  // Hàm chuyên trách đọc dữ liệu từ localStorage để tái sử dụng nhiều nơi
-  const loadApprovalLogs = () => {
+  const loadApprovalLogs = async () => {
+    const client = getSupabase();
+    if (!client) {
+      toast.error('Supabase chưa được cấu hình');
+      setProductionLogs([]);
+      return;
+    }
+
     try {
-      const targetData = localStorage.getItem('PRODUCTION_LOGS_DATA');
-      if (targetData) {
-        const parsed = JSON.parse(targetData);
-        setProductionLogs(parsed);
-      } else {
-        const defaultData: ProductionLog[] = [];
-        setProductionLogs(defaultData);
-        localStorage.setItem('PRODUCTION_LOGS_DATA', JSON.stringify(defaultData));
-      }
+      const { data, error } = await client
+        .from('production_reports')
+        .select('*')
+        .order('ngay_thang', { ascending: false });
+      if (error) throw error;
+
+      const rows = (data || []).map((row: Record<string, unknown>) =>
+        mapReportFromDb('production_reports', row)
+      );
+      setProductionLogs(rows.map((row: any) => ({
+        id: row.id,
+        ngay: row.ngayThang || '',
+        maDuAn: row.duAn || '',
+        tenDuAn: row.khach_hang || '',
+        tenDao: row.tenChiTiet || '',
+        donVi: row.nguyenCongSo || '',
+        nguoiThucHien: row.nguoiVanHanh || '',
+        tinhTrang: '',
+        status: row.status || 'pending',
+      })));
     } catch (error) {
-      console.error("Lỗi khi đọc dữ liệu phê duyệt từ localStorage:", error);
+      console.error('Lỗi khi tải danh sách chờ duyệt:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể tải danh sách chờ duyệt');
     }
   };
 
@@ -62,22 +81,24 @@ export function PendingApprovalList() {
   }, []);
 
   // Hàm xử lý Cập nhật trạng thái và đẩy dữ liệu sau khi duyệt
-  const updateLogStatus = (id: string, newStatus: 'approved' | 'rejected') => {
-    const updated = productionLogs.map(log => {
-      if (log.id === id) {
-        return { ...log, status: newStatus };
-      }
-      return log;
-    });
-    
-    setProductionLogs(updated);
-    localStorage.setItem('PRODUCTION_LOGS_DATA', JSON.stringify(updated));
-    window.dispatchEvent(new Event('app-data-synced'));
-    
-    if (newStatus === 'approved') {
-      toast.success(`Đã phê duyệt thành công nhật ký dự án!`);
-    } else {
-      toast.error(`Đã từ chối nhật ký sản xuất.`);
+  const updateLogStatus = async (id: string, newStatus: 'approved' | 'rejected') => {
+    const client = getSupabase();
+    if (!client) {
+      toast.error('Supabase chưa được cấu hình');
+      return;
+    }
+
+    try {
+      const { error } = await client
+        .from('production_reports')
+        .update({ status: newStatus, updatedAt: new Date().toISOString() })
+        .eq('id', id);
+      if (error) throw error;
+      await loadApprovalLogs();
+      toast.success(newStatus === 'approved' ? 'Đã phê duyệt nhật ký dự án!' : 'Đã từ chối nhật ký sản xuất.');
+    } catch (error) {
+      console.error('Lỗi khi cập nhật trạng thái:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể cập nhật trạng thái');
     }
   };
 
@@ -85,7 +106,7 @@ export function PendingApprovalList() {
   // DUYỆT TẤT CẢ
   // ======================
   
-  const updateAllStatus = (newStatus: 'approved' | 'rejected') => {
+  const updateAllStatus = async (newStatus: 'approved' | 'rejected') => {
     // Nếu có chọn item cụ thể thì chỉ duyệt những item được chọn
     const targetIds = selectedItems.size > 0 ? selectedItems : new Set(pendingItems.map(item => item.id));
     
@@ -99,25 +120,28 @@ export function PendingApprovalList() {
       : `Bạn có chắc muốn từ chối tất cả ${targetIds.size} nhật ký?`;
     
     if (window.confirm(confirmMessage)) {
-      const updated = productionLogs.map(log => {
-        if (targetIds.has(log.id) && log.status === 'pending') {
-          return { ...log, status: newStatus };
-        }
-        return log;
-      });
-      
-      setProductionLogs(updated);
-      localStorage.setItem('PRODUCTION_LOGS_DATA', JSON.stringify(updated));
-      window.dispatchEvent(new Event('app-data-synced'));
-      
-      // Xóa selection sau khi duyệt
-      setSelectedItems(new Set());
-      setSelectAll(false);
-      
-      if (newStatus === 'approved') {
-        toast.success(`Đã duyệt thành công ${targetIds.size} nhật ký!`);
-      } else {
-        toast.error(`Đã từ chối ${targetIds.size} nhật ký.`);
+      const client = getSupabase();
+      if (!client) {
+        toast.error('Supabase chưa được cấu hình');
+        return;
+      }
+
+      const ids = Array.from(targetIds);
+      try {
+        const { error } = await client
+          .from('production_reports')
+          .update({ status: newStatus, updatedAt: new Date().toISOString() })
+          .in('id', ids);
+        if (error) throw error;
+        await loadApprovalLogs();
+        setSelectedItems(new Set());
+        setSelectAll(false);
+        toast.success(newStatus === 'approved'
+          ? `Đã duyệt thành công ${ids.length} nhật ký!`
+          : `Đã từ chối ${ids.length} nhật ký.`);
+      } catch (error) {
+        console.error('Lỗi khi cập nhật hàng loạt:', error);
+        toast.error(error instanceof Error ? error.message : 'Không thể cập nhật hàng loạt');
       }
     }
   };
@@ -159,13 +183,9 @@ export function PendingApprovalList() {
   return (
     <div className="p-6 space-y-6">
       {/* Tiêu đề trang */}
-      <div className="flex justify-between items-start">
+      <div className="app-page-header flex justify-between items-start">
         <div className="flex items-center gap-4">
-          <Link to="/">
-            <Button variant="outline" size="icon" className="h-10 w-10 border-slate-300 hover:bg-slate-100 shadow-sm rounded-lg">
-              <ArrowLeft className="h-5 w-5 text-slate-600" />
-            </Button>
-          </Link>
+          <HomeButton />
 
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Phê Duyệt Nhật Ký Sản Xuất</h1>

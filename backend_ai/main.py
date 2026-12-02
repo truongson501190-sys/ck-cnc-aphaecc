@@ -1,13 +1,20 @@
 # backend_ai/main.py
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config.settings import settings
+from auth.dependencies import get_current_user
 from api.ai import router as ai_router
 from api.learn import router as learn_router
 from api.import_erp import router as import_router
 from api.assistant import router as assistant_router
+from api.system_data import router as system_data_router
+from api.stock_data import router as stock_data_router
+from api.stock_documents import router as stock_documents_router
+from api.inventory_count import router as inventory_count_router
+from api.report_data import router as report_data_router
+from auth.routes import router as auth_router
 
 # ============================================================
 # APP
@@ -32,10 +39,17 @@ app.add_middleware(
 # ROUTERS
 # ============================================================
 
-app.include_router(ai_router)
-app.include_router(learn_router)
-app.include_router(import_router)
-app.include_router(assistant_router)
+authenticated_api = [Depends(get_current_user)]
+app.include_router(ai_router, dependencies=authenticated_api)
+app.include_router(learn_router, dependencies=authenticated_api)
+app.include_router(import_router, dependencies=authenticated_api)
+app.include_router(assistant_router, dependencies=authenticated_api)
+app.include_router(system_data_router)
+app.include_router(stock_data_router)
+app.include_router(stock_documents_router)
+app.include_router(inventory_count_router)
+app.include_router(report_data_router)
+app.include_router(auth_router)
 
 # ============================================================
 # ROOT & HEALTH
@@ -73,9 +87,3 @@ if __name__ == "__main__":
         port=settings.port,
         reload=True
     )
-
-    from fastapi import FastAPI
-from auth.routes import router as auth_router
-
-app = FastAPI(title="Backend AI Gateway")
-app.include_router(auth_router)
