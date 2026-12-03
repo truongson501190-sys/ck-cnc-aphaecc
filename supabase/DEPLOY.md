@@ -1,12 +1,12 @@
 # Deploy Supabase backend
 
-The frontend no longer uses `VITE_AI_API_URL`. Login and the supported ERP APIs
-run through Supabase Edge Functions; document OCR/AI is disabled.
+Login and the supported ERP APIs run through Supabase Edge Functions; document
+OCR/AI is disabled. The obsolete AI API environment variable has been removed.
 
 ## Configure and deploy
 
 1. Make sure the Vercel production environment has `VITE_SUPABASE_URL` and
-   `VITE_SUPABASE_ANON_KEY`. Remove the obsolete `VITE_AI_API_URL` variable.
+   `VITE_SUPABASE_ANON_KEY`.
 2. Link the Supabase CLI to the existing project and apply pending migrations:
 
    ```text
