@@ -89,3 +89,10 @@ backend_ai/uploads/
 backend_ai/*.jpg
 backend_ai/*.jpeg
 backend_ai/*.png
+
+# === Bổ sung: chặn commit file env production ===
+.env
+.env.*
+!.env.example
+!.env.local.example
+!.env.production.example
