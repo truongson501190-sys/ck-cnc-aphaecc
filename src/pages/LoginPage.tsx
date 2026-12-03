@@ -98,9 +98,9 @@ const LoginPage: React.FC = () => {
     <div className="login-page">
       <CncBackdrop />
 
-      <div className="relative z-10 w-full max-w-xl">
-        <div className="mb-8 text-center">
-          <div className="mb-4 flex justify-center">
+      <div className="login-content relative z-10 w-full max-w-[18.5rem] sm:max-w-[26rem] lg:max-w-[28rem]">
+        <div className="mb-3 text-center sm:mb-6">
+          <div className="mb-2 flex justify-center sm:mb-4">
             <img
               src="/assets/alphaecc-login-logo.png"
               alt="AlphaEcc logo"
@@ -108,59 +108,59 @@ const LoginPage: React.FC = () => {
             />
           </div>
           
-          <h1 className="login-heading mb-2 text-4xl font-extrabold tracking-wide text-[#002b5c] sm:text-[3.5rem] lg:text-[4rem]">
+          <h1 className="login-heading mb-2 text-xl font-extrabold tracking-wide text-[#002b5c] sm:text-4xl lg:text-[3.25rem]">
             XƯỞNG CK-CNC
           </h1>
           <div className="login-title-divider" aria-hidden="true">
             <span />
-            <Settings className="h-5 w-5" />
+            <Settings className="h-4 w-4 sm:h-5 sm:w-5" />
             <span />
           </div>
-          <p className="mt-2 text-2xl font-semibold italic text-slate-700">
+          <p className="mt-2 text-[0.8rem] font-semibold italic text-slate-700 sm:text-lg">
             Hệ thống quản lý kho nội bộ
           </p>
         </div>
 
         <Card className="login-card rounded-xl">
-          <CardHeader className="items-center space-y-0 pb-5">
-            <CardTitle className="text-2xl font-bold text-[#002b5c] sm:text-3xl">
+          <CardHeader className="items-center space-y-0 p-4 pb-3 sm:p-5 sm:pb-4">
+            <CardTitle className="text-lg font-bold text-[#002b5c] sm:text-xl">
               Đăng nhập
             </CardTitle>
           </CardHeader>
           
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="msnv" className="text-xl font-bold text-slate-950">
+          <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
+            <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="msnv" className="text-[0.8rem] font-semibold text-slate-950 sm:text-base">
                   Mã số nhân viên
                 </Label>
                 <div className="relative">
-                  <User className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" />
+                  <User className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   <Input
                     id="msnv"
                     type="text"
                     value={msnv}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setMsnv(e.target.value)}
                     placeholder="Nhập MSNV"
-                    className="h-14 rounded-md border-[#aeb9c6] bg-white pl-11 text-xl font-bold text-slate-950 placeholder:text-slate-600 focus-visible:border-[#0056b3] focus-visible:ring-[#0056b3]/20"
+                    className="h-10 rounded-md border-[#aeb9c6] bg-white pl-10 text-sm font-semibold text-slate-950 placeholder:text-slate-600 focus-visible:border-[#0056b3] focus-visible:ring-[#0056b3]/20 sm:h-12 sm:text-base"
                     required
                   />
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="password" className="text-xl font-bold text-slate-950">
+              <div className="space-y-1.5">
+                <Label htmlFor="password" className="text-[0.8rem] font-semibold text-slate-950 sm:text-base">
                   Mật khẩu
                 </Label>
                 <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-500" />
+                  <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                   <Input
                     id="password"
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
                     placeholder="Nhập mật khẩu"
-                    className="h-14 rounded-md border-[#aeb9c6] bg-white pl-11 pr-11 text-xl font-bold text-slate-950 placeholder:text-slate-600 focus-visible:border-[#0056b3] focus-visible:ring-[#0056b3]/20"
+                    className="h-10 rounded-md border-[#aeb9c6] bg-white pl-10 pr-10 text-sm font-semibold text-slate-950 placeholder:text-slate-600 focus-visible:border-[#0056b3] focus-visible:ring-[#0056b3]/20 sm:h-12 sm:text-base"
                     required
                   />
                   <button
@@ -184,11 +184,11 @@ const LoginPage: React.FC = () => {
                   id="remember"
                   checked={rememberMe}
                   onChange={(e) => setRememberMe(e.target.checked)}
-                  className="h-5 w-5 shrink-0 cursor-pointer accent-blue-600"
+                  className="h-4 w-4 shrink-0 cursor-pointer accent-blue-600"
                 />
                 <label
                   htmlFor="remember"
-                  className="ml-3 cursor-pointer select-none text-lg font-bold text-slate-950"
+                  className="ml-2 cursor-pointer select-none text-xs font-medium text-slate-950 sm:text-base"
                 >
                   Ghi nhớ đăng nhập
                 </label>
@@ -206,7 +206,7 @@ const LoginPage: React.FC = () => {
               <Button
                 type="submit"
                 disabled={isLoading}
-                className="login-submit-button h-14 w-full rounded-md text-xl font-bold"
+                className="login-submit-button h-10 w-full rounded-md text-sm font-semibold sm:h-12 sm:text-lg"
               >
                 <LogIn className="h-5 w-5" />
                 {isLoading ? 'Đang đăng nhập...' : 'Đăng nhập'}
@@ -216,11 +216,11 @@ const LoginPage: React.FC = () => {
             {/* Demo/account helper UI removed per user request */}
           </CardContent>
         </Card>
-        <footer className="mt-5 text-center">
-          <p className="text-base font-semibold text-slate-800">
+        <footer className="mt-3 text-center sm:mt-4">
+          <p className="text-[0.7rem] font-semibold text-slate-800 sm:text-sm">
             © 2026 Alpha ECC - Xưởng CNC-CK Production Management System
           </p>
-          <p className="text-base font-semibold text-slate-900">
+          <p className="text-[0.7rem] font-semibold text-slate-900 sm:text-sm">
             Created by: Nguyễn Trường Sơn
           </p>
           <div className="login-footer-tagline">

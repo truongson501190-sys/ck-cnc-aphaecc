@@ -1,4 +1,5 @@
 import bcrypt from "npm:bcryptjs@2.4.3";
+import { getSupabaseKey } from "../_shared/supabaseKeys.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -32,8 +33,11 @@ class ApiError extends Error {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const anonKey = getSupabaseKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
+const serviceRoleKey = getSupabaseKey(
+  "SUPABASE_SECRET_KEYS",
+  "SUPABASE_SERVICE_ROLE_KEY",
+);
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
   "https://ck-cnc-aphaecc.vercel.app,http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173"

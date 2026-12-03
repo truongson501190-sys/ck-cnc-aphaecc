@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import bcrypt from "npm:bcryptjs@2.4.3";
+import { getSupabaseKey } from "../_shared/supabaseKeys.ts";
 
 interface Employee {
   msnv: string;
@@ -15,8 +16,11 @@ interface Employee {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+const serviceRoleKey = getSupabaseKey(
+  "SUPABASE_SECRET_KEYS",
+  "SUPABASE_SERVICE_ROLE_KEY",
+);
+const anonKey = getSupabaseKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
 const authSecret = Deno.env.get("EMPLOYEE_AUTH_SECRET") ?? "";
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
@@ -67,7 +71,7 @@ async function hmacPassword(msnv: string): Promise<string> {
   const hex = Array.from(new Uint8Array(signature), (byte) =>
     byte.toString(16).padStart(2, "0")
   ).join("");
-  return `CkCnc-${hex}-Auth9!`;
+  return `CkCnc-${hex}`;
 }
 
 async function employeeEmail(msnv: string): Promise<string> {
@@ -236,7 +240,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
   } catch (error) {
     console.error(
       "Employee login failed:",
-      error instanceof Error ? error.message : "unknown error",
+      error instanceof Error ? error.stack ?? error.message : "unknown error",
     );
     return response(request, { error: "Không thể đăng nhập lúc này" }, 503);
   }
