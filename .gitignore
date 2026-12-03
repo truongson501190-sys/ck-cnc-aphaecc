@@ -96,3 +96,9 @@ backend_ai/*.png
 !.env.example
 !.env.local.example
 !.env.production.example
+
+# Local diagnostic logs
+errors.txt
+eslint_unix.txt
+tsc_result.txt
+tscerror.txt

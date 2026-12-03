@@ -25,39 +25,39 @@ const Index = lazy(() => import('./pages/Index'));
 const UserManagement = lazy(() => import('./pages/UserManagement'));
 
 // Warehouse
-const NhapKho = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.NhapKho })));
-const XuatKho = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.XuatKho })));
-const ChuyenKho = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.ChuyenKho })));
-const XuatDau = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.XuatDau })));
+const NhapKho = lazy(() => import('@/modules/warehouse').then((m: { NhapKho: React.ComponentType<any> }) => ({ default: m.NhapKho })));
+const XuatKho = lazy(() => import('@/modules/warehouse').then((m: { XuatKho: React.ComponentType<any> }) => ({ default: m.XuatKho })));
+const ChuyenKho = lazy(() => import('@/modules/warehouse').then((m: { ChuyenKho: React.ComponentType<any> }) => ({ default: m.ChuyenKho })));
+const XuatDau = lazy(() => import('@/modules/warehouse').then((m: { XuatDau: React.ComponentType<any> }) => ({ default: m.XuatDau })));
 const InventoryCount = lazy(() => import('@/pages/InventoryCount'));
 const StockCard = lazy(() => import('@/pages/StockCard'));
-const TransactionHistory = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.TransactionHistory })));
-const WarehouseReport = lazy(() => import('@/modules/warehouse').then(m => ({ default: m.WarehouseReport })));
+const TransactionHistory = lazy(() => import('@/modules/warehouse').then((m: { TransactionHistory: React.ComponentType<any> }) => ({ default: m.TransactionHistory })));
+const WarehouseReport = lazy(() => import('@/modules/warehouse').then((m: { WarehouseReport: React.ComponentType<any> }) => ({ default: m.WarehouseReport })));
 const InventoryValuationReport = lazy(() => import('@/modules/warehouse/pages/InventoryValuationReport'));
 
 // Manufacturing
-const ProductionPlan = lazy(() => import('@/modules/manufacturing').then(m => ({ default: m.ProductionPlan })));
-const ProgressTracking = lazy(() => import('@/modules/manufacturing').then(m => ({ default: m.ProgressTracking })));
+const ProductionPlan = lazy(() => import('@/modules/manufacturing').then((m: { ProductionPlan: React.ComponentType<any> }) => ({ default: m.ProductionPlan })));
+const ProgressTracking = lazy(() => import('@/modules/manufacturing').then((m: { ProgressTracking: React.ComponentType<any> }) => ({ default: m.ProgressTracking })));
 
 // Reports
-const ProductionSummary = lazy(() => import('@/modules/reports/machining').then(m => ({ default: m.ProductionSummary })));
-const ToolsUsage = lazy(() => import('@/modules/reports/machining').then(m => ({ default: m.ToolsUsage })));
-const ToolsDamage = lazy(() => import('@/modules/reports/machining').then(m => ({ default: m.ToolsDamage })));
-const CostBreakdown = lazy(() => import('@/modules/reports/machining').then(m => ({ default: m.CostBreakdown })));
-const DashboardSummary = lazy(() => import('@/modules/reports').then(m => ({ default: m.DashboardSummary })));
-const InventoryPage = lazy(() => import('@/modules/reports').then(m => ({ default: m.InventoryPage })));
-const ProductionReportPage = lazy(() => import('@/modules/reports').then(m => ({ default: m.ProductionReportPage })));
+const ProductionSummary = lazy(() => import('@/modules/reports/machining').then((m: { ProductionSummary: React.ComponentType<any> }) => ({ default: m.ProductionSummary })));
+const ToolsUsage = lazy(() => import('@/modules/reports/machining').then((m: { ToolsUsage: React.ComponentType<any> }) => ({ default: m.ToolsUsage })));
+const ToolsDamage = lazy(() => import('@/modules/reports/machining').then((m: { ToolsDamage: React.ComponentType<any> }) => ({ default: m.ToolsDamage })));
+const CostBreakdown = lazy(() => import('@/modules/reports/machining').then((m: { CostBreakdown: React.ComponentType<any> }) => ({ default: m.CostBreakdown })));
+const DashboardSummary = lazy(() => import('@/modules/reports').then((m: { DashboardSummary: React.ComponentType<any> }) => ({ default: m.DashboardSummary })));
+const InventoryPage = lazy(() => import('@/modules/reports').then((m: { InventoryPage: React.ComponentType<any> }) => ({ default: m.InventoryPage })));
+const ProductionReportPage = lazy(() => import('@/modules/reports').then((m: { ProductionReportPage: React.ComponentType<any> }) => ({ default: m.ProductionReportPage })));
 const MaintenanceReport = lazy(() => import('@/modules/reports/pages/MaintenanceReportSupabase'));
-const QcReportPage = lazy(() => import('@/modules/reports').then(m => ({ default: m.QcReportPage })));
-const MachinePerformancePage = lazy(() => import('@/modules/reports').then(m => ({ default: m.MachinePerformancePage })));
-const PendingApprovalList = lazy(() => import('@/modules/reports').then(m => ({ default: m.PendingApprovalList })));
-const QCReport = lazy(() => import('@/modules/reports').then(m => ({ default: m.QCReport })));
+const QcReportPage = lazy(() => import('@/modules/reports').then((m: { QcReportPage: React.ComponentType<any> }) => ({ default: m.QcReportPage })));
+const MachinePerformancePage = lazy(() => import('@/modules/reports').then((m: { MachinePerformancePage: React.ComponentType<any> }) => ({ default: m.MachinePerformancePage })));
+const PendingApprovalList = lazy(() => import('@/modules/reports').then((m: { PendingApprovalList: React.ComponentType<any> }) => ({ default: m.PendingApprovalList })));
+const QCReport = lazy(() => import('@/modules/reports').then((m: { QCReport: React.ComponentType<any> }) => ({ default: m.QCReport })));
 
 // Master Data
-const CategoriesPage = lazy(() => import('@/modules/master-data').then(m => ({ default: m.CategoriesPage })));
-const WarehousesPage = lazy(() => import('@/modules/master-data').then(m => ({ default: m.WarehousesPage })));
-const MachinesPage = lazy(() => import('@/modules/master-data').then(m => ({ default: m.MachinesPage })));
-const ProjectsPage = lazy(() => import('@/modules/master-data').then(m => ({ default: m.ProjectsPage })));
+const CategoriesPage = lazy(() => import('@/modules/master-data').then((m: { CategoriesPage: React.ComponentType<any> }) => ({ default: m.CategoriesPage })));
+const WarehousesPage = lazy(() => import('@/modules/master-data').then((m: { WarehousesPage: React.ComponentType<any> }) => ({ default: m.WarehousesPage })));
+const MachinesPage = lazy(() => import('@/modules/master-data').then((m: { MachinesPage: React.ComponentType<any> }) => ({ default: m.MachinesPage })));
+const ProjectsPage = lazy(() => import('@/modules/master-data').then((m: { ProjectsPage: React.ComponentType<any> }) => ({ default: m.ProjectsPage })));
 
 // System
 const Roles = lazy(() => import('@/modules/system/pages/Roles'));
