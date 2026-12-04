@@ -19,8 +19,9 @@ OCR/AI is disabled. The obsolete AI API environment variable has been removed.
      characters. Keep it stable; changing it invalidates existing internal
      employee sign-in credentials.
    - `ALLOWED_ORIGINS`: comma-separated frontend origin(s), for example
-     `https://ck-cnc-aphaecc.vercel.app,http://127.0.0.1:5173` if testing this
-     local preview too. Include each local origin you intend to use.
+     `https://ck-cnc-aphaecc.vercel.app,http://localhost:3001,http://127.0.0.1:3001`
+     if testing on port 3001. Include each local origin you intend to use; this
+     secret overrides the Edge Functions' default origin list.
 4. Deploy both functions:
 
    ```text

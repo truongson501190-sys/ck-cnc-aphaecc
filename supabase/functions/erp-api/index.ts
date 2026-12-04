@@ -40,7 +40,7 @@ const serviceRoleKey = getSupabaseKey(
 );
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
-  "https://ck-cnc-aphaecc.vercel.app,http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173"
+  "https://ck-cnc-aphaecc.vercel.app,http://localhost:3000,http://localhost:3001,http://localhost:5173,http://127.0.0.1:3001,http://127.0.0.1:5173"
 )
   .split(",")
   .map((origin) => origin.trim())
