@@ -344,7 +344,7 @@ export function ToolsUsage() {
           const hong = getValue(t, ['hong', 'broken', 'damaged'], 0);
           const donVi = getValue(t, ['donVi', 'don_vi', 'unit', 'dvt'], 'Cái');
           
-          let donGia = getValue(t, ['donGia', 'don_gia', 'price', 'unitPrice', 'dongia'], 0);
+          const donGia = getValue(t, ['donGia', 'don_gia', 'price', 'unitPrice', 'dongia'], 0);
           let thanhTien = getValue(t, ['thanhTien', 'thanh_tien', 'total', 'amount', 'thanhtien'], 0);
           
           if (donGia > 0 && thanhTien === 0 && slSuDung > 0) {

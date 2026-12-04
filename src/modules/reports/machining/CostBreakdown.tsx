@@ -391,7 +391,7 @@ export function CostBreakdown() {
     if (!start || !end) return 0;
     try {
       const startDate = new Date(`2000-01-01T${start}`);
-      let endDate = new Date(`2000-01-01T${end}`);
+      const endDate = new Date(`2000-01-01T${end}`);
       if (endDate < startDate) endDate.setDate(endDate.getDate() + 1);
       return Math.max(0, (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60));
     } catch (e) {

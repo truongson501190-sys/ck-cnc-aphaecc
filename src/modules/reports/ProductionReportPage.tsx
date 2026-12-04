@@ -369,7 +369,7 @@ const calculateHoursFromTime = (start: string, end: string): number => {
   if (!start || !end) return 0;
   try {
     const startDate = new Date(`2000-01-01T${start}`);
-    let endDate = new Date(`2000-01-01T${end}`);
+    const endDate = new Date(`2000-01-01T${end}`);
     if (endDate < startDate) {
       endDate.setDate(endDate.getDate() + 1);
     }

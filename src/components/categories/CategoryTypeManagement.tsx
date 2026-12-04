@@ -240,7 +240,7 @@ export function CategoryTypeManagement() {
             tenLoai = tenLoai.toString().trim()
             let donVi = row['Đơn vị'] || row['donVi'] || ''
             donVi = donVi.toString().trim()
-            let gia = Number(row['Giá'] || row['gia'] || 0)
+            const gia = Number(row['Giá'] || row['gia'] || 0)
             let ghiChu = row['Ghi chú'] || row['ghiChu'] || ''
             ghiChu = ghiChu.toString().trim()
 

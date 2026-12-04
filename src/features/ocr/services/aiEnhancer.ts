@@ -188,7 +188,7 @@ export class AIEnhancer {
     for (const pattern of patterns) {
       const match = date.match(pattern);
       if (match) {
-        let [_, a, b, c] = match;
+        const [_, a, b, c] = match;
         if (parseInt(a) > 12 && parseInt(b) <= 12) {
           return `${c}-${b.padStart(2, '0')}-${a.padStart(2, '0')}`;
         }

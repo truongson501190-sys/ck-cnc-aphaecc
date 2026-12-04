@@ -272,7 +272,7 @@ export function MachiningReportsPage() {
   }, [processedReports]);
 
   const filteredReports = useMemo(() => {
-    let filtered = processedReports.filter((item) => {
+    const filtered = processedReports.filter((item) => {
       const keyword = searchTerm.toLowerCase();
       let itemYear = '';
       try {

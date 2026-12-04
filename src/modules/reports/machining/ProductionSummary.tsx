@@ -38,7 +38,7 @@ export function ProductionSummary() {
     if (!start || !end) return 0;
     try {
       const s = new Date(`2000-01-01T${start}`);
-      let e = new Date(`2000-01-01T${end}`);
+      const e = new Date(`2000-01-01T${end}`);
       if (e < s) e.setDate(e.getDate() + 1);
       return Math.max(0, (e.getTime() - s.getTime()) / (1000 * 60 * 60));
     } catch { return 0; }
@@ -58,8 +58,8 @@ export function ProductionSummary() {
     if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(str)) return str;
     const match = str.match(/^(\d{1,2}):(\d{2})$/);
     if (match) {
-      let h = Math.min(23, parseInt(match[1]));
-      let m = Math.min(59, parseInt(match[2]));
+      const h = Math.min(23, parseInt(match[1]));
+      const m = Math.min(59, parseInt(match[2]));
       return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
     }
     return '';
