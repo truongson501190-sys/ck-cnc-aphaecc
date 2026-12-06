@@ -205,7 +205,13 @@ export async function deleteDocument(
     });
     return { ok: true };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'Xóa phiếu kho thất bại.' };
+    const message = error instanceof Error ? error.message : 'Xóa phiếu kho thất bại.';
+    return {
+      ok: false,
+      error: message === 'Request conflicts with the current database state'
+        ? 'Chỉ xóa được phiếu nháp/chờ duyệt chưa ghi sổ và chưa có phát sinh ledger.'
+        : message,
+    };
   }
 }
 

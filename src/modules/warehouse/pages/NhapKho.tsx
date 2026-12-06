@@ -508,13 +508,25 @@ export const NhapKho: React.FC = () => {
     setIsDeleting(true);
     try {
       let okCount = 0;
+      const failedIds: string[] = [];
+      let firstError: string | null = null;
       for (const id of selectedIds) {
         const result = await deleteDocument(id);
         if (result.ok) okCount++;
+        else {
+          failedIds.push(id);
+          firstError ??= result.error;
+        }
       }
-      toast.success(`Đã xóa ${okCount}/${selectedIds.size} phiếu nhập`);
+      const totalCount = selectedIds.size;
+      if (okCount === totalCount) {
+        toast.success(`Đã xóa ${okCount}/${totalCount} phiếu nhập`);
+      } else {
+        if (okCount > 0) toast.success(`Đã xóa ${okCount}/${totalCount} phiếu nhập`);
+        toast.error(`Không thể xóa ${failedIds.length}/${totalCount} phiếu nhập. ${firstError}`);
+      }
       setDeleteDialogOpen(false);
-      setSelectedIds(new Set());
+      setSelectedIds(new Set(failedIds));
       setIsAllSelected(false);
       await loadImports();
     } catch (error) {
@@ -1121,7 +1133,7 @@ export const NhapKho: React.FC = () => {
               Bạn có chắc chắn muốn xóa <strong>{selectedIds.size}</strong> phiếu nhập đã chọn?
             </p>
             <p className="text-red-500 text-sm mt-2">
-              ⚠️ Lưu ý: Phiếu đã ghi sổ kho — xóa phiếu sẽ làm ledger mất tham chiếu. Cân nhắc dùng nghiệp vụ reversal (Phase 4).
+              Chỉ xóa được phiếu nháp/chờ duyệt chưa ghi sổ và chưa có phát sinh ledger.
             </p>
           </div>
           <div className="flex justify-end gap-3">
