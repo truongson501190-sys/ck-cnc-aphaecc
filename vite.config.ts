@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import { visualizer } from "rollup-plugin-visualizer";
 import { VitePWA } from "vite-plugin-pwa";
@@ -8,7 +8,25 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const firstConfiguredValue = (...values: Array<string | undefined>) =>
+    values.find((value) => value?.trim())?.trim() ?? '';
+  // Only public browser config is mapped; server secrets stay out of the bundle.
+  const supabaseUrl = firstConfiguredValue(
+    env.VITE_SUPABASE_URL,
+    env.SUPABASE_URL,
+    env.NEXT_PUBLIC_SUPABASE_URL,
+  );
+  const supabasePublicKey = firstConfiguredValue(
+    env.VITE_SUPABASE_ANON_KEY,
+    env.SUPABASE_ANON_KEY,
+    env.SUPABASE_PUBLISHABLE_KEY,
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  );
+
+  return {
   plugins: [
     react(),
     VitePWA({
@@ -225,6 +243,8 @@ export default defineConfig(({ mode }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version),
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    __SUPABASE_URL__: JSON.stringify(supabaseUrl),
+    __SUPABASE_PUBLIC_KEY__: JSON.stringify(supabasePublicKey),
   },
   
   optimizeDeps: {
@@ -252,4 +272,5 @@ export default defineConfig(({ mode }) => ({
   esbuild: {
     logOverride: { 'this-is-undefined-in-esm': 'silent' },
   },
-}));
+  };
+});

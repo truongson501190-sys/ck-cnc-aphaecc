@@ -21,7 +21,7 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { supabase } from '@/supabase';
+import { hasSupabaseConfig, supabase } from '@/supabase';
 import {
   PERMISSION_GROUPS as CANONICAL_PERMISSION_GROUPS,
   PERMISSION_LABELS as CANONICAL_PERMISSION_LABELS,
@@ -84,7 +84,6 @@ export function Roles() {
   const [userPermissions, setUserPermissions] = useState<Record<string, PermissionLevel>>({ ...INITIAL_PERMISSIONS });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const hasSupabaseConfig = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
   const useFallback = false;
   const [schemaError, setSchemaError] = useState<string>('');
 

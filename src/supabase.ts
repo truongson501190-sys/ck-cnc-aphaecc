@@ -1,10 +1,11 @@
 ﻿// src/supabase.ts
 import { createClient } from '@supabase/supabase-js'
 
-// @ts-ignore: import.meta.env is provided by Vite at build time
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || ''
-// @ts-ignore: import.meta.env is provided by Vite at build time
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
+declare const __SUPABASE_URL__: string
+declare const __SUPABASE_PUBLIC_KEY__: string
+
+export const supabaseUrl = __SUPABASE_URL__.trim().replace(/\/+$/, '')
+export const supabaseAnonKey = __SUPABASE_PUBLIC_KEY__.trim()
 // Chỉ blacklist placeholder, KHÔNG blacklist project thật
 const isDeadSupabaseHost = /your-project-id/i.test(supabaseUrl)
 

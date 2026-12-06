@@ -1,7 +1,4 @@
-import { supabase } from '@/lib/supabase';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '') ?? '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '';
+import { supabase, supabaseAnonKey, supabaseUrl } from '@/lib/supabase';
 
 export async function requestBackend(path: string, init: RequestInit = {}): Promise<Response> {
   if (!supabase || !supabaseUrl || !supabaseAnonKey) {

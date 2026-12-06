@@ -5,7 +5,7 @@ type ReactNode = React.ReactNode;
 import type { User, UserPermissions } from '../types/user';
 import { hasPermissionFlag } from '../lib/permissions';
 import { requestBackend } from '../lib/backendApi';
-import { supabase } from '../lib/supabase';
+import { supabase, supabaseAnonKey, supabaseUrl } from '../lib/supabase';
 import type { Employee } from '../services/employeeService';
 
 const LEGACY_BACKEND_ACCESS_TOKEN_KEY = 'backendAccessToken';
@@ -158,8 +158,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     async (msnv: string, password: string, rememberMe = false): Promise<boolean> => {
       console.log('🔐 Login attempt:', msnv);
       if (!supabase) throw new Error('Supabase chưa được cấu hình.');
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/+$/, '');
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
       if (!supabaseUrl || !supabaseAnonKey) {
         throw new Error('Thiếu cấu hình Supabase cho đăng nhập.');
       }
