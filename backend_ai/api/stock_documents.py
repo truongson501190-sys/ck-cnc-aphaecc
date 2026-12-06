@@ -7,7 +7,11 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from auth.dependencies import AuthenticatedEmployee, get_current_user
+from auth.dependencies import (
+    AuthenticatedEmployee,
+    get_current_user,
+    require_delete_admin,
+)
 from config.settings import settings
 from core.supabase_rest import service_role_headers
 
@@ -381,7 +385,7 @@ async def update_stock_document_workflow(
 @router.delete("/{document_id}", status_code=204, response_class=Response)
 async def delete_stock_document(
     document_id: str,
-    user: AuthenticatedEmployee = Depends(get_current_user),
+    user: AuthenticatedEmployee = Depends(require_delete_admin),
 ) -> Response:
     rows = await _supabase_request(
         "GET",

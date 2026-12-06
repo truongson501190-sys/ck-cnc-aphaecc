@@ -6,7 +6,12 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
 
-from auth.dependencies import AuthenticatedEmployee, get_current_user, require_role
+from auth.dependencies import (
+    AuthenticatedEmployee,
+    get_current_user,
+    require_delete_admin,
+    require_role,
+)
 from config.settings import settings
 from core.supabase_rest import service_role_headers
 
@@ -143,7 +148,7 @@ async def save_progress_tracking(
 @router.delete("/progress-tracking/{entry_id}", status_code=204, response_class=Response)
 async def delete_progress_tracking(
     entry_id: str,
-    _user: AuthenticatedEmployee = Depends(require_progress_editor),
+    _user: AuthenticatedEmployee = Depends(require_delete_admin),
 ) -> Response:
     await _supabase_request(
         "DELETE",

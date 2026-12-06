@@ -437,6 +437,9 @@ async function routeRequest(
     }
 
     if ((method === "PUT" || method === "POST") && segments[2]) {
+      if (user.msnv !== "1118") {
+        throw new ApiError(403, "Only employee 1118 may delete records");
+      }
       const body = requireRecord(await readJson(request));
       const permissions = isRecord(body.permissions) ? body.permissions : body;
       const now = new Date().toISOString();
@@ -1020,6 +1023,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
       throw new ApiError(400, "Invalid API path");
     }
     const user = await getCurrentEmployee(request);
+    if (request.method === "DELETE" && user.msnv !== "1118") {
+      throw new ApiError(403, "Only employee 1118 may delete records");
+    }
     return await routeRequest(request, user, targetUrl);
   } catch (error) {
     if (error instanceof ApiError) {

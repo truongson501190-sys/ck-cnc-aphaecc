@@ -6,7 +6,11 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from auth.dependencies import AuthenticatedEmployee, get_current_user
+from auth.dependencies import (
+    AuthenticatedEmployee,
+    get_current_user,
+    require_delete_admin,
+)
 from config.settings import settings
 from core.supabase_rest import service_role_headers
 
@@ -198,7 +202,7 @@ async def upsert_reports(
 async def delete_report(
     kind: ReportKind,
     report_id: str,
-    user: AuthenticatedEmployee = Depends(get_current_user),
+    user: AuthenticatedEmployee = Depends(require_delete_admin),
 ) -> Response:
     if not report_id or len(report_id) > 200 or not all(
         char.isalnum() or char in "._:-" for char in report_id

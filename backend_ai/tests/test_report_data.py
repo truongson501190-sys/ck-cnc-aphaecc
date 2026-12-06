@@ -120,23 +120,31 @@ def test_report_edit_requires_edit_permission(monkeypatch):
     assert "POST" not in calls
 
 
-def test_report_delete_requires_delete_permission(monkeypatch):
+def test_report_delete_is_limited_to_employee_1118(monkeypatch):
     calls = []
 
     async def fake_request(method, table, **kwargs):
         calls.append(method)
-        return [{
-            "can_view": True,
-            "can_add": True,
-            "can_edit": True,
-            "can_delete": False,
-            "can_approve": False,
-        }]
 
     monkeypatch.setattr(report_data, "_supabase_request", fake_request)
-    response = _client_for({"msnv": "2000", "role": "user", "role_group": "User"}).delete(
+    response = _client_for({"msnv": "2000", "role": "admin", "role_group": "Admin"}).delete(
         "/api/reports/qc/qc-1"
     )
 
     assert response.status_code == 403
-    assert calls == ["GET"]
+    assert calls == []
+
+
+def test_employee_1118_can_delete_reports(monkeypatch):
+    calls = []
+
+    async def fake_request(method, table, **kwargs):
+        calls.append((method, table))
+
+    monkeypatch.setattr(report_data, "_supabase_request", fake_request)
+    response = _client_for({"msnv": "1118", "role": "admin", "role_group": "Admin"}).delete(
+        "/api/reports/qc/qc-1"
+    )
+
+    assert response.status_code == 204
+    assert calls == [("DELETE", "qc_reports")]

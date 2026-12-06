@@ -32,6 +32,13 @@ def get_current_user(token: str = Depends(oauth2_scheme)) -> AuthenticatedEmploy
         "role_group": str(payload.get("role_group") or ""),
     }
 
+def require_delete_admin(
+    user: AuthenticatedEmployee = Depends(get_current_user),
+) -> AuthenticatedEmployee:
+    if user["msnv"] != "1118":
+        raise HTTPException(status_code=403, detail="Only employee 1118 may delete records")
+    return user
+
 def require_role(role_name: str):
     def dependency(user: AuthenticatedEmployee = Depends(get_current_user)):
         roles = {user["role"].casefold(), user["role_group"].casefold()}

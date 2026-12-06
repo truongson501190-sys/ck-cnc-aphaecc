@@ -102,24 +102,38 @@ def test_list_documents_embeds_lines_and_requires_module_view(monkeypatch):
     assert [line["line_no"] for line in response.json()[0]["lines"]] == [1, 2]
 
 
-def test_delete_document_requires_delete_permission(monkeypatch):
+def test_delete_document_is_limited_to_employee_1118(monkeypatch):
     calls = []
-
-    async def fake_permissions(_user, _module):
-        return _permissions(can_view=True, can_delete=False)
 
     async def fake_request(method, resource, **kwargs):
         calls.append((method, resource))
         return [{"document_type": "OUT"}]
 
-    monkeypatch.setattr(stock_documents, "get_stock_permissions", fake_permissions)
     monkeypatch.setattr(stock_documents, "_supabase_request", fake_request)
-    response = _client_for({"msnv": "2000", "role": "user", "role_group": "User"}).delete(
+    response = _client_for({"msnv": "2000", "role": "admin", "role_group": "Admin"}).delete(
         "/api/stock-documents/doc-1"
     )
 
     assert response.status_code == 403
-    assert calls == [("GET", "stock_documents")]
+    assert calls == []
+
+
+def test_employee_1118_can_delete_stock_documents(monkeypatch):
+    calls = []
+
+    async def fake_request(method, resource, **kwargs):
+        calls.append((method, resource))
+        if resource == "stock_documents":
+            return [{"document_type": "OUT"}]
+        return True
+
+    monkeypatch.setattr(stock_documents, "_supabase_request", fake_request)
+    response = _client_for({"msnv": "1118", "role": "admin", "role_group": "Admin"}).delete(
+        "/api/stock-documents/doc-1"
+    )
+
+    assert response.status_code == 204
+    assert calls == [("GET", "stock_documents"), ("POST", "rpc/delete_stock_document")]
 
 
 def test_workflow_audit_identity_is_set_by_backend(monkeypatch):

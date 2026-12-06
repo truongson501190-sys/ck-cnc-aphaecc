@@ -39,6 +39,43 @@ def test_progress_write_requires_manager_or_admin(monkeypatch):
     assert not called
 
 
+def test_progress_delete_is_limited_to_employee_1118(monkeypatch):
+    called = False
+
+    async def fake_request(*args, **kwargs):
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(system_data, "_supabase_request", fake_request)
+    client = _client_for({"msnv": "2000", "role": "admin", "role_group": "Admin"})
+
+    response = client.delete("/api/progress-tracking/progress-1")
+
+    assert response.status_code == 403
+    assert not called
+
+
+def test_employee_1118_can_delete_progress(monkeypatch):
+    captured = {}
+
+    async def fake_request(*args, **kwargs):
+        captured["method"] = args[0]
+        captured["table"] = args[1]
+        captured["params"] = kwargs["params"]
+
+    monkeypatch.setattr(system_data, "_supabase_request", fake_request)
+    client = _client_for({"msnv": "1118", "role": "admin", "role_group": "Admin"})
+
+    response = client.delete("/api/progress-tracking/progress-1")
+
+    assert response.status_code == 204
+    assert captured == {
+        "method": "DELETE",
+        "table": "progress_tracking",
+        "params": {"id": "eq.progress-1"},
+    }
+
+
 def test_admin_can_save_system_settings(monkeypatch):
     captured = {}
 

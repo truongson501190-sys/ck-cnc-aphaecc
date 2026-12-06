@@ -5,7 +5,7 @@ Webhook Management
 Cho phép đăng ký webhook để nhận thông báo về các sự kiện.
 """
 
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, HttpUrl
 from typing import Optional, Dict, Any, List
 import uuid
@@ -13,6 +13,8 @@ import json
 import requests
 import logging
 from datetime import datetime
+
+from auth.dependencies import AuthenticatedEmployee, require_delete_admin
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +50,10 @@ async def register_webhook(registration: WebhookRegistration):
 
 
 @router.delete("/{webhook_id}")
-async def unregister_webhook(webhook_id: str):
+async def unregister_webhook(
+    webhook_id: str,
+    _user: AuthenticatedEmployee = Depends(require_delete_admin),
+):
     """Huỷ đăng ký webhook."""
     if webhook_id not in _webhooks:
         raise HTTPException(status_code=404, detail="Webhook not found")
