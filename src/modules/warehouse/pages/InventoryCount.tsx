@@ -30,7 +30,7 @@ const columnMap: { [key: string]: string } = {
   'Ghi chú': 'notes'
 };
 
-export function InventoryCount() {
+function LegacyInventoryCount() {
   const navigate = useNavigate();
   const { canEdit } = usePermission();
   const canEditOrDelete = canEdit('kiem_ke_kho');
@@ -725,6 +725,14 @@ export function InventoryCount() {
           </div>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+export function InventoryCount() {
+  return (
+    <div role="alert" className="p-6 text-center text-slate-700">
+      Trang kiểm kê cũ đã bị vô hiệu hóa. Hãy dùng trang kiểm kê kết nối database.
     </div>
   );
 }

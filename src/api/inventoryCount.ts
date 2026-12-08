@@ -138,14 +138,19 @@ export async function getSessionById(
  * Dùng RPC trực tiếp (không qua postingApi) để tránh type mismatch.
  */
 export async function applyVariance(
-  sessionId: string
+  sessionId: string,
+  postedBy: string
 ): Promise<
   { ok: true; adjustedLines: number } | { ok: false; error: string }
 > {
   try {
     const response = await requestBackend(
       `/api/inventory-count/sessions/${encodeURIComponent(sessionId)}/apply`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postedBy }),
+      }
     );
     const result: unknown = await response.json();
     if (

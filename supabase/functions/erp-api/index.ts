@@ -1,5 +1,9 @@
 import bcrypt from "npm:bcryptjs@2.4.3";
 import { getSupabaseKey } from "../_shared/supabaseKeys.ts";
+import {
+  isMaintenanceMode,
+  shouldBlockForMaintenance,
+} from "./maintenance.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -38,6 +42,7 @@ const serviceRoleKey = getSupabaseKey(
   "SUPABASE_SECRET_KEYS",
   "SUPABASE_SERVICE_ROLE_KEY",
 );
+const maintenanceMode = isMaintenanceMode(Deno.env.get("MAINTENANCE_MODE"));
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
   "https://ck-cnc-aphaecc.vercel.app,http://localhost:3000,http://localhost:3001,http://localhost:5173,http://127.0.0.1:3001,http://127.0.0.1:5173"
@@ -82,6 +87,7 @@ async function supabaseRequest(
     params?: Record<string, string>;
     payload?: unknown;
     prefer?: string;
+    headers?: Record<string, string>;
   } = {},
 ): Promise<unknown> {
   const url = new URL(`${supabaseUrl.replace(/\/+$/, "")}/rest/v1/${resource}`);
@@ -96,6 +102,9 @@ async function supabaseRequest(
   });
   if (options.payload !== undefined) headers.set("Content-Type", "application/json");
   if (options.prefer) headers.set("Prefer", options.prefer);
+  for (const [name, value] of Object.entries(options.headers ?? {})) {
+    headers.set(name, value);
+  }
 
   const response = await fetch(url, {
     method,
@@ -199,6 +208,15 @@ function isManager(user: AuthenticatedEmployee): boolean {
 
 function requireAdmin(user: AuthenticatedEmployee): void {
   if (!isAdmin(user)) throw new ApiError(403, "Administrator role is required");
+}
+
+function deviceAuditHeaders(request: Request): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const userAgent = request.headers.get("user-agent");
+  const origin = request.headers.get("origin");
+  if (userAgent) headers["x-client-user-agent"] = userAgent;
+  if (origin) headers["x-client-origin"] = origin;
+  return headers;
 }
 
 async function getPermissions(
@@ -650,7 +668,10 @@ async function routeRequest(
     const functionName = kind === "ADJUSTMENT"
       ? "post_warehouse_movement"
       : "post_warehouse_movement_weighted_average";
-    const result = await supabaseRequest("POST", `rpc/${functionName}`, { payload: params });
+    const result = await supabaseRequest("POST", `rpc/${functionName}`, {
+      payload: params,
+      headers: deviceAuditHeaders(request),
+    });
     if (!isRecord(result) || !Array.isArray(result.ledger_entry_ids)) {
       throw new ApiError(502, "Invalid stock movement response");
     }
@@ -993,8 +1014,14 @@ async function routeRequest(
     if (method === "POST" && sessionId && action === "apply") {
       if (!isManager(user)) throw new ApiError(403, "A manager or approver role is required");
       await requirePermission(user, "kiem_ke_kho", "can_approve");
+      const body = requireRecord(await readJson(request));
+      const postedBy = asString(body.postedBy, "postedBy", 200);
+      if (postedBy !== user.msnv) {
+        throw new ApiError(403, "Posting employee must match the authenticated user");
+      }
       const result = await supabaseRequest("POST", "rpc/post_inventory_count", {
-        payload: { p_session_id: sessionId },
+        payload: { p_session_id: sessionId, p_posted_by: postedBy },
+        headers: deviceAuditHeaders(request),
       });
       if (!isRecord(result)) throw new ApiError(502, "Invalid inventory count apply response");
       return jsonResponse(request, {
@@ -1021,6 +1048,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
     const targetUrl = new URL(targetPath, "https://api.invalid");
     if (targetUrl.origin !== "https://api.invalid") {
       throw new ApiError(400, "Invalid API path");
+    }
+    if (shouldBlockForMaintenance(maintenanceMode, request.method, targetUrl.pathname)) {
+      throw new ApiError(503, "Warehouse operations are temporarily unavailable for maintenance");
     }
     const user = await getCurrentEmployee(request);
     if (request.method === "DELETE" && user.msnv !== "1118") {

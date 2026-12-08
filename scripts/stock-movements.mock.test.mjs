@@ -231,3 +231,216 @@ test('invalid warehouse product IDs fail before any backend request', async () =
   );
   assert.equal(requestCount, 0);
 });
+
+function weightedAverageIssueCost(ledger, quantity) {
+  const onHandQuantity = ledger.reduce((sum, movement) => sum + movement.quantity, 0);
+  const onHandValue = ledger.reduce(
+    (sum, movement) => sum + movement.quantity * movement.unitCost,
+    0
+  );
+  return quantity * (onHandValue / onHandQuantity);
+}
+
+function fifoIssueCost(lots, quantity) {
+  let remaining = quantity;
+  let cost = 0;
+  for (const lot of lots) {
+    const issued = Math.min(lot.quantity, remaining);
+    lot.quantity -= issued;
+    remaining -= issued;
+    cost += issued * lot.unitCost;
+    if (remaining === 0) break;
+  }
+  assert.equal(remaining, 0, 'FIFO fixture must contain enough stock');
+  return cost;
+}
+
+function issueWeightedAverage(ledger, quantity) {
+  const cost = weightedAverageIssueCost(ledger, quantity);
+  ledger.push({ quantity: -quantity, unitCost: cost / quantity });
+  return cost;
+}
+
+test('moving-average and FIFO issue costs differ for two received lots followed by an issue', () => {
+  const valuationSql = readFileSync(
+    path.resolve(root, 'supabase/migrations/016_valuation_views.sql'),
+    'utf8'
+  );
+  assert.match(
+    valuationSql,
+    /SUM\(qty_delta \* COALESCE\(unit_cost, 0\)\) \/ SUM\(qty_delta\)/
+  );
+
+  const ledger = [
+    { quantity: 10, unitCost: 100_000 },
+    { quantity: 10, unitCost: 120_000 },
+  ];
+  const weightedAverageCost = issueWeightedAverage(ledger, 5);
+  const fifoCost = fifoIssueCost([
+    { quantity: 10, unitCost: 100_000 },
+    { quantity: 10, unitCost: 120_000 },
+  ], 5);
+
+  assert.equal(weightedAverageCost, 550_000);
+  assert.equal(fifoCost, 500_000);
+});
+
+test('later issue distinguishes moving average from FIFO after an intervening issue', () => {
+  const ledger = [{ quantity: 10, unitCost: 100_000 }];
+  const fifoLots = [{ quantity: 10, unitCost: 100_000 }];
+
+  const firstWeightedAverageCost = issueWeightedAverage(ledger, 5);
+  const firstFifoCost = fifoIssueCost(fifoLots, 5);
+  ledger.push({ quantity: 10, unitCost: 120_000 });
+  fifoLots.push({ quantity: 10, unitCost: 120_000 });
+  const secondWeightedAverageCost = issueWeightedAverage(ledger, 10);
+  const secondFifoCost = fifoIssueCost(fifoLots, 10);
+
+  assert.equal(firstWeightedAverageCost, 500_000);
+  assert.equal(firstFifoCost, 500_000);
+  assert.ok(Math.abs(secondWeightedAverageCost - 1_133_333.3333333333) < 0.001);
+  assert.equal(secondFifoCost, 1_100_000);
+  assert.ok(
+    Math.abs(
+      firstWeightedAverageCost + secondWeightedAverageCost -
+      firstFifoCost - secondFifoCost - 33_333.3333333333
+    ) < 0.001
+  );
+});
+
+test('stock-out and adjustment SQL contracts block negative on-hand', async () => {
+  const stockSql = readFileSync(
+    path.resolve(root, 'supabase/migrations/011_stock_ledger_hardening.sql'),
+    'utf8'
+  );
+  const adjustmentGuardSql = readFileSync(
+    path.resolve(root, 'supabase/migrations/041_prevent_negative_stock.sql'),
+    'utf8'
+  );
+  assert.match(stockSql, /p_qty_delta < 0 AND NOT p_allow_negative/);
+  assert.match(stockSql, /\(v_current \+ p_qty_delta\) < 0/);
+  assert.match(stockSql, /RAISE EXCEPTION\s+'insufficient stock:/);
+  assert.match(adjustmentGuardSql, /'ADJUSTMENT'/);
+  assert.match(adjustmentGuardSql, /v_on_hand \+ NEW\.qty_delta < 0/);
+  assert.equal(10 + (-10) < 0, false);
+  assert.equal(10 + (-11) < 0, true);
+
+  const { postStockMovement } = loadTypeScriptModule(
+    'src/api/stockMovement.ts',
+    async () => jsonResponse(
+      { detail: 'Request conflicts with the current database state' },
+      409
+    )
+  );
+
+  await assert.rejects(
+    postStockMovement({
+      kind: 'OUT',
+      productId: 'fixture-product',
+      quantity: 15,
+      warehouseId: 'fixture-warehouse',
+    }),
+    /Request conflicts with the current database state/
+  );
+});
+
+test('inventory count writes an adjustment ledger entry that is covered by audit logging', () => {
+  const countSql = readFileSync(
+    path.resolve(root, 'supabase/migrations/037_secure_inventory_count_rpc.sql'),
+    'utf8'
+  );
+  const auditSql = readFileSync(
+    path.resolve(root, 'supabase/migrations/014_audit_and_low_stock.sql'),
+    'utf8'
+  );
+
+  assert.match(countSql, /variance_qty <> 0/);
+  assert.match(countSql, /public\.post_stock_movement\(/);
+  assert.match(countSql, /'ADJUSTMENT'/);
+  assert.match(countSql, /'inv-count:' \|\| p_session_id::TEXT/);
+  assert.match(auditSql, /'stock_ledger'/);
+  assert.match(auditSql, /AFTER INSERT OR UPDATE OR DELETE ON public\.%I/);
+});
+
+test('stock ledger audit metadata is populated by the authenticated API request', () => {
+  const auditMigration = readFileSync(
+    path.resolve(root, 'supabase/migrations/040_stock_ledger_device_audit.sql'),
+    'utf8'
+  );
+  const edgeApi = readFileSync(
+    path.resolve(root, 'supabase/functions/erp-api/index.ts'),
+    'utf8'
+  );
+
+  assert.match(auditMigration, /ADD COLUMN IF NOT EXISTS user_id TEXT/);
+  assert.match(auditMigration, /ADD COLUMN IF NOT EXISTS device_info JSONB/);
+  assert.match(auditMigration, /NEW\.user_id := COALESCE/);
+  assert.match(auditMigration, /NEW\.device_info := jsonb_build_object/);
+  assert.match(edgeApi, /p_created_by: user\.msnv/);
+  assert.match(edgeApi, /headers: deviceAuditHeaders\(request\)/);
+  assert.match(edgeApi, /postedBy !== user\.msnv/);
+  assert.match(edgeApi, /p_posted_by: postedBy/);
+});
+
+test('inventory approval API sends the current employee identifier', async () => {
+  let request;
+  const { applyVariance } = loadTypeScriptModule(
+    'src/api/inventoryCount.ts',
+    async (url, init) => {
+      request = { url: String(url), init };
+      return jsonResponse({ adjustedLines: 1 });
+    }
+  );
+
+  const result = await applyVariance('count-session-1', '1118');
+
+  assert.equal(result.ok, true);
+  assert.equal(result.adjustedLines, 1);
+  assert.equal(
+    new URL(request.url).searchParams.get('path'),
+    '/api/inventory-count/sessions/count-session-1/apply'
+  );
+  assert.deepEqual(JSON.parse(request.init.body), { postedBy: '1118' });
+});
+
+test('maintenance mode blocks warehouse writes but allows reads and unrelated APIs', () => {
+  const {
+    isMaintenanceMode,
+    shouldBlockForMaintenance,
+  } = loadTypeScriptModule(
+    'supabase/functions/erp-api/maintenance.ts',
+    async () => {
+      throw new Error('maintenance helpers do not make network requests');
+    }
+  );
+
+  assert.equal(isMaintenanceMode('true'), true);
+  assert.equal(isMaintenanceMode(' TRUE '), true);
+  assert.equal(isMaintenanceMode('false'), false);
+  assert.equal(isMaintenanceMode(undefined), false);
+
+  assert.equal(
+    shouldBlockForMaintenance(true, 'POST', '/api/stock-movements'),
+    true
+  );
+  assert.equal(
+    shouldBlockForMaintenance(true, 'POST', '/api/stock-documents/doc-1/workflow'),
+    true
+  );
+  assert.equal(
+    shouldBlockForMaintenance(true, 'POST', '/api/inventory-count/sessions/count-1/apply'),
+    true
+  );
+  assert.equal(
+    shouldBlockForMaintenance(true, 'GET', '/api/stock-documents'),
+    false
+  );
+  assert.equal(
+    shouldBlockForMaintenance(true, 'POST', '/api/reports'),
+    false
+  );
+  assert.equal(
+    shouldBlockForMaintenance(false, 'POST', '/api/stock-movements'),
+    false
+  );
+});

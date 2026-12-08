@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { toast } from 'sonner';
+import { useAuth } from '@/contexts/AuthContext';
 import { InventoryCountForm } from '@/components/inventory/InventoryCountForm';
 import HomeButton from '@/components/HomeButton';
 import {
@@ -15,6 +16,7 @@ import { getOnHand, getProducts, getWarehouses } from '@/api/warehouse';
 
 // ============ PAGE ============
 export default function InventoryCount() {
+  const { user } = useAuth();
   const [sessions, setSessions] = useState<InventoryCountSessionRow[]>([]);
   const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
   const [products, setProducts] = useState<{ id: string; name: string; sku?: string }[]>([]);
@@ -85,7 +87,11 @@ export default function InventoryCount() {
 
   const handleApply = async (sid: string) => {
     if (!window.confirm('Áp dụng chênh lệch? Tồn kho sẽ được điều chỉnh ngay.')) return;
-    const res = await applyVariance(sid);
+    if (!user?.msnv) {
+      toast.error('Không xác định được nhân viên đang đăng nhập');
+      return;
+    }
+    const res = await applyVariance(sid, user.msnv);
     if (!res.ok) {
       toast.error('Áp dụng thất bại: ' + res.error);
       return;

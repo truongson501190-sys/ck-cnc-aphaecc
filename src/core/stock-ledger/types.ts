@@ -23,6 +23,8 @@ export interface StockLedgerRow {
   reference: string | null;
   legacy_transaction_id: string | null;
   created_by: string | null;
+  user_id: string | null;
+  device_info: Record<string, unknown> | null;
   notes: string | null;
   idempotency_key: string;
 }
