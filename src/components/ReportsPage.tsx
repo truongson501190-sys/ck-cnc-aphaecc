@@ -183,7 +183,7 @@ export function ReportsPage({ warehouseTransactions }: ReportsPageProps) {
         return t.items.map((item, index) => ({
           'Ngày': t.transactionDate,
           'Số Phiếu': t.referenceNumber,
-          'Loại': t.type === 'import' ? 'Nhập' : t.type === 'export' ? 'Xuất' : t.type === 'transfer' ? 'Chuyển' : 'Xuất dầu',
+          'Loại': t.type === 'import' ? 'Nhập' : t.type === 'export' ? 'Xuất' : t.type === 'transfer' ? 'Chuyển' : 'Xuất Vật Tư Tiêu Hao',
           'Mặt Hàng': item.itemName,
           'Số Lượng': item.quantity,
           'Đơn Vị': item.unit,
@@ -196,7 +196,7 @@ export function ReportsPage({ warehouseTransactions }: ReportsPageProps) {
         return [{
           'Ngày': t.transactionDate,
           'Số Phiếu': t.referenceNumber,
-          'Loại': t.type === 'import' ? 'Nhập' : t.type === 'export' ? 'Xuất' : t.type === 'transfer' ? 'Chuyển' : 'Xuất dầu',
+          'Loại': t.type === 'import' ? 'Nhập' : t.type === 'export' ? 'Xuất' : t.type === 'transfer' ? 'Chuyển' : 'Xuất Vật Tư Tiêu Hao',
           'Mặt Hàng': (t as any).itemName || '',
           'Số Lượng': (t as any).quantity || 0,
           'Đơn Vị': (t as any).unit || '',
@@ -273,7 +273,7 @@ export function ReportsPage({ warehouseTransactions }: ReportsPageProps) {
                   <SelectItem value="import">Nhập kho</SelectItem>
                   <SelectItem value="export">Xuất kho</SelectItem>
                   <SelectItem value="transfer">Chuyển kho</SelectItem>
-                  <SelectItem value="oil_export">Xuất dầu</SelectItem>
+                  <SelectItem value="oil_export">Xuất Vật Tư Tiêu Hao</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -359,7 +359,7 @@ export function ReportsPage({ warehouseTransactions }: ReportsPageProps) {
                   <Badge variant="secondary">{warehouseStats.transfers}</Badge>
                 </div>
                 <div className="flex justify-between items-center">
-                  <span>Xuất dầu:</span>
+                  <span>Xuất Vật Tư Tiêu Hao:</span>
                   <Badge variant="outline">{warehouseStats.oilExports}</Badge>
                 </div>
               </CardContent>
@@ -384,7 +384,7 @@ export function ReportsPage({ warehouseTransactions }: ReportsPageProps) {
                           }>
                             {transaction.type === 'import' ? 'Nhập' : 
                              transaction.type === 'export' ? 'Xuất' : 
-                             transaction.type === 'transfer' ? 'Chuyển' : 'Xuất dầu'}
+                             transaction.type === 'transfer' ? 'Chuyển' : 'Xuất Vật Tư Tiêu Hao'}
                           </Badge>
                           <span className="text-xs text-gray-500 font-mono">{transaction.referenceNumber}</span>
                         </div>

@@ -37,6 +37,7 @@ export const PERMISSION_KEYS = [
   'xuat_dau',
   'kiem_ke_kho',
   'ton_kho',
+  'gia_tri_ton_kho',
   'the_kho',
   'lich_su_giao_dich',
   
@@ -88,6 +89,7 @@ export const PERMISSION_GROUPS: Record<string, string[]> = {
     'xuat_dau',
     'kiem_ke_kho',
     'ton_kho',
+    'gia_tri_ton_kho',
     'the_kho',
     'lich_su_giao_dich'
   ],
@@ -135,9 +137,10 @@ export const PERMISSION_LABELS: Record<string, string> = {
   'nhap_kho': 'Nhập kho',
   'xuat_kho': 'Xuất kho',
   'chuyen_kho': 'Chuyển kho',
-  'xuat_dau': 'Xuất dầu',
+  'xuat_dau': 'Xuất Vật Tư Tiêu Hao',
   'kiem_ke_kho': 'Kiểm kê kho',
   'ton_kho': 'Tồn kho',
+  'gia_tri_ton_kho': 'Giá trị tồn kho',
   'the_kho': 'Thẻ kho',
   'lich_su_giao_dich': 'Lịch sử giao dịch',
   

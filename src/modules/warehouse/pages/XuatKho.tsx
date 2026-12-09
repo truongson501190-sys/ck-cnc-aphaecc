@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import HomeButton from '@/components/HomeButton';
 import DialogHomeButton from '@/components/DialogHomeButton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Plus, Eye, Download, Truck, UserCheck, Upload, X, Trash2, CheckSquare, Square, CheckCircle, Clock, AlertCircle, UserCheck as UserCheckIcon, XCircle, Edit, Save } from 'lucide-react';
+import { Plus, Eye, Download, Truck, UserCheck, Upload, X, Trash2, CheckSquare, Square, CheckCircle, Clock, AlertCircle, UserCheck as UserCheckIcon, XCircle, Edit, Save, FileSpreadsheet } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermission } from '@/hooks/usePermission';
 import * as XLSX from 'xlsx';
@@ -14,9 +14,10 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { listDocuments, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus } from '@/api/stockDocument';
+import { listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus } from '@/api/stockDocument';
 import { validateStock } from '@/api/warehouse';
 import { WarehouseTransaction } from '@/types/inventory';
+import { exportToExcel } from '@/utils/exportToExcel';
 
 interface ExportRecord {
   id: string;
@@ -77,7 +78,10 @@ export const XuatKho: React.FC = () => {
   const [isRejecting, setIsRejecting] = useState(false);
   
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterDate, setFilterDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
   // ===== LOAD DATA TỪ SUPABASE =====
   const loadExports = async () => {
@@ -363,8 +367,69 @@ export const XuatKho: React.FC = () => {
   // ===== LỌC & CHỌN =====
   const filteredList = exportsList.filter(exp => {
     const matchSearch = !searchTerm || exp.soPhieu.toLowerCase().includes(searchTerm.toLowerCase()) || exp.duAn.toLowerCase().includes(searchTerm.toLowerCase()) || exp.nguoiNhan.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchSearch && (!filterDate || exp.ngayXuat === filterDate);
+    const transactionDate = exp.ngayXuat.slice(0, 10);
+    const matchDate = (!fromDate || transactionDate >= fromDate)
+      && (!toDate || transactionDate <= toDate);
+    return matchSearch && matchDate;
   });
+
+  const handleExportExcel = async () => {
+    setIsExporting(true);
+    setExportProgress({ completed: 0, total: 0 });
+    let fetchFailed = false;
+    try {
+      const search = searchTerm.trim().toLocaleLowerCase();
+      const count = await exportToExcel({
+        filename: `Danh_sach_phieu_xuat_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheetName: 'PhieuXuat',
+        dateColumns: ['Ngày giao dịch', 'Ngày tạo'],
+        fetchPage: async (offset, limit) => {
+          const result = await listDocumentsPage({
+            documentType: 'OUT',
+            fromDate: fromDate || undefined,
+            toDate: toDate || undefined,
+          }, offset, limit);
+          if (!result.ok) throw new Error(result.error);
+          return { rows: result.data.data, totalCount: result.data.count };
+        },
+        filterRow: (doc) => {
+          if (!search) return true;
+          const recipient = doc.notes?.match(/Người nhận:\s*([^|]+)/)?.[1]?.trim() ?? '';
+          return [
+            doc.reference_number,
+            doc.project_id ?? '',
+            recipient,
+          ].some(value => value.toLocaleLowerCase().includes(search));
+        },
+        mapRow: (doc) => ({
+          'Mã phiếu': doc.reference_number,
+          'Ngày giao dịch': doc.transaction_date,
+          'Ngày tạo': doc.created_at,
+          'Người tạo': doc.created_by || '',
+          'Kho xuất': doc.warehouse_id || '',
+          'Dự án': doc.project_id || '',
+          'Người nhận': doc.notes?.match(/Người nhận:\s*([^|]+)/)?.[1]?.trim() || '',
+          'Tổng số lượng': (doc.lines ?? []).reduce((sum, line) => sum + Number(line.quantity || 0), 0),
+          'Tổng tiền': Number(doc.total_value) || 0,
+          'Trạng thái': doc.workflow_status || doc.status,
+          'Ghi chú': doc.notes || '',
+        }),
+        onProgress: (completed, total) => setExportProgress({ completed, total }),
+        onError: () => {
+          fetchFailed = true;
+          toast.error('Lỗi kết nối khi đang xuất dữ liệu');
+        },
+      });
+      if (count === 0) toast.error('Không có dữ liệu phù hợp với bộ lọc');
+      else toast.success(`Đã xuất ${count.toLocaleString('vi-VN')} phiếu`);
+    } catch (error) {
+      if (!fetchFailed) {
+        toast.error(error instanceof Error ? error.message : 'Không thể tạo file Excel');
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const toggleSelect = (id: string) => { const n = new Set(selectedIds); n.has(id) ? n.delete(id) : n.add(id); setSelectedIds(n); setIsAllSelected(n.size === filteredList.length); };
   const toggleSelectAll = () => { if (isAllSelected) setSelectedIds(new Set()); else setSelectedIds(new Set(filteredList.map(e => e.id))); setIsAllSelected(!isAllSelected); };
@@ -527,6 +592,13 @@ export const XuatKho: React.FC = () => {
             <DialogContent className="max-w-6xl max-h-[90vh] overflow-y-auto bg-white p-0"><WarehouseExport onSubmit={handleSubmitAPI} onSuccess={handleSuccess} /></DialogContent>
           </Dialog>
 
+          <Button variant="outline" onClick={() => void handleExportExcel()} disabled={isExporting}>
+            <FileSpreadsheet className="w-4 h-4 mr-2" />
+            {isExporting
+              ? `Đang xuất ${exportProgress.completed.toLocaleString('vi-VN')}/${exportProgress.total.toLocaleString('vi-VN')} dòng...`
+              : 'Xuất Excel'}
+          </Button>
+
           {canApproveWms && hasPendingItems && <Button variant="outline" onClick={() => setApproveDialogOpen(true)} className="border-green-500 text-green-600 hover:bg-green-50"><CheckCircle className="w-4 h-4 mr-2" /> Duyệt ({selectedIds.size})</Button>}
           {canApproveWms && hasApprovedItems && <Button variant="outline" onClick={() => setTransferDialogOpen(true)} className="border-blue-500 text-blue-600 hover:bg-blue-50"><Truck className="w-4 h-4 mr-2" /> Xác nhận xuất ({selectedIds.size})</Button>}
           {hasTransferableItems && <Button variant="outline" onClick={() => setReceiveDialogOpen(true)} className="border-green-500 text-green-600 hover:bg-green-50"><UserCheckIcon className="w-4 h-4 mr-2" /> Đã nhận ({selectedIds.size})</Button>}
@@ -537,7 +609,14 @@ export const XuatKho: React.FC = () => {
 
       <div className="flex flex-wrap gap-4 items-center bg-white p-4 rounded-lg shadow-sm border border-gray-200">
         <div className="flex-1 min-w-[200px]"><Input placeholder="🔍 Tìm kiếm..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full bg-white text-black border-gray-300" /></div>
-        <div className="min-w-[180px]"><Input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} className="w-full bg-white text-black border-gray-300" /></div>
+        <div className="min-w-[160px] space-y-1">
+          <Label htmlFor="warehouse-export-from-date" className="text-xs text-muted-foreground">Từ ngày</Label>
+          <Input id="warehouse-export-from-date" type="date" value={fromDate} max={toDate || undefined} onChange={e => setFromDate(e.target.value)} className="w-full bg-white text-black border-gray-300" />
+        </div>
+        <div className="min-w-[160px] space-y-1">
+          <Label htmlFor="warehouse-export-to-date" className="text-xs text-muted-foreground">Đến ngày</Label>
+          <Input id="warehouse-export-to-date" type="date" value={toDate} min={fromDate || undefined} onChange={e => setToDate(e.target.value)} className="w-full bg-white text-black border-gray-300" />
+        </div>
         <Badge variant="secondary" className="ml-auto bg-gray-200 text-black">{filteredList.length} phiếu</Badge>
       </div>
 

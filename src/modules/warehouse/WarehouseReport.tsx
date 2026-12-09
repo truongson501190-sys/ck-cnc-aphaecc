@@ -21,7 +21,7 @@ const movementTypeLabel = (type: string) => {
     import: '📥 Nhập kho',
     export: '📤 Xuất kho',
     transfer: '🔄 Chuyển kho',
-    oil_export: '🔧 Xuất vật tư',
+    oil_export: '🔧 Xuất Vật Tư Tiêu Hao',
     adjustment: '🧮 Điều chỉnh tồn',
     inventory: '📋 Kiểm kê',
   };
@@ -430,7 +430,7 @@ export function WarehouseReport() {
                   <SelectItem value="import">📥 Nhập kho</SelectItem>
                   <SelectItem value="export">📤 Xuất kho</SelectItem>
                   <SelectItem value="transfer">🔄 Chuyển kho</SelectItem>
-                  <SelectItem value="oil_export">🔧 Xuất vật tư</SelectItem>
+                  <SelectItem value="oil_export">🔧 Xuất Vật Tư Tiêu Hao</SelectItem>
                   <SelectItem value="adjustment">🧮 Điều chỉnh tồn</SelectItem>
                   <SelectItem value="inventory">📋 Kiểm kê</SelectItem>
                 </SelectContent>

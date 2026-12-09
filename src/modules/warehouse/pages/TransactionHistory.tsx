@@ -160,9 +160,9 @@ export function TransactionHistory() {
   const typeMap: Record<string, { label: string; icon: string; color: string }> = {
     import: { label: 'Nhập kho', icon: '📥', color: 'bg-green-50 text-green-700 border-green-200' },
     export: { label: 'Xuất kho', icon: '📤', color: 'bg-red-50 text-red-700 border-red-200' },
-    oil_export: { label: 'Xuất dầu', icon: '🛢️', color: 'bg-orange-50 text-orange-700 border-orange-200' },
+    oil_export: { label: 'Xuất Vật Tư Tiêu Hao', icon: '🛢️', color: 'bg-orange-50 text-orange-700 border-orange-200' },
     transfer: { label: 'Chuyển kho', icon: '🔄', color: 'bg-blue-50 text-blue-700 border-blue-200' },
-    consumable: { label: 'Xuất vật tư', icon: '🔧', color: 'bg-orange-50 text-orange-700 border-orange-200' },
+    consumable: { label: 'Xuất Vật Tư Tiêu Hao', icon: '🔧', color: 'bg-orange-50 text-orange-700 border-orange-200' },
     adjustment: { label: 'Điều chỉnh', icon: '⚙️', color: 'bg-purple-50 text-purple-700 border-purple-200' },
   };
 

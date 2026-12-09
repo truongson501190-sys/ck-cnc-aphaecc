@@ -4,7 +4,7 @@ import { listMovements, type LedgerRow } from '@/api/stockLedger';
 import { getWarehouses } from '@/api/warehouse';
 
 const TYPE_LABEL: Record<string, string> = {
-  IN: 'Nhập', OUT: 'Xuất', OIL_OUT: 'Xuất dầu',
+  IN: 'Nhập', OUT: 'Xuất', OIL_OUT: 'Xuất Vật Tư Tiêu Hao',
   TRANSFER_IN: 'Chuyển đến', TRANSFER_OUT: 'Chuyển đi',
   ADJUSTMENT: 'Điều chỉnh',
 };

@@ -91,6 +91,12 @@ export interface ListDocumentsFilter {
   fromDate?: string;   // YYYY-MM-DD
   toDate?: string;
   limit?: number;
+  offset?: number;
+}
+
+export interface ListDocumentsPage {
+  data: StockDocumentRow[];
+  count: number;
 }
 
 // ============================================================================
@@ -161,14 +167,8 @@ export async function updateWorkflowStatus(
 export async function listDocuments(
   filter: ListDocumentsFilter = {}
 ): Promise<{ ok: true; data: StockDocumentRow[] } | { ok: false; error: string }> {
-  const params = new URLSearchParams();
-  if (filter.documentType) params.set('documentType', filter.documentType);
-  if (filter.workflowStatus) params.set('workflowStatus', filter.workflowStatus);
-  if (filter.warehouseId) params.set('warehouseId', filter.warehouseId);
-  if (filter.fromDate) params.set('fromDate', filter.fromDate);
-  if (filter.toDate) params.set('toDate', filter.toDate);
-  if (filter.limit) params.set('limit', String(filter.limit));
   try {
+    const params = buildDocumentListParams(filter);
     const query = params.toString();
     const data = await backendJson<StockDocumentRow[]>(
       `/api/stock-documents${query ? `?${query}` : ''}`
@@ -177,6 +177,48 @@ export async function listDocuments(
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Tải phiếu kho thất bại.' };
   }
+}
+
+export async function listDocumentsPage(
+  filter: ListDocumentsFilter,
+  offset: number,
+  limit: number
+): Promise<{ ok: true; data: ListDocumentsPage } | { ok: false; error: string }> {
+  if (!Number.isInteger(offset) || offset < 0) {
+    return { ok: false, error: 'Offset must be a non-negative integer' };
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    return { ok: false, error: 'Page size must be between 1 and 1000' };
+  }
+
+  try {
+    const params = buildDocumentListParams({ ...filter, offset, limit });
+    params.set('paged', 'true');
+    const result = await backendJson<ListDocumentsPage>(
+      `/api/stock-documents?${params.toString()}`
+    );
+    if (!Array.isArray(result.data) || !Number.isFinite(result.count)) {
+      throw new Error('Backend returned an invalid paginated stock document list');
+    }
+    return { ok: true, data: result };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Tải phiếu kho thất bại.',
+    };
+  }
+}
+
+function buildDocumentListParams(filter: ListDocumentsFilter): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filter.documentType) params.set('documentType', filter.documentType);
+  if (filter.workflowStatus) params.set('workflowStatus', filter.workflowStatus);
+  if (filter.warehouseId) params.set('warehouseId', filter.warehouseId);
+  if (filter.fromDate) params.set('fromDate', filter.fromDate);
+  if (filter.toDate) params.set('toDate', filter.toDate);
+  if (filter.limit) params.set('limit', String(filter.limit));
+  if (filter.offset !== undefined) params.set('offset', String(filter.offset));
+  return params;
 }
 
 export async function getDocumentById(

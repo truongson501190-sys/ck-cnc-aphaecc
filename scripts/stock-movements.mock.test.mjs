@@ -45,6 +45,14 @@ function loadTypeScriptModule(relativePath, fetchImpl, cache = new Map()) {
       };
     }
 
+    if (specifier === '@/api/warehouse') {
+      return {
+        getCategories: async () => ({ ok: true, data: [] }),
+        getOnHand: async () => ({ ok: true, data: [] }),
+        getProducts: async () => ({ ok: true, data: [] }),
+      };
+    }
+
     if (!specifier.startsWith('@/') && !specifier.startsWith('./') && !specifier.startsWith('../')) {
       throw new Error(`Unexpected dependency in stock mock test: ${specifier}`);
     }
@@ -401,6 +409,66 @@ test('inventory approval API sends the current employee identifier', async () =>
     '/api/inventory-count/sessions/count-session-1/apply'
   );
   assert.deepEqual(JSON.parse(request.init.body), { postedBy: '1118' });
+});
+
+test('inventory count product options preserve ledger IDs and include uncatalogued stock', () => {
+  const { mergeInventoryCountProducts } = loadTypeScriptModule(
+    'src/api/inventoryCount.ts',
+    async () => {
+      throw new Error('product option merging does not make network requests');
+    }
+  );
+
+  const options = mergeInventoryCountProducts(
+    [
+      { id: 'tool-1', ma_dao: 'SKU-1', ten_dao: 'Mũi khoan' },
+      { id: 'tool-2', ma_dao: 'SKU-2', ten_dao: 'Dao phay' },
+    ],
+    [
+      { product_id: 'SKU-1', quantity_on_hand: 10 },
+      { product_id: 'SKU-3', quantity_on_hand: 4 },
+      { product_id: 'orphan-42', quantity_on_hand: 3 },
+    ],
+    [
+      { id: 'category-1', maLoai: 'SKU-1', tenLoai: 'Mũi khoan HSS', donVi: 'Cái' },
+      { id: 'category-3', maLoai: 'SKU-3', tenLoai: 'Mũi khoan Carbide', donVi: 'Cái' },
+    ]
+  );
+
+  const optionsById = Object.fromEntries(
+    JSON.parse(JSON.stringify(options)).map(option => [option.id, option])
+  );
+  assert.deepEqual(optionsById, {
+    'SKU-1': {
+      id: 'SKU-1',
+      name: 'Mũi khoan',
+      sku: 'SKU-1',
+      unit: 'Cái',
+      categoryName: 'Mũi khoan HSS',
+      systemQty: 10,
+    },
+    'orphan-42': {
+      id: 'orphan-42',
+      name: 'Sản phẩm chưa xác định - orphan-42',
+      categoryName: null,
+      systemQty: 3,
+    },
+    'SKU-3': {
+      id: 'SKU-3',
+      name: 'Mũi khoan Carbide',
+      sku: 'SKU-3',
+      unit: 'Cái',
+      categoryName: 'Mũi khoan Carbide',
+      systemQty: 4,
+    },
+    'SKU-2': {
+      id: 'SKU-2',
+      name: 'Dao phay',
+      sku: 'SKU-2',
+      categoryName: null,
+      systemQty: 0,
+    },
+  });
 });
 
 test('maintenance mode blocks warehouse writes but allows reads and unrelated APIs', () => {

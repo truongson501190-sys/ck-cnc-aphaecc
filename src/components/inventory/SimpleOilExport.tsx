@@ -47,7 +47,7 @@ export function SimpleOilExport({ onSubmit }: SimpleOilExportProps) {
         <Label>Ghi chú</Label>
         <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} />
       </div>
-      <Button type="submit">Lưu phiếu xuất dầu</Button>
+      <Button type="submit">Lưu phiếu Xuất Vật Tư Tiêu Hao</Button>
     </form>
   );
 }

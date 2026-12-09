@@ -11,13 +11,13 @@ export const XuatDau: React.FC = () => {
       createdAt: new Date().toISOString()
     };
     localStorage.setItem('warehouseTransactions', JSON.stringify([newTransaction, ...savedTransactions]));
-    toast.success('Đã lưu phiếu xuất dầu thành công!');
+    toast.success('Đã lưu phiếu Xuất Vật Tư Tiêu Hao thành công!');
   };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-gray-900">Xuất Dầu</h1>
+        <h1 className="text-3xl font-bold text-gray-900">Xuất Vật Tư Tiêu Hao</h1>
       </div>
 
       <SimpleOilExport onSubmit={handleSubmit} />

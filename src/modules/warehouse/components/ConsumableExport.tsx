@@ -277,7 +277,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
       totalValue: totalValue,
       warehouse_id: warehouseId,
       machine_id: machines.find(machine => machine.id === mayMoc)?.tenMay || mayMoc,
-      reason: lyDo || 'Xuất vật tư tiêu hao',
+      reason: lyDo || 'Xuất Vật Tư Tiêu Hao',
       referenceNumber: soPhieu,
       operator: nguoiNhan || user?.name || '',
       recipient: nguoiNhan,
@@ -290,11 +290,11 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
 
     try {
       await onSubmit(baseTransaction);
-      toast.success(`Đã tạo phiếu xuất vật tư tiêu hao (${items.length} loại), chờ duyệt`);
+      toast.success(`Đã tạo phiếu Xuất Vật Tư Tiêu Hao (${items.length} loại), chờ duyệt`);
       onSuccess?.();
       resetForm();
     } catch (error) {
-      toast.error(`Lỗi khi tạo phiếu xuất vật tư: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+      toast.error(`Lỗi khi tạo phiếu Xuất Vật Tư Tiêu Hao: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
     }
   };
 
@@ -353,7 +353,7 @@ export function ConsumableExport({ onSubmit, onSuccess }: ConsumableExportProps)
             </div>
             <div><Label>Ghi chú</Label><Textarea value={ghiChu} onChange={e => setGhiChu(e.target.value)} rows={2} /></div>
           </div>
-          <Button type="submit" className="w-full bg-teal-500 hover:bg-teal-600 text-white">📦 Thêm Phiếu Xuất Vật Tư</Button>
+          <Button type="submit" className="w-full bg-teal-500 hover:bg-teal-600 text-white">📦 Thêm Phiếu Xuất Vật Tư Tiêu Hao</Button>
         </form>
       </div>
     </div>

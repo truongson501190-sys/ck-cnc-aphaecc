@@ -15,6 +15,8 @@ export interface LedgerRow {
   reference: string | null;
   legacy_transaction_id: string | null;
   created_by: string | null;
+  user_id: string | null;
+  device_info: Record<string, unknown> | null;
   notes: string | null;
   idempotency_key: string | null;
 }
@@ -28,7 +30,79 @@ export interface MovementFilter {
   limit?: number;
 }
 
+export interface MovementPageFilter {
+  warehouseIds?: string[];
+  fromDate?: string;
+  toDate?: string;
+  movementTypes?: string[];
+  page: number;
+  pageSize: number;
+}
+
 type Result<T> = { ok: true } & T | { ok: false; error: string };
+
+function dateBoundary(date: string, exclusiveEnd: boolean): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const boundary = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(boundary.getTime())) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  if (
+    boundary.getFullYear() !== year ||
+    boundary.getMonth() + 1 !== month ||
+    boundary.getDate() !== day
+  ) {
+    return null;
+  }
+  if (exclusiveEnd) boundary.setDate(boundary.getDate() + 1);
+  return boundary.toISOString();
+}
+
+export async function listMovementsPage(filter: MovementPageFilter): Promise<
+  Result<{ data: LedgerRow[]; count: number }>
+> {
+  const client = getSupabase();
+  if (!client) return { ok: false, error: 'Supabase client not available' };
+  if (!Number.isInteger(filter.page) || filter.page < 0) {
+    return { ok: false, error: 'Invalid page number' };
+  }
+  if (!Number.isInteger(filter.pageSize) || filter.pageSize < 1 || filter.pageSize > 1000) {
+    return { ok: false, error: 'Page size must be between 1 and 1000' };
+  }
+
+  const from = filter.fromDate ? dateBoundary(filter.fromDate, false) : undefined;
+  const toExclusive = filter.toDate ? dateBoundary(filter.toDate, true) : undefined;
+  if (filter.fromDate && !from) return { ok: false, error: 'Invalid start date' };
+  if (filter.toDate && !toExclusive) return { ok: false, error: 'Invalid end date' };
+
+  let query = client
+    .from('stock_ledger')
+    .select(
+      'id,occurred_at,posted_at,warehouse_id,product_id,movement_type,qty_delta,unit_cost,document_type,document_id,document_line_id,reference,legacy_transaction_id,created_by,user_id,device_info,notes,idempotency_key',
+      { count: 'exact' }
+    )
+    .order('posted_at', { ascending: false })
+    .order('id', { ascending: false });
+
+  const warehouseIds = filter.warehouseIds?.filter(Boolean);
+  if (warehouseIds?.length) query = query.in('warehouse_id', warehouseIds);
+  if (from) query = query.gte('posted_at', from);
+  if (toExclusive) query = query.lt('posted_at', toExclusive);
+  if (filter.movementTypes?.length) {
+    query = query.in('movement_type', filter.movementTypes);
+  }
+
+  const fromIndex = filter.page * filter.pageSize;
+  const { data, error, count } = await query.range(
+    fromIndex,
+    fromIndex + filter.pageSize - 1
+  );
+  if (error) return { ok: false, error: error.message };
+  return {
+    ok: true,
+    data: (data ?? []) as LedgerRow[],
+    count: count ?? 0,
+  };
+}
 
 // ============ LIST MOVEMENTS ============
 export async function listMovements(filter: MovementFilter = {}): Promise<
@@ -64,33 +138,55 @@ export async function getStockCard(params: {
   const client = getSupabase();
   if (!client) return { ok: false, error: 'Supabase client not available' };
 
-  // Opening balance = tổng trước fromDate
+  const batchSize = 1000;
   let opening = 0;
   if (params.fromDate) {
-    const { data, error } = await client
-      .from('stock_ledger')
-      .select('qty_delta')
-      .eq('warehouse_id', params.warehouseId)
-      .eq('product_id', params.productId)
-      .lt('occurred_at', params.fromDate);
-    if (error) return { ok: false, error: error.message };
-    opening = (data ?? []).reduce((s: number, r: any) => s + Number(r.qty_delta), 0);
+    let offset = 0;
+    while (true) {
+      const { data, error } = await client
+        .from('stock_ledger')
+        .select('qty_delta')
+        .eq('warehouse_id', params.warehouseId)
+        .eq('product_id', params.productId)
+        .lt('occurred_at', params.fromDate)
+        .order('occurred_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + batchSize - 1);
+      if (error) return { ok: false, error: error.message };
+      for (const row of data ?? []) {
+        opening += Number(row.qty_delta);
+      }
+      if (!data || data.length < batchSize) break;
+      offset += data.length;
+    }
   }
 
-  const res = await listMovements({
-    warehouseId: params.warehouseId,
-    productId: params.productId,
-    fromDate: params.fromDate,
-    toDate: params.toDate,
-  });
-  if (!res.ok) return res;
+  const rows: LedgerRow[] = [];
+  let offset = 0;
+  while (true) {
+    let query = client
+      .from('stock_ledger')
+      .select('*')
+      .eq('warehouse_id', params.warehouseId)
+      .eq('product_id', params.productId)
+      .order('occurred_at', { ascending: true })
+      .order('id', { ascending: true });
+    if (params.fromDate) query = query.gte('occurred_at', params.fromDate);
+    if (params.toDate) query = query.lte('occurred_at', params.toDate);
+
+    const { data, error } = await query.range(offset, offset + batchSize - 1);
+    if (error) return { ok: false, error: error.message };
+    rows.push(...((data ?? []) as LedgerRow[]));
+    if (!data || data.length < batchSize) break;
+    offset += data.length;
+  }
 
   let running = opening;
-  const rows = res.data.map(r => {
+  const rowsWithRunning = rows.map(r => {
     running += Number(r.qty_delta);
     return { ...r, running_qty: running };
   });
-  return { ok: true, opening, rows };
+  return { ok: true, opening, rows: rowsWithRunning };
 }
 
 // ============ NXT REPORT ============

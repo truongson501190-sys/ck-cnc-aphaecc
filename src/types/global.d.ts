@@ -92,6 +92,7 @@ declare global {
     | 'xuat_dau'
     | 'kiem_ke_kho'
     | 'ton_kho'
+    | 'gia_tri_ton_kho'
     | 'the_kho'
     | 'lich_su_giao_dich'
     | 'dashboard_tong_hop'

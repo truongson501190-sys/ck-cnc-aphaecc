@@ -88,6 +88,7 @@ async function supabaseRequest(
     payload?: unknown;
     prefer?: string;
     headers?: Record<string, string>;
+    includeCount?: boolean;
   } = {},
 ): Promise<unknown> {
   const url = new URL(`${supabaseUrl.replace(/\/+$/, "")}/rest/v1/${resource}`);
@@ -124,12 +125,22 @@ async function supabaseRequest(
     }
     throw new ApiError(502, "Supabase data service failed");
   }
-  if (!text) return null;
+  if (!text) return options.includeCount ? { data: null, count: 0 } : null;
+  let data: unknown;
   try {
-    return JSON.parse(text) as unknown;
+    data = JSON.parse(text) as unknown;
   } catch {
     throw new ApiError(502, "Supabase returned invalid data");
   }
+  if (!options.includeCount) return data;
+
+  const contentRange = response.headers.get("content-range");
+  const countText = contentRange?.split("/")[1];
+  const count = countText && countText !== "*" ? Number(countText) : NaN;
+  if (!Number.isFinite(count)) {
+    throw new ApiError(502, "Supabase returned an invalid row count");
+  }
+  return { data, count };
 }
 
 async function getCurrentEmployee(request: Request): Promise<AuthenticatedEmployee> {
@@ -705,11 +716,21 @@ async function routeRequest(
         }
         if (!allowedTypes.length) throw new ApiError(403, "Insufficient stock document permissions");
       }
+      const paged = path.searchParams.get("paged") === "true";
+      const requestedLimit = Number(path.searchParams.get("limit") ?? 100);
+      const requestedOffset = Number(path.searchParams.get("offset") ?? 0);
+      if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+        throw new ApiError(422, "Invalid stock document limit");
+      }
+      if (!Number.isInteger(requestedOffset) || requestedOffset < 0) {
+        throw new ApiError(422, "Invalid stock document offset");
+      }
       const params: Record<string, string> = {
         select: "*,stock_document_lines(*)",
-        order: "created_at.desc",
-        limit: String(Math.min(Math.max(Number(path.searchParams.get("limit") ?? 100), 1), 500)),
+        order: "created_at.desc,id.desc",
+        limit: String(Math.min(requestedLimit, 1000)),
       };
+      if (paged || requestedOffset > 0) params.offset = String(requestedOffset);
       params.document_type = type ? `eq.${type}` : `in.(${allowedTypes.join(",")})`;
       const workflowStatus = path.searchParams.get("workflowStatus");
       const warehouseId = path.searchParams.get("warehouseId");
@@ -724,9 +745,18 @@ async function routeRequest(
       } else if (toDate) {
         params.transaction_date = `lte.${toDate}`;
       }
-      const rows = await supabaseRequest("GET", "stock_documents", { params });
-      if (!Array.isArray(rows)) throw new ApiError(502, "Invalid stock document response");
-      return jsonResponse(request, rows.map((row) => {
+      const rows = await supabaseRequest("GET", "stock_documents", {
+        params,
+        prefer: paged ? "count=exact" : undefined,
+        includeCount: paged,
+      });
+      const resultRows = paged && isRecord(rows) ? rows.data : rows;
+      const count = paged && isRecord(rows) ? Number(rows.count) : undefined;
+      if (!Array.isArray(resultRows)) throw new ApiError(502, "Invalid stock document response");
+      if (paged && !Number.isFinite(count)) {
+        throw new ApiError(502, "Invalid stock document count response");
+      }
+      const normalizedRows = resultRows.map((row) => {
         if (!isRecord(row)) return row;
         const normalized = { ...row };
         const lines = Array.isArray(normalized.stock_document_lines)
@@ -738,7 +768,11 @@ async function routeRequest(
           return Number(left.line_no ?? 0) - Number(right.line_no ?? 0);
         });
         return normalized;
-      }));
+      });
+      return jsonResponse(
+        request,
+        paged ? { data: normalizedRows, count } : normalizedRows
+      );
     }
 
     if (method === "POST" && !documentId) {
@@ -904,18 +938,37 @@ async function routeRequest(
 
     if (method === "GET" && !sessionId) {
       await requireCountPermission("can_view");
+      const paged = path.searchParams.get("paged") === "true";
+      const requestedLimit = Number(path.searchParams.get("limit") ?? 100);
+      const requestedOffset = Number(path.searchParams.get("offset") ?? 0);
+      if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+        throw new ApiError(422, "Invalid inventory count limit");
+      }
+      if (!Number.isInteger(requestedOffset) || requestedOffset < 0) {
+        throw new ApiError(422, "Invalid inventory count offset");
+      }
       const params: Record<string, string> = {
         select: "id,warehouse_id,status,counted_at,posted_at,created_by,notes,created_at",
-        order: "created_at.desc",
-        limit: String(Math.min(Math.max(Number(path.searchParams.get("limit") ?? 100), 1), 500)),
+        order: "created_at.desc,id.desc",
+        limit: String(Math.min(requestedLimit, 1000)),
       };
+      if (paged || requestedOffset > 0) params.offset = String(requestedOffset);
       const warehouseId = path.searchParams.get("warehouseId");
       const status = path.searchParams.get("status");
       if (warehouseId) params.warehouse_id = `eq.${warehouseId}`;
       if (status) params.status = `eq.${status}`;
-      const rows = await supabaseRequest("GET", "inventory_count_sessions", { params });
-      if (!Array.isArray(rows)) throw new ApiError(502, "Invalid inventory count response");
-      return jsonResponse(request, rows);
+      const rows = await supabaseRequest("GET", "inventory_count_sessions", {
+        params,
+        prefer: paged ? "count=exact" : undefined,
+        includeCount: paged,
+      });
+      const resultRows = paged && isRecord(rows) ? rows.data : rows;
+      const count = paged && isRecord(rows) ? Number(rows.count) : undefined;
+      if (!Array.isArray(resultRows)) throw new ApiError(502, "Invalid inventory count response");
+      if (paged && !Number.isFinite(count)) {
+        throw new ApiError(502, "Invalid inventory count total response");
+      }
+      return jsonResponse(request, paged ? { data: resultRows, count } : resultRows);
     }
 
     if (method === "POST" && !sessionId) {

@@ -8,64 +8,90 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
-  getCurrentValuation,
+  getValuationAt,
   getValuationHistory,
   type ValuationHistoryRow,
   type ValuationRow,
 } from '@/api/valuation';
-import { getWarehouses, type WarehouseRow } from '@/api/warehouse';
+import {
+  getCategories,
+  getProducts,
+  getWarehouses,
+  type CategoryRow,
+  type ToolRow,
+  type WarehouseRow,
+} from '@/api/warehouse';
+import { exportToExcel } from '@/utils/exportToExcel';
 
 type Tab = 'current' | 'history';
-
-function csvCell(value: string | number): string {
-  let text = String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-  return `"${text.replaceAll('"', '""')}"`;
-}
-
-function downloadCsv(filename: string, rows: Array<Array<string | number>>) {
-  const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
-  const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
 
 function formatNumber(value: number): string {
   return value.toLocaleString('vi-VN', { maximumFractionDigits: 4 });
 }
 
+function filterValuationRowsByWarehouse<T extends { warehouse_id: string }>(
+  data: T[],
+  warehouseId: string,
+  warehouses: WarehouseRow[]
+): T[] {
+  if (warehouseId === 'all') return data;
+  const selected = warehouses.find((warehouse) => warehouse.id === warehouseId);
+  const aliases = new Set(
+    [warehouseId, selected?.id, selected?.maKho, selected?.tenKho]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => value.trim().toLocaleLowerCase())
+  );
+  return data.filter((row) => aliases.has(row.warehouse_id.trim().toLocaleLowerCase()));
+}
+
 export default function InventoryValuationReport() {
   const [tab, setTab] = useState<Tab>('current');
   const [warehouses, setWarehouses] = useState<WarehouseRow[]>([]);
+  const [products, setProducts] = useState<ToolRow[]>([]);
+  const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [warehouseId, setWarehouseId] = useState('all');
   const [rows, setRows] = useState<ValuationRow[]>([]);
   const [historyRows, setHistoryRows] = useState<ValuationHistoryRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
   const now = new Date();
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const currentDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const [monthFrom, setMonthFrom] = useState(currentMonth);
   const [monthTo, setMonthTo] = useState(currentMonth);
+  const [asOfDate, setAsOfDate] = useState(currentDate);
 
   useEffect(() => {
     let active = true;
     const loadWarehouses = async () => {
       try {
-        const result = await getWarehouses();
+        const [result, productResult, categoryResult] = await Promise.all([
+          getWarehouses(),
+          getProducts(),
+          getCategories(),
+        ]);
         if (!active) return;
         if (!result.ok) {
           toast.error(`Không tải được danh sách kho: ${result.error}`);
-          return;
+        } else {
+          setWarehouses(result.data);
         }
-        setWarehouses(result.data);
+        if (!productResult.ok) {
+          toast.error(`Không tải được danh sách sản phẩm: ${productResult.error}`);
+        } else {
+          setProducts(productResult.data);
+        }
+        if (!categoryResult.ok) {
+          toast.error(`Không tải được danh mục sản phẩm: ${categoryResult.error}`);
+        } else {
+          setCategories(categoryResult.data);
+        }
       } catch (error) {
         if (active) {
           toast.error(
-            `Không tải được danh sách kho: ${
+            `Không tải được danh mục kho/sản phẩm: ${
               error instanceof Error ? error.message : 'Lỗi không xác định'
             }`
           );
@@ -83,16 +109,18 @@ export default function InventoryValuationReport() {
     setLoading(true);
     try {
       if (tab === 'current') {
-        const result = await getCurrentValuation();
+        const selectedDate = new Date(`${asOfDate}T00:00:00`);
+        if (!asOfDate || Number.isNaN(selectedDate.getTime())) {
+          toast.error('Chọn ngày định giá hợp lệ');
+          return;
+        }
+        selectedDate.setHours(23, 59, 59, 999);
+        const result = await getValuationAt(selectedDate.toISOString());
         if (!result.ok) {
           toast.error(`Không tải được báo cáo tồn: ${result.error}`);
           return;
         }
-        setRows(
-          warehouseId === 'all'
-            ? result.data
-            : result.data.filter((row) => row.warehouse_id === warehouseId)
-        );
+        setRows(filterValuationRowsByWarehouse(result.data, warehouseId, warehouses));
         return;
       }
 
@@ -101,11 +129,7 @@ export default function InventoryValuationReport() {
         toast.error(`Không tải được lịch sử định giá: ${result.error}`);
         return;
       }
-      setHistoryRows(
-        warehouseId === 'all'
-          ? result.data
-          : result.data.filter((row) => row.warehouse_id === warehouseId)
-      );
+      setHistoryRows(filterValuationRowsByWarehouse(result.data, warehouseId, warehouses));
     } catch (error) {
       toast.error(
         `Không tải được báo cáo: ${
@@ -115,7 +139,7 @@ export default function InventoryValuationReport() {
     } finally {
       setLoading(false);
     }
-  }, [monthFrom, monthTo, tab, warehouseId]);
+  }, [asOfDate, monthFrom, monthTo, tab, warehouseId, warehouses]);
 
   useEffect(() => {
     void load();
@@ -126,42 +150,88 @@ export default function InventoryValuationReport() {
     [rows]
   );
 
-  const warehouseName = (id: string) =>
-    warehouses.find((warehouse) => warehouse.id === id)?.tenKho ?? id;
+  const warehouseName = (id: string) => {
+    const key = id.trim().toLocaleLowerCase();
+    const warehouse = warehouses.find((candidate) =>
+      [candidate.id, candidate.maKho, candidate.tenKho]
+        .some((value) => value?.trim().toLocaleLowerCase() === key)
+    );
+    const label = warehouse
+      ? [warehouse.maKho, warehouse.tenKho].filter(Boolean).join(' — ')
+      : '';
+    return label || id;
+  };
 
-  const exportCsv = () => {
-    if (tab === 'current') {
-      if (rows.length === 0) {
-        toast.error('Không có dữ liệu để xuất');
-        return;
-      }
-      downloadCsv(`gia-tri-ton-${new Date().toISOString().slice(0, 10)}.csv`, [
-        ['Kho', 'Sản phẩm', 'Tồn', 'Giá trị tồn', 'Đơn giá bình quân'],
-        ...rows.map((row) => [
-          warehouseName(row.warehouse_id),
-          row.product_id,
-          row.on_hand_qty,
-          row.on_hand_value,
-          row.avg_unit_cost,
-        ]),
-      ]);
-      return;
-    }
+  const productName = (id: string) => {
+    const key = id.trim().toLocaleLowerCase();
+    const product = products.find((candidate) =>
+      [candidate.id, candidate.ma_dao, candidate.ten_dao]
+        .some((value) => value?.trim().toLocaleLowerCase() === key)
+    );
+    if (product) return [product.ma_dao, product.ten_dao].filter(Boolean).join(' — ') || id;
+    const category = categories.find((candidate) =>
+      [candidate.id, candidate.maLoai, candidate.tenLoai]
+        .some((value) => value?.trim().toLocaleLowerCase() === key)
+    );
+    const label = category
+      ? [category.maLoai, category.tenLoai].filter(Boolean).join(' — ')
+      : '';
+    return label || id;
+  };
 
-    if (historyRows.length === 0) {
+  const exportExcel = async () => {
+    const sourceRows = tab === 'current' ? rows : historyRows;
+    if (sourceRows.length === 0) {
       toast.error('Không có dữ liệu để xuất');
       return;
     }
-    downloadCsv(`lich-su-gia-tri-ton-${monthFrom}-${monthTo}.csv`, [
-      ['Tháng', 'Kho', 'Sản phẩm', 'Tồn cuối kỳ', 'Giá trị cuối kỳ'],
-      ...historyRows.map((row) => [
-        row.month,
-        warehouseName(row.warehouse_id),
-        row.product_id,
-        row.closing_qty,
-        row.closing_value,
-      ]),
-    ]);
+
+    setIsExporting(true);
+    setExportProgress({ completed: 0, total: sourceRows.length });
+    try {
+      const currentTab = tab;
+      const count = await exportToExcel<ValuationRow | ValuationHistoryRow>({
+        filename: currentTab === 'current'
+          ? `gia-tri-ton-${asOfDate}.xlsx`
+          : `lich-su-gia-tri-ton-${monthFrom}-${monthTo}.xlsx`,
+        sheetName: currentTab === 'current' ? 'GiaTriTon' : 'LichSuGiaTri',
+        dateColumns: currentTab === 'current' ? ['Tính đến ngày'] : [],
+        fetchPage: async (offset, limit) => ({
+          rows: sourceRows.slice(offset, offset + limit),
+          totalCount: sourceRows.length,
+        }),
+        mapRow: (row) => {
+          if ('on_hand_qty' in row) {
+            const valuation = row;
+            return {
+              'Tính đến ngày': asOfDate,
+              'Mã kho / Tên kho': warehouseName(valuation.warehouse_id),
+              'Mã sản phẩm / Tên sản phẩm': productName(valuation.product_id),
+              'Tồn kho': valuation.on_hand_qty,
+              'Thành tiền': valuation.on_hand_value,
+              'Đơn giá vốn bình quân': valuation.avg_unit_cost,
+            };
+          }
+
+          const history = row;
+          return {
+            'Tháng': history.month,
+            'Kho': warehouseName(history.warehouse_id),
+            'Sản phẩm': productName(history.product_id),
+            'Tồn cuối kỳ': history.closing_qty,
+            'Giá trị cuối kỳ': history.closing_value,
+          };
+        },
+        onProgress: (completed, total) => setExportProgress({ completed, total }),
+        onError: () => toast.error('Lỗi kết nối khi đang xuất dữ liệu'),
+      });
+      if (count === 0) toast.error('Không có dữ liệu phù hợp với bộ lọc');
+      else toast.success(`Đã xuất ${count.toLocaleString('vi-VN')} dòng`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không thể tạo file Excel');
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
@@ -187,7 +257,7 @@ export default function InventoryValuationReport() {
                 <SelectItem value="all">Tất cả kho</SelectItem>
                 {warehouses.map((warehouse) => (
                   <SelectItem key={warehouse.id} value={warehouse.id}>
-                    {warehouse.tenKho}
+                    {[warehouse.maKho, warehouse.tenKho].filter(Boolean).join(' — ')}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -210,15 +280,26 @@ export default function InventoryValuationReport() {
               />
             </TabsContent>
 
-            <TabsContent value="current" className="m-0 flex-1 text-sm text-muted-foreground">
-              Giá trị được tính từ sổ ledger; phiếu xuất/chuyển dùng giá bình quân tại thời điểm ghi sổ.
+            <TabsContent value="current" className="m-0 flex flex-wrap items-center gap-3">
+              <Input
+                type="date"
+                aria-label="Tính đến hết ngày"
+                value={asOfDate}
+                onChange={(event) => setAsOfDate(event.target.value)}
+                className="w-full sm:w-44"
+              />
+              <span className="text-sm text-muted-foreground">
+                Giá trị lấy từ sổ ledger; xuất/chuyển dùng giá bình quân tại thời điểm ghi sổ.
+              </span>
             </TabsContent>
 
             <Button onClick={() => void load()} disabled={loading}>
               {loading ? 'Đang tải…' : 'Làm mới'}
             </Button>
-            <Button variant="outline" onClick={exportCsv} disabled={loading}>
-              Xuất CSV
+            <Button variant="outline" onClick={() => void exportExcel()} disabled={loading || isExporting}>
+              {isExporting
+                ? `Đang xuất ${exportProgress.completed.toLocaleString('vi-VN')}/${exportProgress.total.toLocaleString('vi-VN')} dòng...`
+                : 'Xuất Excel'}
             </Button>
           </CardContent>
         </Card>
@@ -238,11 +319,11 @@ export default function InventoryValuationReport() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Kho</TableHead>
+                      <TableHead>Mã kho / Tên kho</TableHead>
                       <TableHead>Sản phẩm</TableHead>
-                      <TableHead className="text-right">Tồn</TableHead>
-                      <TableHead className="text-right">Đơn giá BQ</TableHead>
-                      <TableHead className="text-right">Giá trị tồn</TableHead>
+                      <TableHead className="text-right">Tồn kho</TableHead>
+                      <TableHead className="text-right">Đơn giá vốn bình quân</TableHead>
+                      <TableHead className="text-right">Thành tiền</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -256,7 +337,7 @@ export default function InventoryValuationReport() {
                       rows.map((row) => (
                         <TableRow key={`${row.warehouse_id}:${row.product_id}`}>
                           <TableCell>{warehouseName(row.warehouse_id)}</TableCell>
-                          <TableCell>{row.product_id}</TableCell>
+                          <TableCell>{productName(row.product_id)}</TableCell>
                           <TableCell className="text-right">{formatNumber(row.on_hand_qty)}</TableCell>
                           <TableCell className="text-right">
                             {formatNumber(row.avg_unit_cost)} ₫
@@ -300,7 +381,7 @@ export default function InventoryValuationReport() {
                         <TableRow key={`${row.month}:${row.warehouse_id}:${row.product_id}:${index}`}>
                           <TableCell>{row.month}</TableCell>
                           <TableCell>{warehouseName(row.warehouse_id)}</TableCell>
-                          <TableCell>{row.product_id}</TableCell>
+                          <TableCell>{productName(row.product_id)}</TableCell>
                           <TableCell className="text-right">{formatNumber(row.closing_qty)}</TableCell>
                           <TableCell className="text-right font-medium text-green-700">
                             {formatNumber(row.closing_value)} ₫

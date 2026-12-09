@@ -67,9 +67,10 @@ const FEATURE_GROUPS = {
       { key: 'nhap_kho', label: 'Nhập kho', route: ERP_ROUTE.warehouse.import },
       { key: 'xuat_kho', label: 'Xuất kho', route: ERP_ROUTE.warehouse.export },
       { key: 'chuyen_kho', label: 'Chuyển kho', route: ERP_ROUTE.warehouse.transfer },
-      { key: 'xuat_dau', label: 'Xuất dầu', route: ERP_ROUTE.warehouse.oil },
+      { key: 'xuat_dau', label: 'Xuất Vật Tư Tiêu Hao', route: ERP_ROUTE.warehouse.oil },
       { key: 'kiem_ke_kho', label: 'Kiểm kê kho', route: ERP_ROUTE.warehouse.inventoryCount },
       { key: 'ton_kho', label: 'Tồn kho', route: ERP_ROUTE.reports.inventory },
+      { key: 'gia_tri_ton_kho', label: 'Giá trị tồn kho', route: ERP_ROUTE.reports.valuation },
       { key: 'the_kho', label: 'Thẻ kho', route: ERP_ROUTE.warehouse.stockCard },
       { key: 'lich_su_giao_dich', label: 'Lịch sử giao dịch', route: ERP_ROUTE.warehouse.transactionHistory },
     ]

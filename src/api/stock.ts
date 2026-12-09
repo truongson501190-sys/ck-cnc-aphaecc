@@ -158,7 +158,7 @@ export function movementTypeLabel(type: string): string {
     case 'OUT':
       return 'Xuất';
     case 'OIL_OUT':
-      return 'Xuất dầu';
+      return 'Xuất Vật Tư Tiêu Hao';
     case 'TRANSFER_OUT':
       return 'Chuyển (xuất)';
     case 'ADJUSTMENT':

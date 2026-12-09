@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { WarehouseImport } from '@/modules/warehouse/components/WarehouseImport';
 import { toast } from 'sonner';
-import { listDocuments, deleteDocument, createDocument, postDocument, updateDocument } from '@/api/stockDocument';
+import { listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument } from '@/api/stockDocument';
 import type { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventory';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { exportToExcel } from '@/utils/exportToExcel';
 
 // ============================================================
 // INTERFACE
@@ -106,8 +107,11 @@ export const NhapKho: React.FC = () => {
 
   // Filter & Search
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterDate, setFilterDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
   // Edit state
   const [editOpen, setEditOpen] = useState(false);
@@ -171,7 +175,9 @@ export const NhapKho: React.FC = () => {
       imp.nguoiNhap.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (imp.nhaCungCap && imp.nhaCungCap.toLowerCase().includes(searchTerm.toLowerCase()));
 
-    const matchDate = !filterDate || imp.ngayNhap === filterDate;
+    const transactionDate = imp.ngayNhap.slice(0, 10);
+    const matchDate = (!fromDate || transactionDate >= fromDate)
+      && (!toDate || transactionDate <= toDate);
 
     return matchSearch && matchDate;
   });
@@ -184,7 +190,7 @@ export const NhapKho: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, filterDate]);
+  }, [searchTerm, fromDate, toDate]);
 
   // ===== DATE PARSER =====
   const parseDate = (dateStr: string): string => {
@@ -538,37 +544,58 @@ export const NhapKho: React.FC = () => {
   };
 
   // ===== EXPORT EXCEL =====
-  const handleExportExcel = () => {
-    if (imports.length === 0) {
-      toast.error('Không có dữ liệu để xuất');
-      return;
+  const handleExportExcel = async () => {
+    setIsExporting(true);
+    setExportProgress({ completed: 0, total: 0 });
+    let fetchFailed = false;
+    try {
+      const search = searchTerm.trim().toLocaleLowerCase();
+      const count = await exportToExcel({
+        filename: `Danh_sach_phieu_nhap_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheetName: 'PhieuNhap',
+        dateColumns: ['Ngày nhập', 'Ngày tạo'],
+        fetchPage: async (offset, limit) => {
+          const result = await listDocumentsPage({
+            documentType: 'IN',
+            fromDate: fromDate || undefined,
+            toDate: toDate || undefined,
+          }, offset, limit);
+          if (!result.ok) throw new Error(result.error);
+          return { rows: result.data.data, totalCount: result.data.count };
+        },
+        filterRow: (doc) => !search || [
+          doc.reference_number,
+          doc.warehouse_id || '',
+          doc.created_by || '',
+          doc.supplier || '',
+        ].some(value => value.toLocaleLowerCase().includes(search)),
+        mapRow: (doc) => ({
+          'Mã phiếu': doc.reference_number,
+          'Ngày nhập': doc.transaction_date,
+          'Ngày tạo': doc.created_at,
+          'Người tạo': doc.created_by || '',
+          'Kho nhập': doc.warehouse_id || '',
+          'Nhà cung cấp': doc.supplier || '',
+          'Tổng số lượng': (doc.lines ?? []).reduce((sum, line) => sum + Number(line.quantity || 0), 0),
+          'Tổng tiền': Number(doc.total_value) || 0,
+          'Trạng thái': doc.workflow_status || doc.status,
+          'Ghi chú': doc.notes || '',
+        }),
+        onProgress: (completed, total) => setExportProgress({ completed, total }),
+        onError: () => {
+          fetchFailed = true;
+          toast.error('Lỗi kết nối khi đang xuất dữ liệu');
+        },
+      });
+      if (count === 0) toast.error('Không có dữ liệu phù hợp với bộ lọc');
+      else toast.success(`Đã xuất ${count.toLocaleString('vi-VN')} phiếu`);
+    } catch (error) {
+      if (!fetchFailed) {
+        toast.error(error instanceof Error ? error.message : 'Không thể tạo file Excel');
+      }
+    } finally {
+      setIsExporting(false);
     }
-
-    const data = imports.map((imp, index) => {
-      const rows = imp.items.map((item, idx) => ({
-        'STT': `${index + 1}.${idx + 1}`,
-        'Số phiếu': imp.soPhieu,
-        'Ngày nhập': imp.ngayNhap,
-        'Kho nhập': imp.khoNhap,
-        'Người nhập': imp.nguoiNhap,
-        'Nhà cung cấp': imp.nhaCungCap || '',
-        'Tên vật tư': item.tenChungLoai,
-        'Số lượng': item.soLuong,
-        'Đơn vị': item.donVi,
-        'Đơn giá': item.donGia,
-        'Thành tiền': item.thanhTien,
-        'Ghi chú': imp.ghiChu || '',
-      }));
-      return rows;
-    }).flat();
-
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'PhieuNhap');
-
-    const dateStr = new Date().toLocaleDateString('vi-VN').replace(/\//g, '-');
-    XLSX.writeFile(wb, `Danh_sach_phieu_nhap_${dateStr}.xlsx`);
-    toast.success('Xuất Excel thành công');
   };
 
   // ===== PHIẾU NHẬP CONTENT =====
@@ -785,8 +812,16 @@ export const NhapKho: React.FC = () => {
           </Dialog>
 
           {/* Export Excel */}
-          <Button variant="outline" className="border-emerald-500 text-emerald-600 hover:bg-emerald-50" onClick={handleExportExcel}>
-            <FileSpreadsheet className="w-4 h-4 mr-2" /> Xuất Excel
+          <Button
+            variant="outline"
+            className="border-emerald-500 text-emerald-600 hover:bg-emerald-50"
+            onClick={() => void handleExportExcel()}
+            disabled={isExporting}
+          >
+            <FileSpreadsheet className="w-4 h-4 mr-2" />
+            {isExporting
+              ? `Đang xuất ${exportProgress.completed.toLocaleString('vi-VN')}/${exportProgress.total.toLocaleString('vi-VN')} dòng...`
+              : 'Xuất Excel'}
           </Button>
 
           {/* Add New */}
@@ -829,17 +864,32 @@ export const NhapKho: React.FC = () => {
             className="w-full"
           />
         </div>
-        <div className="min-w-[180px]">
+        <div className="min-w-[160px] space-y-1">
+          <Label htmlFor="warehouse-import-from-date" className="text-xs text-muted-foreground">Từ ngày</Label>
           <Input
+            id="warehouse-import-from-date"
             type="date"
-            value={filterDate}
-            onChange={(e) => setFilterDate(e.target.value)}
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={(e) => setFromDate(e.target.value)}
+            className="w-full"
+          />
+        </div>
+        <div className="min-w-[160px] space-y-1">
+          <Label htmlFor="warehouse-import-to-date" className="text-xs text-muted-foreground">Đến ngày</Label>
+          <Input
+            id="warehouse-import-to-date"
+            type="date"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={(e) => setToDate(e.target.value)}
             className="w-full"
           />
         </div>
         <Button variant="ghost" size="sm" onClick={() => {
           setSearchTerm('');
-          setFilterDate('');
+          setFromDate('');
+          setToDate('');
         }} className="text-gray-500">
           <X className="w-4 h-4 mr-1" /> Xóa lọc
         </Button>

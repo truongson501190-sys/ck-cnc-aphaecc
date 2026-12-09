@@ -162,7 +162,7 @@ export function OilExport() {
       existingOilExports.push(oilExportData);
       localStorage.setItem('oilExports', JSON.stringify(existingOilExports));
       
-      alert('Lưu phiếu xuất dầu thành công!');
+      alert('Lưu phiếu Xuất Vật Tư Tiêu Hao thành công!');
       
       // Reset form
       setItems([]);
@@ -176,7 +176,7 @@ export function OilExport() {
         ghiChu: ''
       });
     } catch (error) {
-      alert('Có lỗi xảy ra khi lưu phiếu xuất dầu');
+      alert('Có lỗi xảy ra khi lưu phiếu Xuất Vật Tư Tiêu Hao');
     }
   };
 
@@ -193,14 +193,14 @@ export function OilExport() {
     <div className="space-y-6">
       <div className="flex items-center gap-2">
         <Fuel className="w-6 h-6 text-orange-600" />
-        <h2 className="text-2xl font-bold text-gray-800">Phiếu Xuất Dầu</h2>
+        <h2 className="text-2xl font-bold text-gray-800">Phiếu Xuất Vật Tư Tiêu Hao</h2>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Header Information */}
         <Card>
           <CardHeader>
-            <CardTitle>Thông Tin Phiếu Xuất Dầu</CardTitle>
+            <CardTitle>Thông Tin Phiếu Xuất Vật Tư Tiêu Hao</CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -477,7 +477,7 @@ export function OilExport() {
             Hủy
           </Button>
           <Button type="submit" className="bg-orange-600 hover:bg-orange-700">
-            Lưu Phiếu Xuất Dầu
+            Lưu Phiếu Xuất Vật Tư Tiêu Hao
           </Button>
         </div>
       </form>

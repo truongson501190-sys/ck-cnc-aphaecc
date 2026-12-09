@@ -1,4 +1,5 @@
 import { getSupabase } from '@/supabase';
+import { WAREHOUSES } from '@/lib/warehousePermissions';
 
 // ============================================================================
 // TYPES
@@ -49,6 +50,31 @@ export interface OnHandRow {
   product_id: string;
   quantity_on_hand: number;
   valuation_amount: number | null;
+}
+
+export interface ProductWarehouseBalance {
+  product_id: string;
+  total_on_hand: number;
+  cnc_on_hand: number;
+  co_khi_on_hand: number;
+}
+
+type WarehouseGroup = 'cnc' | 'co_khi';
+
+function normalizeWarehouseIdentifier(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function detectWarehouseGroup(values: Array<string | null | undefined>): WarehouseGroup | null {
+  const normalized = values.map(normalizeWarehouseIdentifier).join(' ');
+  if (/\bcnc\b/.test(normalized)) return 'cnc';
+  if (normalized.includes('co khi')) return 'co_khi';
+  return null;
 }
 
 // ============================================================================
@@ -162,6 +188,63 @@ export async function getOnHand(
   const { data, error } = await q;
   if (error) return { ok: false, error: error.message };
   return { ok: true, data: (data ?? []) as OnHandRow[] };
+}
+
+/**
+ * Aggregate per-product stock across all warehouses and split configured CNC/mechanical stores.
+ */
+export async function getOnHandByWarehouseGroup(): Promise<
+  { ok: true; data: ProductWarehouseBalance[] } | { ok: false; error: string }
+> {
+  const [onHandResult, warehousesResult] = await Promise.all([
+    getOnHand(),
+    getWarehouses(),
+  ]);
+  if (!onHandResult.ok) return onHandResult;
+  if (!warehousesResult.ok) return warehousesResult;
+
+  const warehouseGroups = new Map<string, WarehouseGroup>();
+  const addWarehouseAlias = (alias: string | null | undefined, group: WarehouseGroup) => {
+    const key = normalizeWarehouseIdentifier(alias);
+    if (key) warehouseGroups.set(key, group);
+  };
+
+  for (const [group, warehouse] of [
+    ['cnc', WAREHOUSES['kho-cnc']],
+    ['co_khi', WAREHOUSES['kho-co-khi']],
+  ] as const) {
+    addWarehouseAlias(warehouse.code, group);
+    addWarehouseAlias(warehouse.name, group);
+    addWarehouseAlias(warehouse.displayName, group);
+  }
+
+  for (const warehouse of warehousesResult.data) {
+    const group = detectWarehouseGroup([warehouse.maKho, warehouse.tenKho]);
+    if (!group) continue;
+    addWarehouseAlias(warehouse.id, group);
+    addWarehouseAlias(warehouse.maKho, group);
+    addWarehouseAlias(warehouse.tenKho, group);
+  }
+
+  const balances = new Map<string, ProductWarehouseBalance>();
+  for (const row of onHandResult.data) {
+    const balance = balances.get(row.product_id) ?? {
+      product_id: row.product_id,
+      total_on_hand: 0,
+      cnc_on_hand: 0,
+      co_khi_on_hand: 0,
+    };
+    const quantity = Number(row.quantity_on_hand) || 0;
+    balance.total_on_hand += quantity;
+
+    const warehouseKey = normalizeWarehouseIdentifier(row.warehouse_id);
+    const group = warehouseGroups.get(warehouseKey) ?? detectWarehouseGroup([row.warehouse_id]);
+    if (group === 'cnc') balance.cnc_on_hand += quantity;
+    if (group === 'co_khi') balance.co_khi_on_hand += quantity;
+    balances.set(row.product_id, balance);
+  }
+
+  return { ok: true, data: Array.from(balances.values()) };
 }
 
 /**

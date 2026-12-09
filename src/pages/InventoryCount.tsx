@@ -5,25 +5,34 @@ import { InventoryCountForm } from '@/components/inventory/InventoryCountForm';
 import HomeButton from '@/components/HomeButton';
 import {
   createSession,
+  getInventoryCountProducts,
   listSessions,
+  listSessionsPage,
   applyVariance,
   getSessionById,
   type CreateSessionInput,
   type InventoryCountSessionRow,
   type InventoryCountLineRow,
 } from '@/api/inventoryCount';
-import { getOnHand, getProducts, getWarehouses } from '@/api/warehouse';
+import { exportToExcel } from '@/utils/exportToExcel';
+import {
+  getProducts,
+  getWarehouses,
+  type ToolRow,
+} from '@/api/warehouse';
 
 // ============ PAGE ============
 export default function InventoryCount() {
   const { user } = useAuth();
   const [sessions, setSessions] = useState<InventoryCountSessionRow[]>([]);
   const [warehouses, setWarehouses] = useState<{ id: string; name: string }[]>([]);
-  const [products, setProducts] = useState<{ id: string; name: string; sku?: string }[]>([]);
+  const [products, setProducts] = useState<ToolRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedLines, setExpandedLines] = useState<InventoryCountLineRow[]>([]);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -44,11 +53,7 @@ export default function InventoryCount() {
         toast.error(ws.error);
       }
       if (ps.ok) {
-        setProducts(ps.data.map(p => ({
-          id: p.ma_dao || p.ten_dao,
-          name: p.ten_dao,
-          sku: p.ma_dao ?? undefined,
-        })));
+        setProducts(ps.data);
       } else {
         toast.error(ps.error);
       }
@@ -61,12 +66,52 @@ export default function InventoryCount() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  const getSystemQty = async (warehouseId: string, productId: string) => {
-    const result = await getOnHand(warehouseId, productId);
+  const handleExportExcel = async () => {
+    setIsExporting(true);
+    setExportProgress({ completed: 0, total: 0 });
+    let fetchFailed = false;
+    try {
+      const count = await exportToExcel({
+        filename: `Danh_sach_phieu_kiem_ke_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheetName: 'PhieuKiemKe',
+        dateColumns: ['Ngày tạo', 'Ngày kiểm kê', 'Ngày chốt'],
+        fetchPage: async (offset, limit) => {
+          const result = await listSessionsPage({}, offset, limit);
+          if (!result.ok) throw new Error(result.error);
+          return { rows: result.data.data, totalCount: result.data.count };
+        },
+        mapRow: (session) => ({
+          'Mã phiếu': session.id,
+          'Ngày tạo': session.created_at,
+          'Kho': warehouses.find(warehouse => warehouse.id === session.warehouse_id)?.name
+            ?? session.warehouse_id,
+          'Người tạo': session.created_by || '',
+          'Trạng thái': session.status,
+          'Ngày kiểm kê': session.counted_at || '',
+          'Ngày chốt': session.posted_at || '',
+          'Ghi chú': session.notes || '',
+        }),
+        onProgress: (completed, total) => setExportProgress({ completed, total }),
+        onError: () => {
+          fetchFailed = true;
+          toast.error('Lỗi kết nối khi đang xuất dữ liệu');
+        },
+      });
+      if (count === 0) toast.error('Không có dữ liệu để xuất');
+      else toast.success(`Đã xuất ${count.toLocaleString('vi-VN')} phiếu`);
+    } catch (error) {
+      if (!fetchFailed) {
+        toast.error(error instanceof Error ? error.message : 'Không thể tạo file Excel');
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const loadProductsForWarehouse = async (warehouseId: string) => {
+    const result = await getInventoryCountProducts(warehouseId);
     if (!result.ok) throw new Error(result.error);
-    return result.data.find(
-      row => row.warehouse_id === warehouseId && row.product_id === productId
-    )?.quantity_on_hand ?? 0;
+    return result.data;
   };
 
   const handleCreate = async (payload: CreateSessionInput) => {
@@ -126,13 +171,24 @@ export default function InventoryCount() {
     <div className="p-6 space-y-6">
       <div className="app-page-header flex items-center justify-between gap-4">
         <h1 className="text-2xl font-bold">Kiểm kê kho</h1>
-        <HomeButton />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExportExcel()}
+            disabled={isExporting}
+            className="rounded border border-emerald-600 px-3 py-2 text-sm text-emerald-700 disabled:opacity-50"
+          >
+            {isExporting
+              ? `Đang xuất ${exportProgress.completed.toLocaleString('vi-VN')}/${exportProgress.total.toLocaleString('vi-VN')} dòng...`
+              : 'Xuất Excel'}
+          </button>
+          <HomeButton />
+        </div>
       </div>
 
       <InventoryCountForm
         warehouses={warehouses}
-        products={products}
-        getSystemQty={getSystemQty}
+        loadProductsForWarehouse={loadProductsForWarehouse}
         onSubmit={handleCreate}
         submitting={submitting}
       />
@@ -213,7 +269,11 @@ export default function InventoryCount() {
                               const diff = Number(l.variance_qty ?? (cnt - sys));
                               return (
                                 <tr key={l.id} className="border-b">
-                                  <td className="p-1">{l.product_id}</td>
+                                  <td className="p-1">
+                                    {products.find(product =>
+                                      [product.id, product.ma_dao, product.ten_dao].includes(l.product_id)
+                                    )?.ten_dao ?? `Sản phẩm chưa xác định - ${l.product_id}`}
+                                  </td>
                                   <td className="p-1 text-right">{sys}</td>
                                   <td className="p-1 text-right">{cnt}</td>
                                   <td className={`p-1 text-right ${

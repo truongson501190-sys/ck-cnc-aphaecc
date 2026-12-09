@@ -237,7 +237,7 @@ const App: React.FC = () => {
                       <Route
                         path={ERP_ROUTE.reports.valuation}
                         element={
-                          <ProtectedRoute requiredModule="bao_cao_kho">
+                          <ProtectedRoute requiredModule="gia_tri_ton_kho">
                             <InventoryValuationReport />
                           </ProtectedRoute>
                         }

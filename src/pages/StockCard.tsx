@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { getStockCard, type LedgerRow } from '@/api/stockLedger';
+import { exportToExcel } from '@/utils/exportToExcel';
 import HomeButton from '@/components/HomeButton';
 import {
   getWarehouses,
@@ -12,7 +13,7 @@ import {
 const TYPE_LABEL: Record<string, string> = {
   IN: 'Nhập',
   OUT: 'Xuất',
-  OIL_OUT: 'Xuất dầu',
+  OIL_OUT: 'Xuất Vật Tư Tiêu Hao',
   TRANSFER_IN: 'Chuyển đến',
   TRANSFER_OUT: 'Chuyển đi',
   ADJUSTMENT: 'Điều chỉnh',
@@ -28,6 +29,8 @@ export default function StockCard() {
   const [rows, setRows] = useState<(LedgerRow & { running_qty: number })[]>([]);
   const [opening, setOpening] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
   useEffect(() => {
     (async () => {
@@ -63,6 +66,43 @@ export default function StockCard() {
   const totalOut = rows.filter(r => r.qty_delta < 0).reduce((s, r) => s + Math.abs(Number(r.qty_delta)), 0);
   const closing = rows.length > 0 ? rows[rows.length - 1].running_qty : opening;
 
+  const handleExportExcel = async () => {
+    if (rows.length === 0) {
+      toast.error('Không có dữ liệu để xuất');
+      return;
+    }
+
+    setIsExporting(true);
+    setExportProgress({ completed: 0, total: rows.length });
+    try {
+      const count = await exportToExcel({
+        filename: `The_kho_${new Date().toISOString().slice(0, 10)}.xlsx`,
+        sheetName: 'TheKho',
+        dateColumns: ['Ngày'],
+        fetchPage: async (offset, limit) => ({
+          rows: rows.slice(offset, offset + limit),
+          totalCount: rows.length,
+        }),
+        mapRow: (row) => ({
+          'Ngày': row.occurred_at,
+          'Loại': TYPE_LABEL[row.movement_type] ?? row.movement_type,
+          'Chứng từ': row.reference ?? row.document_id?.slice(0, 8) ?? '',
+          'Ghi chú': row.notes || '',
+          'Nhập': Number(row.qty_delta) > 0 ? Number(row.qty_delta) : '',
+          'Xuất': Number(row.qty_delta) < 0 ? Math.abs(Number(row.qty_delta)) : '',
+          'Tồn': row.running_qty,
+        }),
+        onProgress: (completed, total) => setExportProgress({ completed, total }),
+        onError: () => toast.error('Lỗi kết nối khi đang xuất dữ liệu'),
+      });
+      toast.success(`Đã xuất ${count.toLocaleString('vi-VN')} dòng`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Không thể tạo file Excel');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="p-6 space-y-4">
       <div className="app-page-header flex items-center justify-between gap-4">
@@ -83,6 +123,15 @@ export default function StockCard() {
         <input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="border rounded p-2" placeholder="Đến ngày" />
         <button onClick={load} disabled={loading} className="bg-blue-600 text-white rounded px-3">
           {loading ? 'Đang tải…' : 'Xem'}
+        </button>
+        <button
+          onClick={() => void handleExportExcel()}
+          disabled={isExporting || rows.length === 0}
+          className="bg-emerald-600 text-white rounded px-3 disabled:opacity-50"
+        >
+          {isExporting
+            ? `Đang xuất ${exportProgress.completed.toLocaleString('vi-VN')}/${exportProgress.total.toLocaleString('vi-VN')} dòng...`
+            : 'Xuất Excel'}
         </button>
       </div>
 
