@@ -102,3 +102,6 @@ errors.txt
 eslint_unix.txt
 tsc_result.txt
 tscerror.txt
+
+# Local Supabase CLI metadata
+supabase/.temp/
