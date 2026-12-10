@@ -16,18 +16,21 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
   createDocument,
+  getStockDocumentActionState,
   deleteDocument,
   listDocuments,
   listDocumentsPage,
   postDocument,
   updateDocument,
   updateWorkflowStatus,
+  type StockDocumentActionState,
 } from '@/api/stockDocument';
 import { getWarehouses, validateStock } from '@/api/warehouse';
 import { getCategories } from '@/api/warehouse';
 import { resolveProductId } from '@/core/stock-ledger/resolveIds';
 import type { WarehouseTransaction } from '@/types/inventory';
 import { exportToExcel } from '@/utils/exportToExcel';
+import { StockDocumentActions } from '@/modules/warehouse/components/StockDocumentActions';
 
 interface ConsumableRecord {
   id: string;
@@ -44,7 +47,8 @@ interface ConsumableRecord {
   lyDoTuChoi?: string;
   totalValue: number;
   metadata: Record<string, unknown>;
-  status: 'pending' | 'approved' | 'transferred' | 'received' | 'rejected';
+  status: 'pending' | 'approved' | 'transferred' | 'received' | 'rejected' | 'cancelled';
+  actionState: StockDocumentActionState;
   items: Array<{
     itemName: string;
     quantity: number;
@@ -160,6 +164,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
           totalValue: Number(doc.total_value) || 0,
           metadata,
           status: status as ConsumableRecord['status'],
+          actionState: getStockDocumentActionState(doc),
           items: (doc.lines ?? []).map(line => {
             const category = categories.find(item =>
               item.id === line.product_id ||
@@ -409,6 +414,10 @@ export const XuatVatTuTieuHao: React.FC = () => {
       case 'rejected': 
         return <Badge variant="outline" className="bg-red-100 text-red-800 border-red-300 flex items-center gap-1">
           <XCircle className="w-3 h-3" /> Từ chối
+        </Badge>;
+      case 'cancelled':
+        return <Badge variant="outline" className="bg-gray-100 text-gray-700 border-gray-300">
+          Đã hủy
         </Badge>;
       default: 
         return <Badge variant="outline" className="bg-gray-100 text-gray-800">Không xác định</Badge>;
@@ -782,12 +791,20 @@ export const XuatVatTuTieuHao: React.FC = () => {
   };
 
   const handleDeleteSelected = () => {
-    if (selectedIds.size === 0) {
-      toast.warning('Vui lòng chọn ít nhất một phiếu để xóa');
+    const draftIds = exportsList
+      .filter((record) => selectedIds.has(record.soPhieu) && record.actionState === 'draft')
+      .map((record) => record.soPhieu);
+    if (draftIds.length === 0) {
+      toast.warning('Chỉ có thể xóa phiếu nháp/chưa ghi sổ.');
       return;
     }
+    setSelectedIds(new Set(draftIds));
     setDeleteDialogOpen(true);
   };
+
+  const deletableSelectedCount = exportsList.filter(
+    (record) => selectedIds.has(record.soPhieu) && record.actionState === 'draft'
+  ).length;
 
   const confirmDelete = async () => {
     setIsDeleting(true);
@@ -1165,7 +1182,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
             <Button 
               variant="outline"
               onClick={handleApproveSelected}
-              disabled={selectedIds.size === 0}
+              disabled={deletableSelectedCount === 0}
               className="border-green-500 text-green-600 hover:bg-green-50"
             >
               <CheckCircle className="w-4 h-4 mr-2" />
@@ -1219,7 +1236,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
               className="bg-red-600 hover:bg-red-700"
             >
               <Trash2 className="w-4 h-4 mr-2" />
-              Xóa ({selectedIds.size})
+              Xóa nháp ({deletableSelectedCount})
             </Button>
           )}
         </div>
@@ -1328,7 +1345,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
                         size="sm"
                         onClick={() => handleEdit(exp)}
                         className="text-blue-600 hover:text-blue-800"
-                        disabled={!canEditData}
+                        disabled={!canEditData || exp.actionState !== 'draft'}
                         title="Chỉnh sửa phiếu Xuất Vật Tư Tiêu Hao"
                       >
                         <Edit className="w-4 h-4" />
@@ -1390,6 +1407,14 @@ export const XuatVatTuTieuHao: React.FC = () => {
                           <UserCheckIcon className="w-3 h-3 mr-1" /> Đã nhận
                         </Button>
                       )}
+                      <StockDocumentActions
+                        documentId={exp.id}
+                        referenceNumber={exp.soPhieu}
+                        actionState={exp.actionState}
+                        canDelete={canEditOrDelete}
+                        onChanged={() => void loadExports()}
+                        showCancelledBadge={false}
+                      />
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-center">

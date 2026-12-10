@@ -496,6 +496,10 @@ test('maintenance mode blocks warehouse writes but allows reads and unrelated AP
     true
   );
   assert.equal(
+    shouldBlockForMaintenance(true, 'POST', '/api/cancel-document'),
+    true
+  );
+  assert.equal(
     shouldBlockForMaintenance(true, 'POST', '/api/inventory-count/sessions/count-1/apply'),
     true
   );

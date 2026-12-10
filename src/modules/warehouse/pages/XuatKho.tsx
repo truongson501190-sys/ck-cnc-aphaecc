@@ -14,10 +14,11 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus } from '@/api/stockDocument';
+import { getStockDocumentActionState, listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus, type StockDocumentActionState } from '@/api/stockDocument';
 import { validateStock } from '@/api/warehouse';
 import { WarehouseTransaction } from '@/types/inventory';
 import { exportToExcel } from '@/utils/exportToExcel';
+import { StockDocumentActions } from '@/modules/warehouse/components/StockDocumentActions';
 
 interface ExportRecord {
   id: string;
@@ -33,7 +34,8 @@ interface ExportRecord {
   ghiChu?: string;
   lyDoTuChoi?: string;
   tongTien: number;
-  status: 'pending' | 'approved' | 'transferred' | 'received' | 'rejected';
+  status: 'pending' | 'approved' | 'transferred' | 'received' | 'rejected' | 'cancelled';
+  actionState: StockDocumentActionState;
   items: Array<{ tenChungLoai: string; soLuong: number; donVi: string; donGia: number; thanhTien: number; jobNo?: string; }>;
   createdAt: string;
 }
@@ -107,7 +109,8 @@ export const XuatKho: React.FC = () => {
           duAn: doc.project_id || '---', khoXuat: doc.warehouse_id || '',
           nguoiXuat: doc.created_by || '', nguoiNhan: parsedNguoiNhan,
           ghiChu: parsedGhiChu, tongTien: doc.total_value || 0,
-          status: (doc.workflow_status as any) || 'pending', createdAt: doc.created_at,
+          status: (doc.workflow_status as ExportRecord['status']) || 'pending',
+          actionState: getStockDocumentActionState(doc), createdAt: doc.created_at,
           items: (doc.lines ?? []).map(l => ({
             tenChungLoai: l.product_id, soLuong: l.quantity, donVi: l.unit || '', donGia: l.unit_cost || 0, thanhTien: l.total_value || 0
           }))
@@ -433,6 +436,22 @@ export const XuatKho: React.FC = () => {
 
   const toggleSelect = (id: string) => { const n = new Set(selectedIds); n.has(id) ? n.delete(id) : n.add(id); setSelectedIds(n); setIsAllSelected(n.size === filteredList.length); };
   const toggleSelectAll = () => { if (isAllSelected) setSelectedIds(new Set()); else setSelectedIds(new Set(filteredList.map(e => e.id))); setIsAllSelected(!isAllSelected); };
+
+  const deletableSelectedCount = exportsList.filter(
+    (exp) => selectedIds.has(exp.id) && exp.actionState === 'draft'
+  ).length;
+
+  const handleDeleteSelected = () => {
+    const draftIds = exportsList
+      .filter((exp) => selectedIds.has(exp.id) && exp.actionState === 'draft')
+      .map((exp) => exp.id);
+    if (draftIds.length === 0) {
+      toast.warning('Chỉ có thể xóa phiếu nháp/chưa ghi sổ.');
+      return;
+    }
+    setSelectedIds(new Set(draftIds));
+    setDeleteDialogOpen(true);
+  };
   
   const confirmDelete = async () => {
     setIsDeleting(true);
@@ -456,6 +475,7 @@ export const XuatKho: React.FC = () => {
       case 'transferred': return <Badge variant="outline" className="bg-indigo-100 text-indigo-800 border-indigo-300 flex items-center gap-1"><Truck className="w-3 h-3" /> Đã xuất</Badge>;
       case 'received': return <Badge variant="outline" className="bg-green-100 text-green-800 border-green-300 flex items-center gap-1"><UserCheckIcon className="w-3 h-3" /> Đã nhận</Badge>;
       case 'rejected': return <Badge variant="outline" className="bg-red-100 text-red-800 border-red-300 flex items-center gap-1"><XCircle className="w-3 h-3" /> Từ chối</Badge>;
+      case 'cancelled': return <Badge variant="outline" className="bg-gray-100 text-gray-700 border-gray-300">Đã hủy</Badge>;
       default: return <Badge variant="outline" className="bg-gray-100 text-gray-800">Không xác định</Badge>;
     }
   };
@@ -603,7 +623,7 @@ export const XuatKho: React.FC = () => {
           {canApproveWms && hasApprovedItems && <Button variant="outline" onClick={() => setTransferDialogOpen(true)} className="border-blue-500 text-blue-600 hover:bg-blue-50"><Truck className="w-4 h-4 mr-2" /> Xác nhận xuất ({selectedIds.size})</Button>}
           {hasTransferableItems && <Button variant="outline" onClick={() => setReceiveDialogOpen(true)} className="border-green-500 text-green-600 hover:bg-green-50"><UserCheckIcon className="w-4 h-4 mr-2" /> Đã nhận ({selectedIds.size})</Button>}
           {canApproveWms && <Button variant="outline" onClick={() => { setRejectReason(''); setRejectDialogOpen(true); }} disabled={selectedIds.size === 0} className="border-red-500 text-red-600 hover:bg-red-50"><XCircle className="w-4 h-4 mr-2" /> Từ chối ({selectedIds.size})</Button>}
-          {canDelete && <Button variant="destructive" onClick={() => setDeleteDialogOpen(true)} disabled={selectedIds.size === 0} className="bg-red-600 hover:bg-red-700"><Trash2 className="w-4 h-4 mr-2" /> Xóa ({selectedIds.size})</Button>}
+          {canDelete && <Button variant="destructive" onClick={handleDeleteSelected} disabled={deletableSelectedCount === 0} className="bg-red-600 hover:bg-red-700"><Trash2 className="w-4 h-4 mr-2" /> Xóa nháp ({deletableSelectedCount})</Button>}
         </div>
       </div>
 
@@ -650,11 +670,19 @@ export const XuatKho: React.FC = () => {
                   <td className="px-6 py-4 text-center">{getStatusBadge(exp.status)}</td>
                   <td className="px-6 py-4 text-center">
                     <div className="flex items-center justify-center gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => { setEditFormData({...exp}); setEditOpen(true); }} disabled={!canEditData || exp.status !== 'pending'} className="text-blue-600"><Edit className="w-4 h-4" /></Button>
+                      <Button variant="ghost" size="sm" onClick={() => { setEditFormData({...exp}); setEditOpen(true); }} disabled={!canEditData || exp.actionState !== 'draft'} className="text-blue-600"><Edit className="w-4 h-4" /></Button>
                       {canApprove(exp) && <Button size="sm" variant="outline" className="text-green-600 border-green-300" onClick={() => updateExportStatus(exp.id, 'approved')}><CheckCircle className="w-3 h-3 mr-1" /> Duyệt</Button>}
                       {canConfirmTransfer(exp) && <Button size="sm" variant="outline" className="text-blue-600 border-blue-300" onClick={() => updateExportStatus(exp.id, 'transferred')}><Truck className="w-3 h-3 mr-1" /> Xác nhận xuất</Button>}
                       {canReject(exp) && <Button size="sm" variant="outline" className="text-red-600 border-red-300" onClick={() => { const r = prompt('Lý do từ chối:'); if(r) updateExportStatus(exp.id, 'rejected', r); }}><XCircle className="w-3 h-3 mr-1" /> Từ chối</Button>}
                       {canConfirmReceive(exp) && <Button size="sm" variant="outline" className="text-green-600 border-green-300" onClick={() => updateExportStatus(exp.id, 'received')}><UserCheckIcon className="w-3 h-3 mr-1" /> Đã nhận</Button>}
+                      <StockDocumentActions
+                        documentId={exp.id}
+                        referenceNumber={exp.soPhieu}
+                        actionState={exp.actionState}
+                        canDelete={canDelete}
+                        onChanged={() => void loadExports()}
+                        showCancelledBadge={false}
+                      />
                     </div>
                   </td>
                   <td className="px-6 py-4 text-center"><Button variant="ghost" size="sm" onClick={() => { setSelectedExport(exp); setViewOpen(true); }}><Eye className="w-4 h-4" /></Button></td>

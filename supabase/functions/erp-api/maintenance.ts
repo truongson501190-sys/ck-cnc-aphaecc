@@ -17,6 +17,6 @@ export function shouldBlockForMaintenance(
   const segments = pathname.replace(/\/+$/, "").split("/").filter(Boolean);
   if (segments[0] !== "api") return false;
 
-  return ["stock-movements", "stock-documents"].includes(segments[1]) ||
+  return ["stock-movements", "stock-documents", "cancel-document"].includes(segments[1]) ||
     (segments[1] === "inventory-count" && segments[2] === "sessions");
 }

@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { WarehouseImport } from '@/modules/warehouse/components/WarehouseImport';
 import { toast } from 'sonner';
-import { listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument } from '@/api/stockDocument';
+import { getStockDocumentActionState, listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, type StockDocumentActionState } from '@/api/stockDocument';
 import type { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventory';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { exportToExcel } from '@/utils/exportToExcel';
+import { StockDocumentActions } from '@/modules/warehouse/components/StockDocumentActions';
 
 // ============================================================
 // INTERFACE
@@ -31,6 +32,7 @@ interface ImportRecord {
   ghiChu?: string;
   tongTien: number;
   workflow_status: string;
+  actionState: StockDocumentActionState;
   items: Array<{
     tenChungLoai: string;
     soLuong: number;
@@ -143,6 +145,7 @@ export const NhapKho: React.FC = () => {
           ghiChu: doc.notes || '',
           tongTien: doc.total_value || 0,
           workflow_status: doc.workflow_status || 'pending',
+          actionState: getStockDocumentActionState(doc),
           createdAt: doc.created_at,
           items: lines.map((l) => ({
             tenChungLoai: l.product_id,
@@ -187,6 +190,9 @@ export const NhapKho: React.FC = () => {
     (currentPage - 1) * PAGE_SIZE,
     currentPage * PAGE_SIZE
   );
+  const deletableSelectedCount = imports.filter(
+    (imp) => selectedIds.has(imp.id) && imp.actionState === 'draft'
+  ).length;
 
   useEffect(() => {
     setCurrentPage(1);
@@ -503,10 +509,14 @@ export const NhapKho: React.FC = () => {
 
   // ===== DELETE HANDLERS =====
   const handleDeleteSelected = () => {
-    if (selectedIds.size === 0) {
-      toast.warning('Vui lòng chọn ít nhất một phiếu để xóa');
+    const draftIds = imports
+      .filter((imp) => selectedIds.has(imp.id) && imp.actionState === 'draft')
+      .map((imp) => imp.id);
+    if (draftIds.length === 0) {
+      toast.warning('Chỉ có thể xóa phiếu nháp/chưa ghi sổ.');
       return;
     }
+    setSelectedIds(new Set(draftIds));
     setDeleteDialogOpen(true);
   };
 
@@ -844,11 +854,11 @@ export const NhapKho: React.FC = () => {
             <Button
               variant="destructive"
               onClick={handleDeleteSelected}
-              disabled={selectedIds.size === 0}
+              disabled={deletableSelectedCount === 0}
               className="bg-red-600 hover:bg-red-700"
             >
               <Trash2 className="w-4 h-4 mr-2" />
-              Xóa ({selectedIds.size})
+              Xóa nháp ({deletableSelectedCount})
             </Button>
           )}
         </div>
@@ -973,7 +983,7 @@ export const NhapKho: React.FC = () => {
                           size="sm"
                           onClick={() => handleEdit(imp)}
                           className="text-blue-600 hover:text-blue-800"
-                          disabled={!canEditData}
+                          disabled={!canEditData || imp.actionState !== 'draft'}
                           title="Chỉnh sửa metadata phiếu nhập"
                         >
                           <Edit className="w-4 h-4" />
@@ -989,6 +999,13 @@ export const NhapKho: React.FC = () => {
                         >
                           <Eye className="w-4 h-4" />
                         </Button>
+                        <StockDocumentActions
+                          documentId={imp.id}
+                          referenceNumber={imp.soPhieu}
+                          actionState={imp.actionState}
+                          canDelete={canDelete}
+                          onChanged={() => void loadImports()}
+                        />
                       </div>
                     </td>
                   </tr>

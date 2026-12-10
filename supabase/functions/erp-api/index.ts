@@ -89,6 +89,7 @@ async function supabaseRequest(
     prefer?: string;
     headers?: Record<string, string>;
     includeCount?: boolean;
+    mapError?: (status: number, responseText: string) => ApiError | null;
   } = {},
 ): Promise<unknown> {
   const url = new URL(`${supabaseUrl.replace(/\/+$/, "")}/rest/v1/${resource}`);
@@ -119,6 +120,8 @@ async function supabaseRequest(
       resource,
       status: response.status,
     });
+    const mappedError = options.mapError?.(response.status, text);
+    if (mappedError) throw mappedError;
     if (response.status === 404) throw new ApiError(404, "Record not found");
     if (response.status === 400 || response.status === 409) {
       throw new ApiError(409, "Request conflicts with the current database state");
@@ -687,6 +690,52 @@ async function routeRequest(
       throw new ApiError(502, "Invalid stock movement response");
     }
     return jsonResponse(request, result);
+  }
+
+  if (
+    segments.length === 2 &&
+    segments[0] === "api" &&
+    segments[1] === "cancel-document" &&
+    method === "POST"
+  ) {
+    const body = requireRecord(await readJson(request));
+    const documentId = asString(body.documentId, "documentId", 36);
+    const reason = asString(body.reason, "reason", 1000);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
+      throw new ApiError(422, "Invalid documentId");
+    }
+
+    const rows = await supabaseRequest("GET", "stock_documents", {
+      params: {
+        select: "document_type",
+        id: `eq.${documentId}`,
+        limit: "1",
+      },
+    });
+    if (!Array.isArray(rows) || !rows[0] || !isRecord(rows[0])) {
+      throw new ApiError(404, "Stock document not found");
+    }
+
+    const documentType = String(rows[0].document_type ?? "");
+    const module = documentModules[documentType];
+    if (!module) throw new ApiError(422, "Unsupported stock document type");
+    await requirePermission(user, module, "can_delete");
+
+    await supabaseRequest("POST", "rpc/cancel_stock_document", {
+      payload: {
+        p_document_id: documentId,
+        p_reason: reason,
+      },
+      headers: {
+        ...deviceAuditHeaders(request),
+        "x-client-msnv": user.msnv,
+      },
+      mapError: (_status, responseText) =>
+        /insufficient stock/i.test(responseText)
+          ? new ApiError(409, "Không thể hủy vì tồn kho hiện tại không đủ.")
+          : null,
+    });
+    return jsonResponse(request, { cancelled: true });
   }
 
   if (segments[0] === "api" && segments[1] === "stock-documents") {

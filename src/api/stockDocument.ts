@@ -10,7 +10,9 @@ export type StockDocumentType =
 
 export type WorkflowStatus =
   | 'draft' | 'pending' | 'approved' | 'transferred'
-  | 'received' | 'rejected' | 'posted';
+  | 'received' | 'rejected' | 'posted' | 'cancelled';
+
+export type StockDocumentActionState = 'draft' | 'posted' | 'cancelled' | null;
 
 export interface StockDocumentLineInput {
   lineNo: number;
@@ -55,6 +57,8 @@ export interface StockDocumentRow {
   created_at: string;
   posted_at: string | null;
   workflow_status: WorkflowStatus | null;
+  cancelled_at?: string | null;
+  cancellation_reason?: string | null;
   approved_by: string | null;
   approved_at: string | null;
   transferred_by: string | null;
@@ -97,6 +101,32 @@ export interface ListDocumentsFilter {
 export interface ListDocumentsPage {
   data: StockDocumentRow[];
   count: number;
+}
+
+export function getStockDocumentActionState(
+  document: Pick<StockDocumentRow, 'status' | 'workflow_status' | 'posted_at'>
+): StockDocumentActionState {
+  const status = document.status.toLowerCase();
+  const workflowStatus = document.workflow_status?.toLowerCase() ?? status;
+
+  if (status === 'cancelled' || workflowStatus === 'cancelled') return 'cancelled';
+  if (
+    status === 'posted' ||
+    Boolean(document.posted_at) ||
+    ['posted', 'transferred', 'received'].includes(workflowStatus)
+  ) {
+    return 'posted';
+  }
+  if (
+    !document.posted_at &&
+    (
+      ['draft', 'pending'].includes(status) ||
+      ['draft', 'pending'].includes(workflowStatus)
+    )
+  ) {
+    return 'draft';
+  }
+  return null;
 }
 
 // ============================================================================
@@ -161,6 +191,27 @@ export async function updateWorkflowStatus(
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Cập nhật trạng thái phiếu thất bại.' };
+  }
+}
+
+export async function cancelDocument(
+  documentId: string,
+  reason: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!reason.trim()) return { ok: false, error: 'Vui lòng nhập lý do hủy phiếu.' };
+
+  try {
+    await requestBackend('/api/cancel-document', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ documentId, reason: reason.trim() }),
+    });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Hủy phiếu kho thất bại.',
+    };
   }
 }
 
