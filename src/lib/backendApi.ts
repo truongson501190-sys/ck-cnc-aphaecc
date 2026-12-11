@@ -1,5 +1,29 @@
 import { supabase, supabaseAnonKey, supabaseUrl } from '@/lib/supabase';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function formatPostgrestError(errorText: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(errorText);
+  } catch {
+    return errorText;
+  }
+
+  if (!isRecord(parsed)) return errorText;
+  const message = typeof parsed.message === 'string' ? parsed.message : '';
+  if (/insufficient stock/i.test(message)) return 'Không đủ tồn kho để hủy phiếu.';
+  if (/stock document not found/i.test(message)) return 'Không tìm thấy phiếu kho.';
+
+  const parts: string[] = [];
+  if (typeof parsed.code === 'string') parts.push(parsed.code);
+  if (message) parts.push(message);
+  if (typeof parsed.hint === 'string' && parsed.hint) parts.push(parsed.hint);
+  return parts.length ? parts.join(' — ') : errorText;
+}
+
 export async function requestBackend(path: string, init: RequestInit = {}): Promise<Response> {
   if (!supabase || !supabaseUrl || !supabaseAnonKey) {
     throw new Error('Supabase is not configured for backend APIs.');
@@ -26,13 +50,15 @@ export async function requestBackend(path: string, init: RequestInit = {}): Prom
   let message = `Backend request failed (${response.status})`;
   try {
     const parsed: unknown = JSON.parse(body);
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      'detail' in parsed &&
-      typeof parsed.detail === 'string'
-    ) {
-      message = parsed.detail;
+    if (isRecord(parsed)) {
+      if (
+        parsed.detail === 'PostgREST Error' &&
+        typeof parsed.postgrest_error === 'string'
+      ) {
+        message = formatPostgrestError(parsed.postgrest_error);
+      } else if (typeof parsed.detail === 'string') {
+        message = parsed.detail;
+      }
     }
   } catch {
     if (body) message = body;

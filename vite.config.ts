@@ -1,5 +1,5 @@
 import { defineConfig, loadEnv } from "vite";
-import react from "@vitejs/plugin-react-swc";
+import react from "@vitejs/plugin-react";
 import { visualizer } from "rollup-plugin-visualizer";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
@@ -35,7 +35,7 @@ export default defineConfig(({ mode }) => {
       manifest: {
         name: 'ERP/WMS CK-CNC',
         short_name: 'ERP/WMS',
-        description: 'Hệ thống quản lý sản xuất và kho bãi toàn diện',
+        description: 'Hệ thống quản lý sản xuất và kho toàn diện',
         theme_color: '#3b82f6',
         background_color: '#ffffff',
         display: 'standalone',
@@ -248,25 +248,15 @@ export default defineConfig(({ mode }) => {
   },
   
   optimizeDeps: {
+    noDiscovery: true,
+    holdUntilCrawlEnd: false,
     include: [
       'react',
       'react-dom',
-      'react-router-dom',
       '@tanstack/react-query',
-      'axios',
-      'zustand',
       'lucide-react',
-      'date-fns',
-      'i18next',
-      'react-i18next',
-      // ✅ Thêm pdfjs-dist
-      'pdfjs-dist',
+      'react-router-dom > react-router > cookie',
     ],
-    exclude: [],
-    // ✅ Thêm esbuild options cho pdfjs-dist
-    esbuildOptions: {
-      target: 'es2020',
-    },
   },
   
   esbuild: {

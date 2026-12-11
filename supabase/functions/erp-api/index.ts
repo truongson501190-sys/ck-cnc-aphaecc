@@ -1,5 +1,8 @@
 import bcrypt from "npm:bcryptjs@2.4.3";
-import { getSupabaseKey } from "../_shared/supabaseKeys.ts";
+import {
+  getServiceRoleKey,
+  getSupabaseKey,
+} from "../_shared/supabaseKeys.ts";
 import {
   isMaintenanceMode,
   shouldBlockForMaintenance,
@@ -36,12 +39,18 @@ class ApiError extends Error {
   }
 }
 
+class PostgrestApiError extends ApiError {
+  constructor(
+    status: number,
+    readonly responseText: string,
+  ) {
+    super(status, status === 404 ? "Record not found" : "Supabase data service failed");
+  }
+}
+
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const anonKey = getSupabaseKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
-const serviceRoleKey = getSupabaseKey(
-  "SUPABASE_SECRET_KEYS",
-  "SUPABASE_SERVICE_ROLE_KEY",
-);
+const serviceRoleKey = getServiceRoleKey();
 const maintenanceMode = isMaintenanceMode(Deno.env.get("MAINTENANCE_MODE"));
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
@@ -89,6 +98,7 @@ async function supabaseRequest(
     prefer?: string;
     headers?: Record<string, string>;
     includeCount?: boolean;
+    includeResponseBody?: boolean;
     mapError?: (status: number, responseText: string) => ApiError | null;
   } = {},
 ): Promise<unknown> {
@@ -115,13 +125,17 @@ async function supabaseRequest(
   });
   const text = await response.text();
   if (!response.ok) {
-    console.error("Supabase REST request failed", {
+    console.error("POSTGREST ERROR:", {
       method,
       resource,
       status: response.status,
+      body: text,
     });
     const mappedError = options.mapError?.(response.status, text);
     if (mappedError) throw mappedError;
+    if (options.includeResponseBody) {
+      throw new PostgrestApiError(response.status, text);
+    }
     if (response.status === 404) throw new ApiError(404, "Record not found");
     if (response.status === 400 || response.status === 409) {
       throw new ApiError(409, "Request conflicts with the current database state");
@@ -685,6 +699,15 @@ async function routeRequest(
     const result = await supabaseRequest("POST", `rpc/${functionName}`, {
       payload: params,
       headers: deviceAuditHeaders(request),
+      mapError: (_status, responseText) =>
+        /insufficient stock/i.test(responseText)
+          ? new ApiError(
+            409,
+            kind === "TRANSFER"
+              ? "Không đủ tồn kho tại kho xuất để chuyển hàng."
+              : "Không đủ tồn kho tại kho được chọn để ghi sổ.",
+          )
+          : null,
     });
     if (!isRecord(result) || !Array.isArray(result.ledger_entry_ids)) {
       throw new ApiError(502, "Invalid stock movement response");
@@ -711,6 +734,7 @@ async function routeRequest(
         id: `eq.${documentId}`,
         limit: "1",
       },
+      includeResponseBody: true,
     });
     if (!Array.isArray(rows) || !rows[0] || !isRecord(rows[0])) {
       throw new ApiError(404, "Stock document not found");
@@ -726,6 +750,7 @@ async function routeRequest(
         p_document_id: documentId,
         p_reason: reason,
       },
+      includeResponseBody: true,
       headers: {
         ...deviceAuditHeaders(request),
         "x-client-msnv": user.msnv,
@@ -785,8 +810,35 @@ async function routeRequest(
       const warehouseId = path.searchParams.get("warehouseId");
       const fromDate = path.searchParams.get("fromDate");
       const toDate = path.searchParams.get("toDate");
+      const isValidDateFilter = (value: string) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const parsedDate = new Date(`${value}T00:00:00.000Z`);
+        return !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
+      };
+      if ((fromDate && !isValidDateFilter(fromDate)) || (toDate && !isValidDateFilter(toDate))) {
+        throw new ApiError(400, "Invalid date filter; expected YYYY-MM-DD");
+      }
+      const search = (path.searchParams.get("search") ?? "")
+        .slice(0, 100)
+        .replace(/[^\p{L}\p{N} .-]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
       if (workflowStatus) params.workflow_status = `eq.${workflowStatus}`;
       if (warehouseId) params.warehouse_id = `eq.${warehouseId}`;
+      if (search) {
+        const searchPattern = `*${search}*`;
+        params.or = [
+          "reference_number",
+          "project_id",
+          "warehouse_id",
+          "from_warehouse_id",
+          "to_warehouse_id",
+          "created_by",
+          "supplier",
+          "notes",
+        ].map((column) => `${column}.ilike.${searchPattern}`).join(",");
+        params.or = `(${params.or})`;
+      }
       if (fromDate && toDate) {
         params.and = `(transaction_date.gte.${fromDate},transaction_date.lte.${toDate})`;
       } else if (fromDate) {
@@ -1135,38 +1187,47 @@ async function routeRequest(
   throw new ApiError(404, "Route not found");
 }
 
-Deno.serve(async (request: Request): Promise<Response> => {
-  if (request.method === "OPTIONS") return jsonResponse(request, {});
-  const origin = request.headers.get("origin");
+Deno.serve(async (req: Request): Promise<Response> => {
+  console.log("🚨 HÀM ĐÃ ĐƯỢC GỌI:", req.method, req.url);
+  if (req.method === "OPTIONS") return jsonResponse(req, {});
+  const origin = req.headers.get("origin");
   if (origin && !allowedOrigins.includes(origin)) {
-    return jsonResponse(request, { error: "Origin is not allowed" }, 403);
+    return jsonResponse(req, { error: "Origin is not allowed" }, 403);
   }
 
+  let authenticatedUser: AuthenticatedEmployee | null = null;
   try {
     requireConfig();
-    const requestUrl = new URL(request.url);
+    const requestUrl = new URL(req.url);
     const targetPath = requestUrl.searchParams.get("path");
     if (!targetPath) throw new ApiError(400, "Missing API path");
     const targetUrl = new URL(targetPath, "https://api.invalid");
     if (targetUrl.origin !== "https://api.invalid") {
       throw new ApiError(400, "Invalid API path");
     }
-    if (shouldBlockForMaintenance(maintenanceMode, request.method, targetUrl.pathname)) {
+    if (shouldBlockForMaintenance(maintenanceMode, req.method, targetUrl.pathname)) {
       throw new ApiError(503, "Warehouse operations are temporarily unavailable for maintenance");
     }
-    const user = await getCurrentEmployee(request);
-    if (request.method === "DELETE" && user.msnv !== "1118") {
+    const user = await getCurrentEmployee(req);
+    authenticatedUser = user;
+    if (req.method === "DELETE" && user.msnv !== "1118") {
       throw new ApiError(403, "Only employee 1118 may delete records");
     }
-    return await routeRequest(request, user, targetUrl);
+    return await routeRequest(req, user, targetUrl);
   } catch (error) {
+    if (error instanceof PostgrestApiError && authenticatedUser?.msnv === "1118") {
+      return jsonResponse(req, {
+        detail: "PostgREST Error",
+        postgrest_error: error.responseText,
+      }, error.status);
+    }
     if (error instanceof ApiError) {
-      return jsonResponse(request, { detail: error.message }, error.status);
+      return jsonResponse(req, { detail: error.message }, error.status);
     }
     console.error(
       "ERP API request failed:",
       error instanceof Error ? error.message : "unknown error",
     );
-    return jsonResponse(request, { detail: "ERP API request failed" }, 500);
+    return jsonResponse(req, { detail: "ERP API request failed" }, 500);
   }
 });

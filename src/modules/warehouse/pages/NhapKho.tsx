@@ -1,23 +1,23 @@
 // src/modules/warehouse/pages/NhapKho.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { WarehouseImport } from '@/modules/warehouse/components/WarehouseImport';
 import { toast } from 'sonner';
-import { getStockDocumentActionState, listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, type StockDocumentActionState } from '@/api/stockDocument';
+import { getStockDocumentActionState, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, type StockDocumentActionState } from '@/api/stockDocument';
 import type { WarehouseTransaction, WarehouseTransactionItem } from '@/types/inventory';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import HomeButton from '@/components/HomeButton';
 import DialogHomeButton from '@/components/DialogHomeButton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Plus, Eye, Download, Upload, X, Trash2, CheckSquare, Square, FileSpreadsheet, Edit, Save } from 'lucide-react';
+import { Plus, Eye, Download, X, Trash2, CheckSquare, Square, FileSpreadsheet, Edit, Save } from 'lucide-react';
 import { usePermission } from '@/hooks/usePermission';
-import * as XLSX from 'xlsx';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { exportToExcel } from '@/utils/exportToExcel';
 import { StockDocumentActions } from '@/modules/warehouse/components/StockDocumentActions';
+import { ExcelImportDialog, type ExcelImportRow } from '@/modules/warehouse/components/ExcelImportDialog';
 
 // ============================================================
 // INTERFACE
@@ -46,34 +46,7 @@ interface ImportRecord {
 // ============================================================
 // CONSTANTS
 // ============================================================
-const PAGE_SIZE = 10;
-
-const EXCEL_COLUMN_MAP: { [key: string]: string } = {
-  'Ngày': 'ngayNhap',
-  'Ngay': 'ngayNhap',
-  'Chung Loại': 'tenChungLoai',
-  'ChungLoai': 'tenChungLoai',
-  'So Luong': 'soLuong',
-  'SoLuong': 'soLuong',
-  'Số Lượng': 'soLuong',
-  'Don vi': 'donVi',
-  'Donvi': 'donVi',
-  'Đơn vị': 'donVi',
-  'Don gia': 'donGia',
-  'Dongia': 'donGia',
-  'Đơn giá': 'donGia',
-  'Thanh Tien': 'thanhTien',
-  'ThanhTien': 'thanhTien',
-  'Thành tiền': 'thanhTien',
-  'Xuất Kho': 'xuatKho',
-  'XuatKho': 'xuatKho',
-  'Nhà cung cấp': 'nhaCungCap',
-  'NhaCungCap': 'nhaCungCap',
-  'Ghi chú': 'ghiChu',
-  'Ghichu': 'ghiChu',
-};
-
-const REQUIRED_COLUMNS = ['Ngày', 'Chung Loại', 'So Luong', 'Don vi', 'Don gia'];
+const PAGE_SIZE = 20;
 
 const DEFAULT_IMPORT_VALUES = {
   khoNhap: 'Kho Tổng',
@@ -95,10 +68,10 @@ export const NhapKho: React.FC = () => {
   // ===== STATE =====
   const [open, setOpen] = useState(false);
   const [imports, setImports] = useState<ImportRecord[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
   const [selectedImport, setSelectedImport] = useState<ImportRecord | null>(null);
-  const [importExcelOpen, setImportExcelOpen] = useState(false);
-  const [excelData, setExcelData] = useState<any[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
 
   // Selection state
@@ -112,6 +85,7 @@ export const NhapKho: React.FC = () => {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const loadRequestId = useRef(0);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
@@ -121,18 +95,29 @@ export const NhapKho: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
 
   // ===== LOAD DATA (từ DB) =====
-  const loadImports = async () => {
+  const loadImports = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
+    setIsLoading(true);
     try {
-      const result = await listDocuments({ documentType: 'IN' });
+      const result = await listDocumentsPage({
+        documentType: 'IN',
+        search: searchTerm || undefined,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+      }, (currentPage - 1) * PAGE_SIZE, PAGE_SIZE);
+      if (requestId !== loadRequestId.current) return;
       if (!result.ok) {
         toast.error(`Lỗi tải dữ liệu: ${result.error}`);
+        setImports([]);
+        setTotalCount(0);
+        setCurrentPage(1);
         return;
       }
 
       // Fetch kèm lines cho từng document (Supabase nested hoặc query riêng)
       const records: ImportRecord[] = [];
 
-      for (const doc of result.data) {
+      for (const doc of result.data.data) {
         const lines = doc.lines ?? [];
 
         records.push({
@@ -158,45 +143,35 @@ export const NhapKho: React.FC = () => {
       }
 
       setImports(records);
+      setTotalCount(result.data.count);
+      setCurrentPage((page) => Math.min(page, Math.max(1, Math.ceil(result.data.count / PAGE_SIZE))));
       setSelectedIds(new Set());
       setIsAllSelected(false);
     } catch (error) {
+      if (requestId !== loadRequestId.current) return;
       console.error('Error loading imports:', error);
+      setImports([]);
+      setTotalCount(0);
+      setCurrentPage(1);
       toast.error('Lỗi tải dữ liệu');
+    } finally {
+      if (requestId === loadRequestId.current) setIsLoading(false);
     }
-  };
+  }, [currentPage, fromDate, searchTerm, toDate]);
 
   useEffect(() => {
     void loadImports();
-  }, []);
+    return () => {
+      loadRequestId.current++;
+    };
+  }, [loadImports]);
 
   // ===== FILTER & PAGINATION =====
-  const filteredImports = imports.filter((imp) => {
-    const matchSearch = !searchTerm ||
-      imp.soPhieu.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      imp.khoNhap.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      imp.nguoiNhap.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (imp.nhaCungCap && imp.nhaCungCap.toLowerCase().includes(searchTerm.toLowerCase()));
-
-    const transactionDate = imp.ngayNhap.slice(0, 10);
-    const matchDate = (!fromDate || transactionDate >= fromDate)
-      && (!toDate || transactionDate <= toDate);
-
-    return matchSearch && matchDate;
-  });
-
-  const totalPages = Math.ceil(filteredImports.length / PAGE_SIZE);
-  const paginatedImports = filteredImports.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const paginatedImports = imports;
   const deletableSelectedCount = imports.filter(
     (imp) => selectedIds.has(imp.id) && imp.actionState === 'draft'
   ).length;
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, fromDate, toDate]);
 
   // ===== DATE PARSER =====
   const parseDate = (dateStr: string): string => {
@@ -332,105 +307,36 @@ export const NhapKho: React.FC = () => {
     document.title = originalTitle;
   };
 
-  // ===== EXCEL IMPORT =====
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-        const jsonData = XLSX.utils.sheet_to_json(firstSheet);
-
-        if (jsonData.length === 0) {
-          toast.error('File Excel không có dữ liệu');
-          return;
-        }
-
-        const columns = Object.keys(jsonData[0] || {});
-        const missingFields = REQUIRED_COLUMNS.filter(field => !columns.includes(field));
-
-        if (missingFields.length > 0) {
-          toast.error(`Thiếu các cột bắt buộc: ${missingFields.join(', ')}`);
-          toast.info(`Các cột hiện có: ${columns.join(', ')}`);
-          return;
-        }
-
-        const mappedData = jsonData.map((row: any, index: number) => {
-          const mappedRow: any = {};
-          Object.keys(row).forEach(key => {
-            const mappedKey = EXCEL_COLUMN_MAP[key] || key;
-            mappedRow[mappedKey] = row[key];
-          });
-
-          mappedRow.soLuong = Number(mappedRow.soLuong) || 0;
-          mappedRow.donGia = Number(String(mappedRow.donGia).replace(/,/g, '')) || 0;
-          mappedRow.thanhTien = Number(String(mappedRow.thanhTien).replace(/,/g, '')) || 0;
-
-          if (!mappedRow.thanhTien || mappedRow.thanhTien === 0) {
-            mappedRow.thanhTien = mappedRow.soLuong * mappedRow.donGia;
-          }
-
-          if (mappedRow.soLuong <= 0) {
-            toast.warning(`Dòng ${index + 1}: Số lượng phải lớn hơn 0`);
-            return null;
-          }
-          if (mappedRow.donGia <= 0) {
-            toast.warning(`Dòng ${index + 1}: Đơn giá phải lớn hơn 0`);
-            return null;
-          }
-
-          mappedRow.soPhieu = `PN${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-          mappedRow.khoNhap = mappedRow.khoNhap || DEFAULT_IMPORT_VALUES.khoNhap;
-          mappedRow.nguoiNhap = mappedRow.nguoiNhap || DEFAULT_IMPORT_VALUES.nguoiNhap;
-          mappedRow.nhaCungCap = mappedRow.nhaCungCap || DEFAULT_IMPORT_VALUES.nhaCungCap;
-          mappedRow.ghiChu = mappedRow.ghiChu || DEFAULT_IMPORT_VALUES.ghiChu;
-
-          return mappedRow;
-        }).filter(row => row !== null);
-
-        if (mappedData.length === 0) {
-          toast.error('Không có dữ liệu hợp lệ để import');
-          return;
-        }
-
-        setExcelData(mappedData);
-        toast.success(`Đã đọc thành công ${mappedData.length} dòng dữ liệu`);
-      } catch (error) {
-        console.error('Error reading Excel file:', error);
-        toast.error('Lỗi đọc file Excel: ' + (error as Error).message);
-      }
-    };
-    reader.readAsArrayBuffer(file);
-    event.target.value = '';
-  };
-
-  const handleImportExcel = async () => {
-    if (excelData.length === 0) {
-      toast.error('Không có dữ liệu để import');
-      return;
-    }
-
+  const handleImportExcel = async (rows: ExcelImportRow[]) => {
     setIsProcessing(true);
     try {
-      const groupedData = excelData.reduce((acc: any, row: any) => {
-        const key = row.ngayNhap || 'unknown_date';
-        if (!acc[key]) {
-          acc[key] = {
-            soPhieu: `NK${Date.now()}_${Object.keys(acc).length + 1}`,
-            ngayNhap: row.ngayNhap || new Date().toISOString().split('T')[0],
+      const groupedData = new Map<string, {
+        soPhieu: string;
+        ngayNhap: string;
+        khoNhap: string;
+        nguoiNhap: string;
+        nhaCungCap: string;
+        ghiChu: string;
+        items: WarehouseTransactionItem[];
+      }>();
+
+      for (const row of rows) {
+        const ngayNhap = row.ngayNhap || new Date().toISOString().split('T')[0];
+        let record = groupedData.get(ngayNhap);
+        if (!record) {
+          record = {
+            soPhieu: `NK${Date.now()}_${groupedData.size + 1}`,
+            ngayNhap,
             khoNhap: row.khoNhap || DEFAULT_IMPORT_VALUES.khoNhap,
             nguoiNhap: row.nguoiNhap || DEFAULT_IMPORT_VALUES.nguoiNhap,
             nhaCungCap: row.nhaCungCap || DEFAULT_IMPORT_VALUES.nhaCungCap,
             ghiChu: row.ghiChu || DEFAULT_IMPORT_VALUES.ghiChu,
-            items: [] as WarehouseTransactionItem[],
+            items: [],
           };
+          groupedData.set(ngayNhap, record);
         }
 
-        acc[key].items.push({
+        record.items.push({
           id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           category_id: row.tenChungLoai,
           itemId: row.tenChungLoai,
@@ -440,13 +346,11 @@ export const NhapKho: React.FC = () => {
           price: row.donGia,
           totalValue: row.thanhTien,
         });
-
-        return acc;
-      }, {});
-
-      const importRecords = Object.values(groupedData) as any[];
+      }
 
       let successCount = 0;
+      const importRecords = Array.from(groupedData.values());
+      const failedReferences: string[] = [];
       for (const record of importRecords) {
         try {
           const tx: Omit<WarehouseTransaction, 'id' | 'createdAt'> = {
@@ -466,20 +370,22 @@ export const NhapKho: React.FC = () => {
           successCount++;
         } catch (error) {
           console.error(`Error importing record ${record.soPhieu}:`, error);
-          toast.error(`Lỗi import phiếu ${record.soPhieu}`);
+          failedReferences.push(record.soPhieu);
         }
       }
 
       if (successCount > 0) {
         toast.success(`Import thành công ${successCount}/${importRecords.length} phiếu nhập`);
       }
+      if (failedReferences.length > 0) {
+        toast.error(`Không import được ${failedReferences.length} phiếu: ${failedReferences.join(', ')}`);
+      }
 
-      setExcelData([]);
-      setImportExcelOpen(false);
+      setCurrentPage(1);
       await loadImports();
     } catch (error) {
       console.error('Error importing Excel:', error);
-      toast.error('Lỗi import dữ liệu: ' + (error as Error).message);
+      toast.error(`Lỗi import dữ liệu: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
     } finally {
       setIsProcessing(false);
     }
@@ -559,7 +465,6 @@ export const NhapKho: React.FC = () => {
     setExportProgress({ completed: 0, total: 0 });
     let fetchFailed = false;
     try {
-      const search = searchTerm.trim().toLocaleLowerCase();
       const count = await exportToExcel({
         filename: `Danh_sach_phieu_nhap_${new Date().toISOString().slice(0, 10)}.xlsx`,
         sheetName: 'PhieuNhap',
@@ -569,16 +474,11 @@ export const NhapKho: React.FC = () => {
             documentType: 'IN',
             fromDate: fromDate || undefined,
             toDate: toDate || undefined,
+            search: searchTerm || undefined,
           }, offset, limit);
           if (!result.ok) throw new Error(result.error);
           return { rows: result.data.data, totalCount: result.data.count };
         },
-        filterRow: (doc) => !search || [
-          doc.reference_number,
-          doc.warehouse_id || '',
-          doc.created_by || '',
-          doc.supplier || '',
-        ].some(value => value.toLocaleLowerCase().includes(search)),
         mapRow: (doc) => ({
           'Mã phiếu': doc.reference_number,
           'Ngày nhập': doc.transaction_date,
@@ -616,6 +516,14 @@ export const NhapKho: React.FC = () => {
       </div>
       <div className="info">
         <p><strong>Số phiếu:</strong> {data.soPhieu}</p>
+        <p>
+          <strong>Trạng thái:</strong>{' '}
+          {data.actionState === 'cancelled' ? (
+            <span style={{ color: '#b91c1c', fontWeight: 600 }}>Đã hủy</span>
+          ) : (
+            data.workflow_status
+          )}
+        </p>
         <p><strong>Ngày nhập:</strong> {data.ngayNhap}</p>
         <p><strong>Kho nhập:</strong> {data.khoNhap}</p>
         <p><strong>Người nhập:</strong> {data.nguoiNhap}</p>
@@ -663,163 +571,16 @@ export const NhapKho: React.FC = () => {
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Nhập Kho</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Quản lý phiếu nhập kho | <strong>{imports.length}</strong> phiếu
+            Quản lý phiếu nhập kho |             <strong>{totalCount}</strong> phiếu
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <HomeButton />
-          {/* Import Excel */}
-          <Dialog open={importExcelOpen} onOpenChange={setImportExcelOpen}>
-            <DialogTrigger asChild>
-              <Button variant="outline" className="border-blue-500 text-blue-600 hover:bg-blue-50" disabled={!canAdd}>
-                <Upload className="w-4 h-4 mr-2" /> Import Excel
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-white p-6">
-              <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
-              <DialogHeader className="mb-4">
-                <DialogTitle className="text-xl">Import phiếu nhập từ Excel</DialogTitle>
-              </DialogHeader>
-
-              <div className="space-y-4">
-                <div className="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center hover:border-blue-400 transition-colors bg-gray-50">
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                    id="excel-upload"
-                  />
-                  <label htmlFor="excel-upload" className="cursor-pointer block">
-                    <Upload className="w-12 h-12 mx-auto text-gray-400" />
-                    <p className="mt-2 text-sm text-gray-600">
-                      Click để chọn file Excel hoặc kéo thả vào đây
-                    </p>
-                    <p className="text-xs text-gray-500 mt-1">
-                      Hỗ trợ định dạng .xlsx, .xls
-                    </p>
-                  </label>
-                </div>
-
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                  <h4 className="font-medium text-blue-900 mb-2">📋 Cấu trúc file Excel:</h4>
-                  <div className="text-sm text-blue-800 space-y-1">
-                    <p><span className="font-semibold">Cột bắt buộc:</span> Ngày, Chung Loại, So Luong, Don vi, Don gia</p>
-                    <p><span className="font-semibold">Cột tùy chọn:</span> Thanh Tien, Xuất Kho, Nhà cung cấp, Ghi chú</p>
-                    <p className="text-xs text-blue-600">* Nếu không có cột "Thanh Tien", hệ thống sẽ tự động tính = Số lượng × Đơn giá</p>
-                    <p className="text-xs text-blue-600">* Các mặt hàng cùng ngày nhập sẽ được nhóm thành 1 phiếu nhập</p>
-                  </div>
-                  <Button
-                    variant="link"
-                    className="text-blue-700 p-0 h-auto mt-2"
-                    onClick={() => {
-                      const sampleData = [
-                        {
-                          'Ngày': '22/01/2025',
-                          'Chung Loại': 'HK phay RPMT1204MOE-JS VP15TF',
-                          'So Luong': 50,
-                          'Don vi': 'Viên',
-                          'Don gia': 65000,
-                          'Thanh Tien': 3250000,
-                          'Xuất Kho': 'Tong',
-                          'Nhà cung cấp': 'Công ty ABC',
-                          'Ghi chú': 'Nhập lô hàng mới'
-                        },
-                        {
-                          'Ngày': '22/01/2025',
-                          'Chung Loại': 'HK tiện ren MMT16IR300 ISO SVP15TF',
-                          'So Luong': 30,
-                          'Don vi': 'Viên',
-                          'Don gia': 130000,
-                          'Thanh Tien': 3900000,
-                          'Xuất Kho': 'Tong',
-                          'Nhà cung cấp': 'Công ty ABC',
-                          'Ghi chú': 'Nhập lô hàng mới'
-                        }
-                      ];
-
-                      const ws = XLSX.utils.json_to_sheet(sampleData);
-                      const wb = XLSX.utils.book_new();
-                      XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
-                      XLSX.writeFile(wb, 'mau_phieu_nhap.xlsx');
-                    }}
-                  >
-                    📥 Tải file mẫu
-                  </Button>
-                </div>
-
-                {excelData.length > 0 && (
-                  <div className="bg-white border rounded-lg p-4">
-                    <div className="flex justify-between items-center mb-2">
-                      <span className="font-medium">📊 Dữ liệu đã đọc ({excelData.length} dòng)</span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setExcelData([])}
-                        className="text-red-500 hover:text-red-700"
-                      >
-                        <X className="w-4 h-4" /> Xóa
-                      </Button>
-                    </div>
-                    <div className="border rounded-lg overflow-hidden max-h-60 overflow-y-auto">
-                      <table className="min-w-full divide-y divide-gray-200 text-sm">
-                        <thead className="bg-gray-50 sticky top-0">
-                          <tr>
-                            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">STT</th>
-                            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Ngày</th>
-                            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Tên vật tư</th>
-                            <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">SL</th>
-                            <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase">Đơn vị</th>
-                            <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Đơn giá</th>
-                            <th className="px-3 py-2 text-right text-xs font-medium text-gray-500 uppercase">Thành tiền</th>
-                          </tr>
-                        </thead>
-                        <tbody className="bg-white divide-y divide-gray-200">
-                          {excelData.slice(0, 10).map((row, idx) => (
-                            <tr key={idx} className="hover:bg-gray-50">
-                              <td className="px-3 py-2 text-gray-900">{idx + 1}</td>
-                              <td className="px-3 py-2 text-gray-900">{row.ngayNhap}</td>
-                              <td className="px-3 py-2 text-gray-900">{row.tenChungLoai}</td>
-                              <td className="px-3 py-2 text-right text-gray-900">{row.soLuong}</td>
-                              <td className="px-3 py-2 text-gray-900">{row.donVi}</td>
-                              <td className="px-3 py-2 text-right text-gray-900">{row.donGia.toLocaleString('vi-VN')}</td>
-                              <td className="px-3 py-2 text-right text-gray-900">{row.thanhTien.toLocaleString('vi-VN')}</td>
-                            </tr>
-                          ))}
-                          {excelData.length > 10 && (
-                            <tr>
-                              <td colSpan={7} className="px-3 py-2 text-center text-gray-500">
-                                ... và {excelData.length - 10} dòng khác
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="mt-2 text-sm text-gray-600">
-                      Tổng cộng: {excelData.length} mặt hàng
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex justify-end gap-3 mt-4 pt-4 border-t">
-                  <Button variant="outline" onClick={() => {
-                    setImportExcelOpen(false);
-                    setExcelData([]);
-                  }}>
-                    Hủy
-                  </Button>
-                  <Button
-                    onClick={handleImportExcel}
-                    disabled={excelData.length === 0 || isProcessing}
-                    className="bg-green-600 hover:bg-green-700 text-white"
-                  >
-                    {isProcessing ? '⏳ Đang xử lý...' : '📤 Import dữ liệu'}
-                  </Button>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <ExcelImportDialog
+            documentType="IN"
+            disabled={!canAdd}
+            onImportSuccess={handleImportExcel}
+          />
 
           {/* Export Excel */}
           <Button
@@ -870,7 +631,10 @@ export const NhapKho: React.FC = () => {
           <Input
             placeholder="🔍 Tìm kiếm theo số phiếu, kho, người nhập..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setCurrentPage(1);
+              setSearchTerm(e.target.value);
+            }}
             className="w-full"
           />
         </div>
@@ -881,7 +645,10 @@ export const NhapKho: React.FC = () => {
             type="date"
             value={fromDate}
             max={toDate || undefined}
-            onChange={(e) => setFromDate(e.target.value)}
+            onChange={(e) => {
+              setCurrentPage(1);
+              setFromDate(e.target.value);
+            }}
             className="w-full"
           />
         </div>
@@ -892,7 +659,10 @@ export const NhapKho: React.FC = () => {
             type="date"
             value={toDate}
             min={fromDate || undefined}
-            onChange={(e) => setToDate(e.target.value)}
+            onChange={(e) => {
+              setCurrentPage(1);
+              setToDate(e.target.value);
+            }}
             className="w-full"
           />
         </div>
@@ -900,11 +670,12 @@ export const NhapKho: React.FC = () => {
           setSearchTerm('');
           setFromDate('');
           setToDate('');
+          setCurrentPage(1);
         }} className="text-gray-500">
           <X className="w-4 h-4 mr-1" /> Xóa lọc
         </Button>
         <Badge variant="secondary" className="ml-auto">
-          {filteredImports.length} phiếu
+          {totalCount} phiếu
         </Badge>
       </div>
 
@@ -940,10 +711,14 @@ export const NhapKho: React.FC = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {paginatedImports.length === 0 ? (
+              {isLoading ? (
+                <tr>
+                  <td colSpan={9} className="px-6 py-10 text-center text-gray-400">Đang tải phiếu nhập...</td>
+                </tr>
+              ) : paginatedImports.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-6 py-10 text-center text-gray-400">
-                    {imports.length === 0
+                    {totalCount === 0 && !searchTerm && !fromDate && !toDate
                       ? 'Chưa có phiếu nhập nào. Nhấn "Thêm phiếu nhập" để tạo mới hoặc "Import Excel" để nhập từ file.'
                       : 'Không tìm thấy phiếu nhập phù hợp với bộ lọc.'}
                   </td>
@@ -1016,16 +791,16 @@ export const NhapKho: React.FC = () => {
         </div>
 
         {/* PAGINATION */}
-        {filteredImports.length > 0 && (
+        {totalCount > 0 && (
           <div className="px-6 py-3 border-t flex flex-wrap items-center justify-between gap-2 bg-gray-50">
             <span className="text-sm text-gray-500">
-              Hiển thị {(currentPage - 1) * PAGE_SIZE + 1} - {Math.min(currentPage * PAGE_SIZE, filteredImports.length)} / {filteredImports.length} phiếu
+              Hiển thị {(currentPage - 1) * PAGE_SIZE + 1} - {Math.min(currentPage * PAGE_SIZE, totalCount)} / {totalCount} phiếu
             </span>
             <div className="flex gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                disabled={currentPage === 1}
+                disabled={currentPage === 1 || isLoading}
                 onClick={() => setCurrentPage(p => p - 1)}
               >
                 Trước
@@ -1036,7 +811,7 @@ export const NhapKho: React.FC = () => {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={currentPage === totalPages}
+                disabled={currentPage === totalPages || isLoading}
                 onClick={() => setCurrentPage(p => p + 1)}
               >
                 Sau

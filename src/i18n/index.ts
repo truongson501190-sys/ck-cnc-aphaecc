@@ -5,7 +5,7 @@ import LanguageDetector from 'i18next-browser-languagedetector';
 
 const vi = {
   translation: {
-    welcome: 'Chào mừng đến với ERP/WMS',
+    welcome: 'Chào mừng đến với ERP/WMS Xưởng CK-CNC',
     dashboard: 'Bảng điều khiển',
     warehouse: 'Kho bãi',
     manufacturing: 'Sản xuất',
@@ -29,7 +29,7 @@ const vi = {
 
 const en = {
   translation: {
-    welcome: 'Welcome to ERP/WMS',
+    welcome: 'Welcome to ERP/WMS Xưởng CK-CNC',
     dashboard: 'Dashboard',
     warehouse: 'Warehouse',
     manufacturing: 'Manufacturing',

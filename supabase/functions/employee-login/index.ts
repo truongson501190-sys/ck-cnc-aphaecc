@@ -1,6 +1,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import bcrypt from "npm:bcryptjs@2.4.3";
-import { getSupabaseKey } from "../_shared/supabaseKeys.ts";
+import {
+  getServiceRoleKey,
+  getSupabaseKey,
+} from "../_shared/supabaseKeys.ts";
 
 interface Employee {
   msnv: string;
@@ -16,10 +19,7 @@ interface Employee {
 }
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const serviceRoleKey = getSupabaseKey(
-  "SUPABASE_SECRET_KEYS",
-  "SUPABASE_SERVICE_ROLE_KEY",
-);
+const serviceRoleKey = getServiceRoleKey();
 const anonKey = getSupabaseKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
 const authSecret = Deno.env.get("EMPLOYEE_AUTH_SECRET") ?? "";
 const allowedOrigins = (

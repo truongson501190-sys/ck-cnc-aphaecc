@@ -1,5 +1,5 @@
-type SupabaseKeySetName = "SUPABASE_PUBLISHABLE_KEYS" | "SUPABASE_SECRET_KEYS";
-type LegacySupabaseKeyName = "SUPABASE_ANON_KEY" | "SUPABASE_SERVICE_ROLE_KEY";
+type SupabaseKeySetName = "SUPABASE_PUBLISHABLE_KEYS";
+type LegacySupabaseKeyName = "SUPABASE_ANON_KEY";
 
 export function getSupabaseKey(
   keySetName: SupabaseKeySetName,
@@ -19,4 +19,8 @@ export function getSupabaseKey(
   }
 
   return defaultKey;
+}
+
+export function getServiceRoleKey(): string {
+  return Deno.env.get("ERP_SERVICE_ROLE_KEY") ?? "";
 }

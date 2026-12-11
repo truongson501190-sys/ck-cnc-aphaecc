@@ -179,7 +179,7 @@ export default function BackupRestore() {
           <div>
             <h1 className="text-3xl font-semibold text-slate-900 dark:text-slate-100">Backup & Restore</h1>
             <p className="max-w-2xl text-sm text-slate-600 dark:text-slate-400">
-              Quản lý sao lưu dữ liệu ERP/WMS, tải backup xuống và khôi phục từ file JSON một cách an toàn.
+              Quản lý sao lưu dữ liệu ERP/WMS Xưởng CK-CNC, tải backup xuống và khôi phục từ file JSON một cách an toàn.
             </p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">

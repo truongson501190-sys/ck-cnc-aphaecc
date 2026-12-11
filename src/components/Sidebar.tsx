@@ -277,7 +277,7 @@ const SidebarHeader: React.FC<SidebarHeaderProps> = ({
             <h1 className="text-base font-bold bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
               Xưởng CK-CNC
             </h1>
-            <p className="text-[10px] text-gray-500 dark:text-gray-400">Quản lý sản xuất & kho bãi</p>
+            <p className="text-[10px] text-gray-500 dark:text-gray-400">Quản lý sản xuất & kho </p>
           </div>
         </div>
         

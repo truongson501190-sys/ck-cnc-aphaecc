@@ -1,23 +1,23 @@
 // src/modules/warehouse/pages/ChuyenKho.tsx
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { WarehouseTransfer } from '@/modules/warehouse/components/WarehouseTransfer';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import HomeButton from '@/components/HomeButton';
 import DialogHomeButton from '@/components/DialogHomeButton';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Plus, Eye, Download, Truck, UserCheck, Upload, X, Trash2, CheckSquare, Square, CheckCircle, Clock, UserCheck as UserCheckIcon, Edit, Save, XCircle, FileSpreadsheet } from 'lucide-react';
+import { Plus, Eye, Download, Truck, UserCheck, Trash2, CheckSquare, Square, CheckCircle, Clock, UserCheck as UserCheckIcon, Edit, Save, XCircle, FileSpreadsheet } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermission } from '@/hooks/usePermission';
-import * as XLSX from 'xlsx';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { getStockDocumentActionState, listDocuments, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus, type StockDocumentActionState } from '@/api/stockDocument';
+import { getStockDocumentActionState, listDocumentsPage, deleteDocument, createDocument, postDocument, updateDocument, updateWorkflowStatus, type StockDocumentActionState } from '@/api/stockDocument';
 import { WarehouseTransaction } from '@/types/inventory';
 import { exportToExcel } from '@/utils/exportToExcel';
 import { StockDocumentActions } from '@/modules/warehouse/components/StockDocumentActions';
+import { ExcelImportDialog, type ExcelImportRow } from '@/modules/warehouse/components/ExcelImportDialog';
 
 interface TransferRecord {
   id: string;
@@ -38,6 +38,8 @@ interface TransferRecord {
   createdAt: string;
 }
 
+const PAGE_SIZE = 20;
+
 export const ChuyenKho: React.FC = () => {
   const { user, getUserDisplayName } = useAuth();
   const { canEdit } = usePermission();
@@ -45,17 +47,16 @@ export const ChuyenKho: React.FC = () => {
   const canDelete = canEdit('chuyen_kho');
   const canEditData = canEdit('chuyen_kho');
   const canApproveWms = user?.role === 'admin'
-    || user?.msnv === '1118'
     || Boolean(user?.permissions.chuyen_kho?.approve);
   const actionUser = getUserDisplayName();
   
   const [open, setOpen] = useState(false);
   const [transfersList, setTransfersList] = useState<TransferRecord[]>([]);
+  const [totalCount, setTotalCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
   const [selectedTransfer, setSelectedTransfer] = useState<TransferRecord | null>(null);
   
-  const [importExcelOpen, setImportExcelOpen] = useState(false);
-  const [excelData, setExcelData] = useState<any[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -75,23 +76,34 @@ export const ChuyenKho: React.FC = () => {
   const [isReceiving, setIsReceiving] = useState(false);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [isRejecting, setIsRejecting] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const loadRequestId = useRef(0);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState({ completed: 0, total: 0 });
 
   // ===== LOAD DATA TỪ SUPABASE =====
-  const loadTransfers = async () => {
+  const loadTransfers = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
+    setIsLoading(true);
     try {
-      const result = await listDocuments({ documentType: 'TRANSFER' });
+      const result = await listDocumentsPage({
+        documentType: 'TRANSFER',
+        search: searchTerm || undefined,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+      }, (currentPage - 1) * PAGE_SIZE, PAGE_SIZE);
+      if (requestId !== loadRequestId.current) return;
       if (!result.ok) throw new Error(result.error);
 
       const records: TransferRecord[] = [];
 
-      for (const doc of result.data) {
+      for (const doc of result.data.data) {
         records.push({
           id: doc.id, soPhieu: doc.reference_number, ngayChuyen: doc.transaction_date,
           duAn: doc.project_id || '---', khoXuat: doc.from_warehouse_id || '', khoNhap: doc.to_warehouse_id || '',
@@ -103,14 +115,27 @@ export const ChuyenKho: React.FC = () => {
         });
       }
       setTransfersList(records);
+      setTotalCount(result.data.count);
+      setCurrentPage((page) => Math.min(page, Math.max(1, Math.ceil(result.data.count / PAGE_SIZE))));
       setSelectedIds(new Set()); setIsAllSelected(false);
     } catch (error) {
+      if (requestId !== loadRequestId.current) return;
       console.error(error);
+      setTransfersList([]);
+      setTotalCount(0);
+      setCurrentPage(1);
       toast.error(`Lỗi tải dữ liệu chuyển kho: ${error instanceof Error ? error.message : 'Lỗi không xác định'}`);
+    } finally {
+      if (requestId === loadRequestId.current) setIsLoading(false);
     }
-  };
+  }, [currentPage, fromDate, searchTerm, toDate]);
 
-  useEffect(() => { void loadTransfers(); }, []);
+  useEffect(() => {
+    void loadTransfers();
+    return () => {
+      loadRequestId.current++;
+    };
+  }, [loadTransfers]);
 
   const handleSubmitAPI = async (transaction: Omit<WarehouseTransaction, 'id' | 'createdAt'>) => {
     const items = transaction.items?.length
@@ -238,16 +263,19 @@ export const ChuyenKho: React.FC = () => {
     if (!rejectReason.trim()) return;
     setIsRejecting(true);
     try {
-      for (const id of Array.from(selectedIds)) {
+      const idsToReject = rejectingId ? [rejectingId] : Array.from(selectedIds);
+      for (const id of idsToReject) {
         const t = transfersList.find(e => e.id === id);
         if (t && t.status === 'pending') {
           const result = await updateWorkflowStatus(id, 'rejected', actionUser, rejectReason);
           if (!result.ok) throw new Error(`Phiếu ${t.soPhieu}: ${result.error}`);
         }
       }
-      toast.success(`Đã từ chối thành công`);
-      setSelectedIds(new Set()); setIsAllSelected(false);
-      setRejectDialogOpen(false); setRejectReason(''); void loadTransfers();
+      toast.success(rejectingId ? 'Đã từ chối phiếu chuyển kho' : 'Đã từ chối thành công');
+      if (!rejectingId) {
+        setSelectedIds(new Set()); setIsAllSelected(false);
+      }
+      setRejectDialogOpen(false); setRejectReason(''); setRejectingId(null); void loadTransfers();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Lỗi từ chối phiếu chuyển kho');
       void loadTransfers();
@@ -286,64 +314,83 @@ export const ChuyenKho: React.FC = () => {
     setEditFormData({ ...editFormData, items: newItems });
   };
 
-  // ===== IMPORT EXCEL =====
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
-        
-        const mappedData = jsonData.map((row: any) => {
-          const mappedRow: any = {};
-          Object.keys(row).forEach(key => {
-            const map: any = { 'Ngày chuyển': 'ngayChuyen', 'Dự án': 'duAn', 'Kho xuất': 'khoXuat', 'Kho nhập': 'khoNhap', 'Người thực hiện': 'nguoiThucHien', 'Tên vật tư': 'tenChungLoai', 'Số lượng': 'soLuong', 'Đơn vị': 'donVi', 'Ghi chú': 'ghiChu' };
-            mappedRow[map[key] || key] = row[key];
-          });
-          mappedRow.soLuong = Number(mappedRow.soLuong) || 1;
-          mappedRow.soPhieu = `CK${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-          return mappedRow;
-        });
-        setExcelData(mappedData); toast.success(`Đọc thành công ${mappedData.length} dòng`);
-      } catch (error) { toast.error('Lỗi đọc file'); }
-    };
-    reader.readAsArrayBuffer(file); event.target.value = '';
-  };
-
-  const handleImportExcel = async () => {
-    if (excelData.length === 0) return; setIsProcessing(true);
+  const handleImportExcel = async (rows: ExcelImportRow[]) => {
+    setIsProcessing(true);
     try {
-      const groupedData = excelData.reduce((acc: any, row: any) => {
-        const key = `${row.duAn || 'unknown'}_${row.ngayChuyen}`;
-        if (!acc[key]) acc[key] = { soPhieu: `CK${Date.now()}_${Object.keys(acc).length}`, ngayChuyen: row.ngayChuyen || new Date().toISOString().split('T')[0], duAn: row.duAn || 'Dự án chính', khoXuat: row.khoXuat || 'Kho Tổng', khoNhap: row.khoNhap || 'Kho CNC', nguoiThucHien: row.nguoiThucHien || 'Admin', ghiChu: row.ghiChu || '', items: [] };
-        acc[key].items.push({ itemName: row.tenChungLoai, quantity: row.soLuong, unit: row.donVi });
-        return acc;
-      }, {});
-      for (const rec of Object.values(groupedData) as any[]) {
-        const tx = { type: 'transfer', referenceNumber: rec.soPhieu, transactionDate: rec.ngayChuyen, fromLocation: rec.khoXuat, toLocation: rec.khoNhap, created_by: rec.nguoiThucHien, notes: rec.ghiChu, items: rec.items, status: 'pending' };
-        await handleSubmitAPI(tx as any);
+      const groupedData = new Map<string, {
+        soPhieu: string;
+        ngayChuyen: string;
+        duAn: string;
+        khoXuat: string;
+        khoNhap: string;
+        nguoiThucHien: string;
+        ghiChu: string;
+        items: { itemName: string; quantity: number; unit: string }[];
+      }>();
+      for (const row of rows) {
+        const ngayChuyen = row.ngayChuyen || new Date().toISOString().split('T')[0];
+        const key = `${row.duAn || 'unknown'}_${ngayChuyen}`;
+        let record = groupedData.get(key);
+        if (!record) {
+          record = {
+            soPhieu: `CK${Date.now()}_${groupedData.size}`,
+            ngayChuyen,
+            duAn: row.duAn || 'Dự án chính',
+            khoXuat: row.khoXuat || 'Kho Tổng',
+            khoNhap: row.khoNhap || 'Kho CNC',
+            nguoiThucHien: row.nguoiThucHien || 'Admin',
+            ghiChu: row.ghiChu || '',
+            items: [],
+          };
+          groupedData.set(key, record);
+        }
+        record.items.push({ itemName: row.tenChungLoai, quantity: row.soLuong, unit: row.donVi });
       }
-      toast.success('Import thành công'); setExcelData([]); setImportExcelOpen(false); void loadTransfers();
-    } catch (error) { toast.error('Lỗi import'); } finally { setIsProcessing(false); }
+
+      const importRecords = Array.from(groupedData.values());
+      const failedReferences: string[] = [];
+      for (const rec of importRecords) {
+        const tx: Omit<WarehouseTransaction, 'id' | 'createdAt'> = {
+          type: 'transfer',
+          referenceNumber: rec.soPhieu,
+          transactionDate: rec.ngayChuyen,
+          fromLocation: rec.khoXuat,
+          toLocation: rec.khoNhap,
+          created_by: rec.nguoiThucHien,
+          notes: rec.ghiChu,
+          items: rec.items.map((item, index) => ({
+            id: `${rec.soPhieu}-${index + 1}`,
+            itemName: item.itemName,
+            quantity: item.quantity,
+            unit: item.unit,
+          })),
+          status: 'pending',
+        };
+        try {
+          await handleSubmitAPI(tx);
+        } catch (error) {
+          console.error(`Error importing record ${rec.soPhieu}:`, error);
+          failedReferences.push(rec.soPhieu);
+        }
+      }
+      const successCount = importRecords.length - failedReferences.length;
+      if (successCount > 0) toast.success(`Import thành công ${successCount}/${importRecords.length} phiếu chuyển kho`);
+      if (failedReferences.length > 0) toast.error(`Không import được ${failedReferences.length} phiếu: ${failedReferences.join(', ')}`);
+      setCurrentPage(1); void loadTransfers();
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   // ===== LỌC VÀ XÓA =====
-  const filteredList = transfersList.filter(t => {
-    const matchSearch = !searchTerm || t.soPhieu.toLowerCase().includes(searchTerm.toLowerCase()) || t.duAn.toLowerCase().includes(searchTerm.toLowerCase()) || t.khoXuat.toLowerCase().includes(searchTerm.toLowerCase());
-    const transactionDate = t.ngayChuyen.slice(0, 10);
-    const matchDate = (!fromDate || transactionDate >= fromDate)
-      && (!toDate || transactionDate <= toDate);
-    return matchSearch && matchDate;
-  });
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const currentPageTransfers = transfersList;
 
   const handleExportExcel = async () => {
     setIsExporting(true);
     setExportProgress({ completed: 0, total: 0 });
     let fetchFailed = false;
     try {
-      const search = searchTerm.trim().toLocaleLowerCase();
       const count = await exportToExcel({
         filename: `Danh_sach_phieu_chuyen_${new Date().toISOString().slice(0, 10)}.xlsx`,
         sheetName: 'PhieuChuyen',
@@ -353,15 +400,11 @@ export const ChuyenKho: React.FC = () => {
             documentType: 'TRANSFER',
             fromDate: fromDate || undefined,
             toDate: toDate || undefined,
+            search: searchTerm || undefined,
           }, offset, limit);
           if (!result.ok) throw new Error(result.error);
           return { rows: result.data.data, totalCount: result.data.count };
         },
-        filterRow: (doc) => !search || [
-          doc.reference_number,
-          doc.project_id ?? '',
-          doc.from_warehouse_id ?? '',
-        ].some(value => value.toLocaleLowerCase().includes(search)),
         mapRow: (doc) => ({
           'Mã phiếu': doc.reference_number,
           'Ngày giao dịch': doc.transaction_date,
@@ -392,8 +435,8 @@ export const ChuyenKho: React.FC = () => {
     }
   };
 
-  const toggleSelect = (id: string) => { const n = new Set(selectedIds); n.has(id) ? n.delete(id) : n.add(id); setSelectedIds(n); setIsAllSelected(n.size === filteredList.length); };
-  const toggleSelectAll = () => { if (isAllSelected) setSelectedIds(new Set()); else setSelectedIds(new Set(filteredList.map(e => e.id))); setIsAllSelected(!isAllSelected); };
+  const toggleSelect = (id: string) => { const n = new Set(selectedIds); n.has(id) ? n.delete(id) : n.add(id); setSelectedIds(n); setIsAllSelected(n.size === currentPageTransfers.length); };
+  const toggleSelectAll = () => { if (isAllSelected) setSelectedIds(new Set()); else setSelectedIds(new Set(currentPageTransfers.map(e => e.id))); setIsAllSelected(!isAllSelected); };
 
   const deletableSelectedCount = transfersList.filter(
     (transfer) => selectedIds.has(transfer.id) && transfer.actionState === 'draft'
@@ -442,6 +485,9 @@ export const ChuyenKho: React.FC = () => {
   const canConfirmTransfer = (t: TransferRecord) => canApproveWms && t.status === 'approved';
   const canConfirmReceive = (t: TransferRecord) => canApproveWms && t.status === 'transferred';
   const canReject = (t: TransferRecord) => canApproveWms && t.status === 'pending';
+  const rejectingTransfer = rejectingId
+    ? transfersList.find(transfer => transfer.id === rejectingId)
+    : null;
 
   const hasPendingItems = transfersList.some(t => selectedIds.has(t.id) && t.status === 'pending');
   const hasTransferableItems = transfersList.some(t => selectedIds.has(t.id) && t.status === 'approved');
@@ -452,19 +498,15 @@ export const ChuyenKho: React.FC = () => {
       <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Chuyển Kho</h1>
-          <p className="text-sm text-gray-500 mt-1">Quản lý phiếu chuyển kho | <strong>{transfersList.length}</strong> phiếu</p>
+          <p className="text-sm text-gray-500 mt-1">Quản lý phiếu chuyển kho | <strong>{totalCount}</strong> phiếu</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <HomeButton />
-          <Dialog open={importExcelOpen} onOpenChange={setImportExcelOpen}>
-            <DialogTrigger asChild><Button variant="outline" className="border-blue-500 text-blue-600 hover:bg-blue-50" disabled={!canAddOrEdit}><Upload className="w-4 h-4 mr-2" /> Import Excel</Button></DialogTrigger>
-            <DialogContent className="max-w-4xl bg-white p-6 text-black">
-              <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
-              <DialogHeader><DialogTitle>Import từ Excel</DialogTitle></DialogHeader>
-              <input type="file" accept=".xlsx,.xls" onChange={handleFileUpload} className="mb-4 bg-white text-black" />
-              {excelData.length > 0 && <div className="mb-4"><p className="mb-2">Đã đọc {excelData.length} dòng.</p><Button onClick={handleImportExcel} disabled={isProcessing} className="bg-green-600 text-white">Xác nhận Import</Button></div>}
-            </DialogContent>
-          </Dialog>
+          <ExcelImportDialog
+            documentType="TRANSFER"
+            disabled={!canAddOrEdit}
+            onImportSuccess={handleImportExcel}
+          />
 
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild><Button className="bg-purple-600 hover:bg-purple-700" disabled={!canAddOrEdit}><Plus className="w-4 h-4 mr-2" /> Thêm phiếu chuyển</Button></DialogTrigger>
@@ -487,16 +529,16 @@ export const ChuyenKho: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap gap-4 items-center bg-white p-4 rounded-lg shadow-sm border border-gray-200">
-        <div className="flex-1 min-w-[200px]"><Input placeholder="🔍 Tìm kiếm..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full bg-white text-black border-gray-300" /></div>
+        <div className="flex-1 min-w-[200px]"><Input placeholder="🔍 Tìm kiếm..." value={searchTerm} onChange={e => { setCurrentPage(1); setSearchTerm(e.target.value); }} className="w-full bg-white text-black border-gray-300" /></div>
         <div className="min-w-[160px] space-y-1">
           <Label htmlFor="warehouse-transfer-from-date" className="text-xs text-muted-foreground">Từ ngày</Label>
-          <Input id="warehouse-transfer-from-date" type="date" value={fromDate} max={toDate || undefined} onChange={e => setFromDate(e.target.value)} className="w-full bg-white text-black border-gray-300" />
+          <Input id="warehouse-transfer-from-date" type="date" value={fromDate} max={toDate || undefined} onChange={e => { setCurrentPage(1); setFromDate(e.target.value); }} className="w-full bg-white text-black border-gray-300" />
         </div>
         <div className="min-w-[160px] space-y-1">
           <Label htmlFor="warehouse-transfer-to-date" className="text-xs text-muted-foreground">Đến ngày</Label>
-          <Input id="warehouse-transfer-to-date" type="date" value={toDate} min={fromDate || undefined} onChange={e => setToDate(e.target.value)} className="w-full bg-white text-black border-gray-300" />
+          <Input id="warehouse-transfer-to-date" type="date" value={toDate} min={fromDate || undefined} onChange={e => { setCurrentPage(1); setToDate(e.target.value); }} className="w-full bg-white text-black border-gray-300" />
         </div>
-        <Badge variant="secondary" className="ml-auto bg-gray-200 text-black">{filteredList.length} phiếu</Badge>
+        <Badge variant="secondary" className="ml-auto bg-gray-200 text-black">{totalCount} phiếu</Badge>
       </div>
 
       <div className="border rounded-lg overflow-hidden shadow-sm bg-white border-gray-200">
@@ -516,7 +558,7 @@ export const ChuyenKho: React.FC = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {filteredList.map((t) => (
+              {currentPageTransfers.map((t) => (
                 <tr key={t.id} className="hover:bg-gray-50">
                   <td className="px-4 py-4"><Button variant="ghost" size="sm" onClick={() => toggleSelect(t.id)}>{selectedIds.has(t.id) ? <CheckSquare className="w-4 h-4 text-blue-600" /> : <Square className="w-4 h-4 text-gray-400" />}</Button></td>
                   <td className="px-6 py-4 text-sm font-medium text-gray-900">{t.soPhieu}</td>
@@ -529,7 +571,7 @@ export const ChuyenKho: React.FC = () => {
                     <div className="flex items-center justify-center gap-1">
                       <Button variant="ghost" size="sm" onClick={() => { setEditFormData({...t}); setEditOpen(true); }} disabled={!canEditData || t.actionState !== 'draft'} className="text-blue-600"><Edit className="w-4 h-4" /></Button>
                       {canApproveTransfer(t) && <Button size="sm" variant="outline" className="text-green-600 border-green-300" onClick={() => updateTransferStatus(t.id, 'approved')}><CheckCircle className="w-3 h-3 mr-1" /> Duyệt</Button>}
-                      {canReject(t) && <Button size="sm" variant="outline" className="text-red-600 border-red-300" onClick={() => { const r = prompt('Lý do từ chối:'); if(r) updateTransferStatus(t.id, 'rejected', r); }}><XCircle className="w-3 h-3 mr-1" /> Từ chối</Button>}
+                      {canReject(t) && <Button size="sm" variant="outline" className="text-red-600 border-red-300" onClick={() => { setRejectingId(t.id); setRejectReason(''); setRejectDialogOpen(true); }}><XCircle className="w-3 h-3 mr-1" /> Từ chối</Button>}
                       {canConfirmTransfer(t) && <Button size="sm" variant="outline" className="text-blue-600 border-blue-300" onClick={() => updateTransferStatus(t.id, 'transferred')}><Truck className="w-3 h-3 mr-1" /> Chuyển</Button>}
                       {canConfirmReceive(t) && <Button size="sm" variant="outline" className="text-green-600 border-green-300" onClick={() => updateTransferStatus(t.id, 'received')}><UserCheckIcon className="w-3 h-3 mr-1" /> Nhận</Button>}
                       <StockDocumentActions
@@ -545,10 +587,22 @@ export const ChuyenKho: React.FC = () => {
                   <td className="px-6 py-4 text-center"><Button variant="ghost" size="sm" onClick={() => { setSelectedTransfer(t); setViewOpen(true); }}><Eye className="w-4 h-4" /></Button></td>
                 </tr>
               ))}
-              {filteredList.length === 0 && <tr><td colSpan={9} className="px-6 py-10 text-center text-gray-400">Chưa có phiếu chuyển nào.</td></tr>}
+              {currentPageTransfers.length === 0 && <tr><td colSpan={9} className="px-6 py-10 text-center text-gray-400">{isLoading ? 'Đang tải phiếu chuyển...' : totalCount === 0 && !searchTerm && !fromDate && !toDate ? 'Chưa có phiếu chuyển nào.' : 'Không tìm thấy phiếu chuyển phù hợp với bộ lọc.'}</td></tr>}
             </tbody>
           </table>
         </div>
+        {totalCount > 0 && (
+          <div className="px-6 py-3 border-t flex flex-wrap items-center justify-between gap-2 bg-gray-50">
+            <span className="text-sm text-gray-500">
+              Hiển thị {(currentPage - 1) * PAGE_SIZE + 1} - {Math.min(currentPage * PAGE_SIZE, totalCount)} / {totalCount} phiếu
+            </span>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" disabled={currentPage === 1 || isLoading} onClick={() => setCurrentPage(page => page - 1)}>Trước</Button>
+              <span className="px-3 py-1 text-sm bg-white border rounded-md">{currentPage} / {totalPages}</span>
+              <Button variant="outline" size="sm" disabled={currentPage === totalPages || isLoading} onClick={() => setCurrentPage(page => page + 1)}>Sau</Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* EDIT DIALOG */}
@@ -624,11 +678,21 @@ export const ChuyenKho: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
+      <Dialog open={rejectDialogOpen} onOpenChange={(isOpen) => {
+        setRejectDialogOpen(isOpen);
+        if (!isOpen) {
+          setRejectingId(null);
+          setRejectReason('');
+        }
+      }}>
         <DialogContent className="bg-white text-black">
           <div className="mb-3 flex justify-end"><DialogHomeButton /></div>
           <DialogHeader><DialogTitle>Xác nhận từ chối</DialogTitle></DialogHeader>
-          <p className="py-2">Bạn có chắc chắn muốn từ chối <strong>{selectedIds.size}</strong> phiếu đã chọn?</p>
+          <p className="py-2">
+            {rejectingTransfer
+              ? <>Bạn có chắc chắn muốn từ chối phiếu <strong>{rejectingTransfer.soPhieu}</strong>?</>
+              : <>Bạn có chắc chắn muốn từ chối <strong>{selectedIds.size}</strong> phiếu đã chọn?</>}
+          </p>
           <div className="space-y-4">
              <Textarea placeholder="Nhập lý do từ chối..." value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} rows={3} className="bg-white border-gray-300" />
           </div>

@@ -488,7 +488,7 @@ export default function Index() {
                     <div className="w-6 h-6 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-lg flex items-center justify-center text-white text-xs font-bold">
                       E
                     </div>
-                    <span>ERP/WMS</span>
+                    <span>ERP/WMS Xưởng CK-CNC</span>
                   </SheetTitle>
                 </SheetHeader>
                 <div className="py-4">
@@ -534,10 +534,10 @@ export default function Index() {
               </div>
               <div>
                 <h1 className="text-lg sm:text-xl md:text-2xl lg:text-3xl font-bold bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
-                  ERP/WMS
+                  ERP/WMS Xưởng CK-CNC
                 </h1>
                 <p className="text-xs text-gray-500 dark:text-gray-400 hidden sm:block">
-                  Quản lý sản xuất & kho bãi
+                  Quản lý sản xuất & kho
                 </p>
               </div>
             </div>
@@ -788,8 +788,8 @@ export default function Index() {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-200">
             <div className="flex flex-wrap items-center gap-1">
               <span>© {new Date().getFullYear()}</span>
-              <span>ERP/WMS CK-CNC</span>
-              <span>- Hệ thống quản lý sản xuất và kho bãi</span>
+              <span>ERP/WMS Xưởng CK-CNC</span>
+              <span>- Hệ thống quản lý sản xuất và kho </span>
             </div>
             <div className="flex items-center gap-3">
               <span className="font-medium">{greeting.icon} {greeting.text}</span>

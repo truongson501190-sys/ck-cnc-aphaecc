@@ -94,6 +94,7 @@ export interface ListDocumentsFilter {
   warehouseId?: string;
   fromDate?: string;   // YYYY-MM-DD
   toDate?: string;
+  search?: string;
   limit?: number;
   offset?: number;
 }
@@ -267,6 +268,7 @@ function buildDocumentListParams(filter: ListDocumentsFilter): URLSearchParams {
   if (filter.warehouseId) params.set('warehouseId', filter.warehouseId);
   if (filter.fromDate) params.set('fromDate', filter.fromDate);
   if (filter.toDate) params.set('toDate', filter.toDate);
+  if (filter.search?.trim()) params.set('search', filter.search.trim());
   if (filter.limit) params.set('limit', String(filter.limit));
   if (filter.offset !== undefined) params.set('offset', String(filter.offset));
   return params;
@@ -417,11 +419,12 @@ export async function postDocument(
     });
 
     if (!res.ok) {
+      const progressMessage = linesPosted === 0
+        ? 'Không có dòng ledger nào được ghi; không cần rollback.'
+        : `Đã ghi ${linesPosted} dòng trước đó — cần rollback thủ công cho doc ${doc.id}.`;
       return {
         ok: false,
-        error:
-          `Line ${line.line_no} (${line.product_id}): ${res.error}. ` +
-          `Đã ghi ${linesPosted} dòng trước đó — cần rollback thủ công cho doc ${doc.id}.`,
+        error: `Line ${line.line_no} (${line.product_id}): ${res.error}. ${progressMessage}`,
       };
     }
 

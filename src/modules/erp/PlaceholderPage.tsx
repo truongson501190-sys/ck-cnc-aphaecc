@@ -20,7 +20,7 @@ export function PlaceholderPage({ title, description }: PlaceholderPageProps) {
               <CardTitle className="text-2xl font-bold">{title}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-sm text-gray-600">{description ?? 'Trang tạm thời chưa phát triển đầy đủ. Tiếp tục triển khai module ERP/WMS tại đây.'}</p>
+              <p className="text-sm text-gray-600">{description ?? 'Trang tạm thời chưa phát triển đầy đủ. Tiếp tục triển khai module xưởng CK-CNC tại đây.'}</p>
               <Badge variant="outline" className="text-xs">
                 Route: {location.pathname}
               </Badge>

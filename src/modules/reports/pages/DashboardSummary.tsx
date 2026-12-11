@@ -63,7 +63,7 @@ function DashboardSummary() {
             <div>
               <h1 className="text-3xl font-bold tracking-tight">Dashboard tổng hợp</h1>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
-                Bảng điều khiển ERP/WMS CNC-CK tổng hợp nhập xuất, tồn kho, hiệu suất sản xuất và quản lý phê duyệt vật tư.
+                Bảng điều khiển ERP/WMS Xưởng CK-CNC tổng hợp nhập xuất, tồn kho, hiệu suất sản xuất và quản lý phê duyệt vật tư.
               </p>
             </div>
           </div>
