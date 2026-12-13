@@ -1,4 +1,4 @@
-export type MachineCategory = 'large' | 'small' | 'portable';
+export type MachineCategory = 'large' | 'small' | 'portable' | 'other';
 
 export interface MachineMasterItem {
   name: string;
@@ -77,10 +77,45 @@ export const CATEGORY_LABELS: Record<MachineCategory, string> = {
   large: 'Máy Lớn',
   small: 'Máy Nhỏ',
   portable: 'Máy Di Động',
+  other: 'Máy Khác',
 };
 
+// ---------------------------------------------------------------------------
+// Nguồn động (DB) — Map tra cứu ĐỒNG BỘ, được nạp bởi hook useMachineCatalog.
+// Khi Map rỗng (chưa nạp xong), các hàm bên dưới tự fallback về MACHINE_CATALOG.
+// ---------------------------------------------------------------------------
+const dynamicCategoryByName = new Map<string, MachineCategory>();
+const dynamicCanonicalNameByName = new Map<string, string>();
+
+function normalizeLookupKey(value: string): string {
+  return (value || '').trim().toLowerCase();
+}
+
+/**
+ * Nạp danh mục máy từ DB vào Map đồng bộ để getMachineCategory/normalizeMachineName
+ * tra cứu tức thời (không cần async). Truyền mảng rỗng để quay về fallback hardcode.
+ */
+export function syncMachineCatalog(records: MachineMasterItem[]): void {
+  dynamicCategoryByName.clear();
+  dynamicCanonicalNameByName.clear();
+  records.forEach((record) => {
+    const keys = [record.name, ...(record.aliases ?? [])];
+    keys.forEach((key) => {
+      const lookupKey = normalizeLookupKey(key);
+      if (!lookupKey) return;
+      dynamicCategoryByName.set(lookupKey, record.category);
+      dynamicCanonicalNameByName.set(lookupKey, record.name);
+    });
+  });
+}
+
 export function getMachineCategory(machineName: string): MachineCategory {
-  const normalized = (machineName || '').trim().toLowerCase();
+  const normalized = normalizeLookupKey(machineName);
+  // Ưu tiên dữ liệu động từ DB khi đã nạp.
+  if (dynamicCategoryByName.size > 0) {
+    return dynamicCategoryByName.get(normalized) ?? 'small';
+  }
+  // Fallback: danh mục hardcode khi DB chưa sẵn sàng.
   const found = MACHINE_CATALOG.find(
     (machine) =>
       machine.name.toLowerCase() === normalized ||
@@ -90,8 +125,13 @@ export function getMachineCategory(machineName: string): MachineCategory {
 }
 
 export function normalizeMachineName(machineName: string): string {
-  const normalized = (machineName || '').trim().toLowerCase();
+  const normalized = normalizeLookupKey(machineName);
   if (!normalized) return '';
+  // Ưu tiên dữ liệu động từ DB khi đã nạp.
+  if (dynamicCanonicalNameByName.size > 0) {
+    return dynamicCanonicalNameByName.get(normalized) ?? machineName.trim();
+  }
+  // Fallback: khớp exact + fuzzy trên danh mục hardcode.
   const exact = MACHINE_CATALOG.find(
     (machine) =>
       machine.name.toLowerCase() === normalized ||

@@ -12,6 +12,7 @@ import {
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import DialogHomeButton from '@/components/DialogHomeButton';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -95,6 +96,7 @@ import {
   normalizeMachineName as featureNormalizeMachineName,
   normalizeShiftValue as featureNormalizeShiftValue,
 } from '@/features/production-plan/domain/machineCatalog';
+import { useMachineCatalog } from '@/features/production-plan/hooks/useMachineCatalog';
 
 // ============================================================================
 // A. CALENDAR / CAPACITY MODULE (hợp nhất từ file mới)
@@ -355,50 +357,10 @@ export function calculateFinishByMachineCalendar(args: {
 // B. MASTER DATA: 34 MÁY + 6 CHẾ ĐỘ CA
 // ============================================================================
 
-export type MachineCategory = 'large' | 'small' | 'portable';
+export type MachineCategory = 'large' | 'small' | 'portable' | 'other';
 
-export interface MachineMasterItem {
-  name: string;
-  category: MachineCategory;
-  aliases?: string[];
-}
-
-export const MACHINE_CATALOG: MachineMasterItem[] = [
-  { name: 'Máy CNC FB160HC', category: 'large', aliases: ['BF160HC', 'FB160HC'] },
-  { name: 'Máy CNC TOS VARNSDORF', category: 'large', aliases: ['TOS VARNSDORF', 'TOS'] },
-  { name: 'Máy MITSUBISHI M-VB24/13', category: 'large', aliases: ['M-VB24/13', 'MITSUBISHI'] },
-  { name: 'Máy Phay CNC LP5020', category: 'large', aliases: ['LP5020'] },
-  { name: 'Máy Phay CNC SP2016', category: 'large', aliases: ['SP2016'] },
-  { name: 'Máy Phay CNC Hision GNU', category: 'large', aliases: ['Hision GNU', 'GNU'] },
-  { name: 'Máy doa Phay Union', category: 'large', aliases: ['Union'] },
-  { name: 'Máy doa SHIBAURA B2', category: 'large', aliases: ['Shibaura B2', 'B2'] },
-  { name: 'Máy tiện SHIBAURA TSS - 30/55A', category: 'large', aliases: ['SHIBAURA TSS', 'TSS-30/55A'] },
-  { name: 'Máy tiện O-M-LTD', category: 'large', aliases: ['O-M-LTD', 'OM'] },
-  { name: 'Máy tiện KOTOBUKI', category: 'large', aliases: ['KOTOBUKI'] },
-  { name: 'Máy Tiện DAINICHI', category: 'large', aliases: ['DAINICHI'] },
-  { name: 'Máy tiện Hankook', category: 'large', aliases: ['Hankook'] },
-  { name: 'Máy bào UCHIDA', category: 'large', aliases: ['UCHIDA'] },
-  { name: 'Máy khoan OGAWA', category: 'large', aliases: ['OGAWA'] },
-  { name: 'Máy doa MODEL 2K636', category: 'large', aliases: ['2K636', 'MODEL 2K636'] },
-  { name: 'Máy Phay Hision VMC1300II', category: 'small', aliases: ['Máy Phay Hisian VMC1300II', 'VMC1300II'] },
-  { name: 'Máy Phay Hision VMC1200II', category: 'small', aliases: ['Máy Phay Hisian VMC1200II', 'VMC1200II'] },
-  { name: 'Máy Phay CNC Hision VMC1000II/P', category: 'small', aliases: ['VMC1000II/P'] },
-  { name: 'Máy Phay CNC Hision VMC1000II', category: 'small', aliases: ['VMC1000II'] },
-  { name: 'MÁY PHAY DOOSAN', category: 'small', aliases: ['DOOSAN'] },
-  { name: 'MÁY PHAY HITACHI SEIKI', category: 'small', aliases: ['HITACHI SEIKI', 'HITACHI'] },
-  { name: 'MÁY PHAY OKK', category: 'small', aliases: ['OKK'] },
-  { name: 'MÁY TIỆN DOOSAN LYNX 300', category: 'small', aliases: ['LYNX 300'] },
-  { name: 'Máy tiện CNC HISION TC25', category: 'small', aliases: ['TC25', 'HISION TC25'] },
-  { name: 'Máy tiện Okuma', category: 'small', aliases: ['Okuma'] },
-  { name: 'Máy tiện LLA', category: 'small', aliases: ['LLA'] },
-  { name: 'Máy Tiện Tuda', category: 'small', aliases: ['Tuda'] },
-  { name: 'Máy cắt dây DATE', category: 'small', aliases: ['DATE'] },
-  { name: 'Máy doa di động', category: 'portable' },
-  { name: 'Portable Machine tool CLIMAX', category: 'portable', aliases: ['CLIMAX'] },
-  { name: 'ID Mounted Electric portable Flange facing machine FLS-610', category: 'portable', aliases: ['FLS-610'] },
-  { name: 'ID Mounted Electric Flange facing machine', category: 'portable' },
-  { name: 'Manual Flange facing machine MFC-350', category: 'portable', aliases: ['MFC-350'] },
-];
+// Danh mục máy đã chuyển lên DB (bảng machines) — nạp qua hook useMachineCatalog.
+// FEATURE_MACHINE_CATALOG chỉ còn dùng làm fallback khi DB chưa sẵn sàng.
 
 export interface ShiftOption {
   value: string;
@@ -434,6 +396,7 @@ const CATEGORY_LABELS: Record<MachineCategory, string> = {
   large: 'Máy Lớn',
   small: 'Máy Nhỏ',
   portable: 'Máy Di Động',
+  other: 'Máy Khác',
 };
 
 // ============================================================================
@@ -728,6 +691,13 @@ export function ProductionPlan() {
   const { canEdit } = usePermission();
   const canEditOrDelete = canEdit('ke_hoach_san_xuat');
 
+  // Danh mục máy: ưu tiên dữ liệu từ DB (bảng machines), fallback catalog hardcode khi chưa nạp xong.
+  const dbMachineCatalog = useMachineCatalog();
+  const machineCatalog = useMemo(
+    () => (dbMachineCatalog.length > 0 ? dbMachineCatalog : FEATURE_MACHINE_CATALOG),
+    [dbMachineCatalog]
+  );
+
   const [plans, setPlans] = useState<ExtendedPlanEntry[]>([]);
   const [machineDowntime, setMachineDowntime] = useState<MachineDowntime[]>([]);
   const [selectedPlan, setSelectedPlan] = useState<ExtendedPlanEntry | null>(null);
@@ -973,7 +943,7 @@ export function ProductionPlan() {
   };
 
   const categoryCounts = useMemo(() => {
-    const counts = { all: plans.length, large: 0, small: 0, portable: 0 };
+    const counts = { all: plans.length, large: 0, small: 0, portable: 0, other: 0 };
     plans.forEach((p) => {
       counts[featureGetMachineCategory(p.machine)] += 1;
     });
@@ -1013,9 +983,9 @@ export function ProductionPlan() {
   }, [categoryPlans, todayStr]);
 
   const availableMachinesForTab = useMemo(() => {
-    if (activeCategoryTab === 'all') return FEATURE_MACHINE_CATALOG;
-    return FEATURE_MACHINE_CATALOG.filter((m) => m.category === activeCategoryTab);
-  }, [activeCategoryTab]);
+    if (activeCategoryTab === 'all') return machineCatalog;
+    return machineCatalog.filter((m) => m.category === activeCategoryTab);
+  }, [activeCategoryTab, machineCatalog]);
 
   const projectList = useMemo(
     () => Array.from(new Set(categoryPlans.map((x) => x.project).filter(Boolean))),
@@ -1293,18 +1263,8 @@ export function ProductionPlan() {
         }
       }
 
-      if ('qtyCompleted' in patch || 'qty' in patch || 'progress' in patch) {
-        const quantityUpdate =
-          'progress' in patch
-            ? {
-                ...updated,
-                qtyCompleted:
-                  (Math.max(0, Number(updated.qty) || 0) *
-                    Math.min(100, Math.max(0, Number(updated.progress) || 0))) /
-                  100,
-              }
-            : updated;
-        const normalized = normalizePlanQuantities(quantityUpdate);
+      if ('qtyCompleted' in patch || 'qty' in patch) {
+        const normalized = normalizePlanQuantities(updated);
         Object.assign(updated, normalized);
         if (updated.status !== 'hold') {
           updated.status =
@@ -1367,15 +1327,12 @@ export function ProductionPlan() {
       const rawQty = Number(next.qty);
       const qty = Number.isFinite(rawQty) ? Math.max(0, rawQty) : 0;
       const rawCompleted = Number(next.qtyCompleted);
-      let qtyCompleted = Math.min(
+      const qtyCompleted = Math.min(
         qty,
         Number.isFinite(rawCompleted) ? Math.max(0, rawCompleted) : 0
       );
-      let progress = qty > 0 ? Math.round((qtyCompleted / qty) * 100) : 0;
-      if ('progress' in patch) {
-        progress = Math.min(100, Math.max(0, Number(patch.progress) || 0));
-        qtyCompleted = Number(((qty * progress) / 100).toFixed(2));
-      }
+      // SSOT: progress luôn được suy ra từ qtyCompleted, không nhận input trực tiếp.
+      const progress = qty > 0 ? Math.round((qtyCompleted / qty) * 100) : 0;
       const hoursPerUnit = Math.max(0, Number(next.hours) || 0);
       const remaining = Number((qty - qtyCompleted).toFixed(2));
 
@@ -1500,7 +1457,7 @@ export function ProductionPlan() {
     const defaultMachine =
       presetMachine ||
       (activeCategoryTab !== 'all'
-        ? FEATURE_MACHINE_CATALOG.find((m) => m.category === activeCategoryTab)?.name || ''
+        ? machineCatalog.find((m) => m.category === activeCategoryTab)?.name || ''
         : '');
     setFormData({ ...emptyFormState, machine: defaultMachine });
     setIsDialogOpen(true);
@@ -1560,7 +1517,6 @@ export function ProductionPlan() {
       id: selectedPlan?.id ?? buildLocalId('plan'),
       ...formData,
       qtyCompleted: computedStatus === 'completed' ? qty : formData.qtyCompleted,
-      progress: computedStatus === 'completed' ? 100 : formData.progress,
       status: computedStatus,
     });
     const candidate = selectedPlan
@@ -1583,11 +1539,12 @@ export function ProductionPlan() {
 
   const groupedCatalog = useMemo(
     () => ({
-      large: FEATURE_MACHINE_CATALOG.filter((m) => m.category === 'large'),
-      small: FEATURE_MACHINE_CATALOG.filter((m) => m.category === 'small'),
-      portable: FEATURE_MACHINE_CATALOG.filter((m) => m.category === 'portable'),
+      large: machineCatalog.filter((m) => m.category === 'large'),
+      small: machineCatalog.filter((m) => m.category === 'small'),
+      portable: machineCatalog.filter((m) => m.category === 'portable'),
+      other: machineCatalog.filter((m) => m.category === 'other'),
     }),
-    []
+    [machineCatalog]
   );
 
   const spanStartStr = format(timelineDays[0], 'yyyy-MM-dd');
@@ -1673,6 +1630,7 @@ export function ProductionPlan() {
             <TabsTrigger value="large" className="px-4">Máy Lớn ({categoryCounts.large})</TabsTrigger>
             <TabsTrigger value="small" className="px-4">Máy Nhỏ ({categoryCounts.small})</TabsTrigger>
             <TabsTrigger value="portable" className="px-4">Máy Di Động ({categoryCounts.portable})</TabsTrigger>
+            <TabsTrigger value="other" className="px-4">Máy Khác ({categoryCounts.other})</TabsTrigger>
           </TabsList>
         </Tabs>
 
@@ -1896,6 +1854,8 @@ export function ProductionPlan() {
                                     ? 'border-amber-500 text-amber-700 bg-amber-50'
                                     : category === 'portable'
                                     ? 'border-purple-500 text-purple-700 bg-purple-50'
+                                    : category === 'other'
+                                    ? 'border-slate-400 text-slate-600 bg-slate-50'
                                     : 'border-sky-500 text-sky-700 bg-sky-50'
                                 }
                               >
@@ -1966,6 +1926,8 @@ export function ProductionPlan() {
                                   ? 'border-amber-500 text-amber-700 bg-amber-50'
                                   : category === 'portable'
                                   ? 'border-purple-500 text-purple-700 bg-purple-50'
+                                  : category === 'other'
+                                  ? 'border-slate-400 text-slate-600 bg-slate-50'
                                   : 'border-sky-500 text-sky-700 bg-sky-50'
                               }
                             >
@@ -2030,16 +1992,9 @@ export function ProductionPlan() {
                                   }}
                                 />
                               </div>
-                              <InlineNumberInput
-                                value={plan.progress}
-                                disabled={!canEditOrDelete}
-                                min={0}
-                                max={100}
-                                onChange={(value) =>
-                                  handleInlineUpdate(plan.id, { progress: value })
-                                }
-                                className="h-6 w-14 text-center px-1 text-xs mt-0.5"
-                              />
+                              <div className="text-center text-xs mt-0.5 text-slate-600">
+                                {Math.min(100, Math.max(0, plan.progress))}%
+                              </div>
                             </div>
                           </TableCell>
                           {timelineDays.map((day) => {
@@ -2662,6 +2617,14 @@ export function ProductionPlan() {
                           <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
                         ))}
                       </SelectGroup>
+                      <SelectGroup>
+                        <SelectLabel className="text-slate-600 font-bold bg-slate-50 mt-1">
+                          — NHÓM MÁY KHÁC ({groupedCatalog.other.length}) —
+                        </SelectLabel>
+                        {groupedCatalog.other.map((m) => (
+                          <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
@@ -2681,31 +2644,20 @@ export function ProductionPlan() {
                     }
                   />
                 </div>
-                <div>
-                  <Label>Trạng thái ưu tiên</Label>
-                  <Select
-                    value={formData.status}
-                    onValueChange={(val) => {
-                      if (val === 'completed') {
-                        updateFormCalculations({ status: 'completed', progress: 100 });
-                      } else {
-                        setFormData({
-                          ...formData,
-                          status: val as ExtendedPlanEntry['status'],
-                        });
-                      }
-                    }}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="planned">Tự động (Theo tiến độ)</SelectItem>
-                      <SelectItem value="running">Đang chạy (Running)</SelectItem>
-                      <SelectItem value="hold">Tạm dừng (Hold)</SelectItem>
-                      <SelectItem value="completed">Hoàn thành (Completed)</SelectItem>
-                    </SelectContent>
-                  </Select>
+                <div className="flex items-center gap-2 pt-5">
+                  <Checkbox
+                    id="plan-hold"
+                    checked={formData.status === 'hold'}
+                    onCheckedChange={(checked) =>
+                      setFormData({
+                        ...formData,
+                        status: checked === true ? 'hold' : 'planned',
+                      })
+                    }
+                  />
+                  <Label htmlFor="plan-hold" className="cursor-pointer">
+                    Tạm dừng (Hold)
+                  </Label>
                 </div>
                 <div>
                   <Label>Qty</Label>
@@ -2799,17 +2751,10 @@ export function ProductionPlan() {
                   <Input value={formData.remaining} readOnly className="bg-slate-100" />
                 </div>
                 <div>
-                  <Label>Progress %</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    min={0}
-                    max={100}
-                    value={formData.progress}
-                    onChange={(e) =>
-                      updateFormCalculations({ progress: Number(e.target.value) })
-                    }
-                  />
+                  <Label>Progress % (tự động)</Label>
+                  <div className="h-9 flex items-center px-3 rounded-md border border-slate-200 bg-slate-100 text-sm">
+                    {formData.progress}%
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>

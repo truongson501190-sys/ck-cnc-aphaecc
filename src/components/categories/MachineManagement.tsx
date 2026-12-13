@@ -6,6 +6,13 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { toast } from 'sonner';
 import {
   Search,
@@ -24,6 +31,8 @@ interface Machine {
   id: string;
   maMay: string;      // ← Đã sửa từ ma_may
   tenMay: string;     // ← Đã sửa từ ten_may
+  category?: string;  // ← Phân loại: large | small | portable | other
+  aliases?: string[]; // ← Tên viết tắt / bí danh
   gia_8h_1ca: number;
   gia_10h_1ca: number;
   gia_8h_2ca: number;
@@ -34,6 +43,27 @@ interface Machine {
   createdAt?: string;
   updatedAt?: string;
 }
+
+const CATEGORY_OPTIONS: { value: string; label: string }[] = [
+  { value: 'large', label: 'Máy Lớn' },
+  { value: 'small', label: 'Máy Nhỏ' },
+  { value: 'portable', label: 'Máy Di Động' },
+  { value: 'other', label: 'Máy Khác' },
+];
+
+const CATEGORY_LABELS: Record<string, string> = {
+  large: 'Máy Lớn',
+  small: 'Máy Nhỏ',
+  portable: 'Máy Di Động',
+  other: 'Máy Khác',
+};
+
+const CATEGORY_BADGE_CLASS: Record<string, string> = {
+  large: 'bg-purple-50 text-purple-700 border-purple-200',
+  small: 'bg-blue-50 text-blue-700 border-blue-200',
+  portable: 'bg-amber-50 text-amber-700 border-amber-200',
+  other: 'bg-slate-50 text-slate-600 border-slate-200',
+};
 
 const formatNumber = (value: number | undefined): string => {
   if (!value && value !== 0) return '—';
@@ -59,6 +89,8 @@ export function MachineManagement() {
   const [formData, setFormData] = useState({
     maMay: '',
     tenMay: '',
+    category: 'small',
+    aliases: '',
     gia_8h_1ca: 0,
     gia_10h_1ca: 0,
     gia_8h_2ca: 0,
@@ -159,6 +191,8 @@ export function MachineManagement() {
     setFormData({
       maMay: '',
       tenMay: '',
+      category: 'small',
+      aliases: '',
       gia_8h_1ca: 0,
       gia_10h_1ca: 0,
       gia_8h_2ca: 0,
@@ -189,12 +223,20 @@ export function MachineManagement() {
 
     setIsSubmitting(true);
 
+    // Tách chuỗi "BF160HC, FB160HC" thành mảng aliases.
+    const aliasesArray = formData.aliases
+      .split(',')
+      .map((alias) => alias.trim())
+      .filter(Boolean);
+
     try {
       if (isEditing) {
         const { error } = await supabase
           .from('machines')
           .update({
             tenMay: formData.tenMay.trim(),
+            category: formData.category,
+            aliases: aliasesArray,
             gia_8h_1ca: formData.gia_8h_1ca,
             gia_10h_1ca: formData.gia_10h_1ca,
             gia_8h_2ca: formData.gia_8h_2ca,
@@ -216,6 +258,8 @@ export function MachineManagement() {
             id: crypto.randomUUID(),
             maMay: newMaMay,
             tenMay: formData.tenMay.trim(),
+            category: formData.category,
+            aliases: aliasesArray,
             gia_8h_1ca: formData.gia_8h_1ca,
             gia_10h_1ca: formData.gia_10h_1ca,
             gia_8h_2ca: formData.gia_8h_2ca,
@@ -251,6 +295,8 @@ export function MachineManagement() {
     setFormData({
       maMay: machine.maMay || '',
       tenMay: machine.tenMay || '',
+      category: machine.category || 'small',
+      aliases: (machine.aliases || []).join(', '),
       gia_8h_1ca: machine.gia_8h_1ca || 0,
       gia_10h_1ca: machine.gia_10h_1ca || 0,
       gia_8h_2ca: machine.gia_8h_2ca || 0,
@@ -525,6 +571,35 @@ export function MachineManagement() {
                     />
                   </div>
 
+                  <div className="space-y-1">
+                    <Label className="text-sm font-semibold text-slate-800">Phân loại</Label>
+                    <Select
+                      value={formData.category}
+                      onValueChange={(val) => setFormData({ ...formData, category: val })}
+                    >
+                      <SelectTrigger className="h-9 text-sm border-slate-200 text-slate-900">
+                        <SelectValue placeholder="Chọn phân loại máy" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {CATEGORY_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-sm font-semibold text-slate-800">Tên viết tắt / Tên cũ</Label>
+                    <Input
+                      value={formData.aliases}
+                      onChange={(e) => setFormData({ ...formData, aliases: e.target.value })}
+                      placeholder="VD: BF160HC, FB160HC (cách nhau bằng dấu phẩy)"
+                      className="h-9 text-sm border-slate-200 text-slate-900 placeholder:text-slate-500 focus:border-blue-500"
+                    />
+                  </div>
+
                   <div className="bg-slate-50/80 p-3 rounded-lg border border-slate-100 space-y-2">
                     <p className="text-xs font-bold text-slate-700 flex items-center gap-1">
                       <DollarSign className="w-3.5 h-3.5 text-blue-600" /> Điền giá theo Ca máy
@@ -634,8 +709,8 @@ export function MachineManagement() {
             </CardHeader>
 
             <CardContent className="p-0 overflow-x-auto">
-              <div className="min-w-[1050px] space-y-0">
-                <div className={`grid ${canDelete ? 'grid-cols-[35px_85px_170px_90px_90px_90px_90px_90px_90px_75px]' : 'grid-cols-[85px_170px_90px_90px_90px_90px_90px_90px_75px]'} gap-1 px-3 py-2.5 bg-slate-50/80 border-b text-xs font-bold text-slate-700 items-center text-center`}>
+              <div className="min-w-[1160px] space-y-0">
+                <div className={`grid ${canDelete ? 'grid-cols-[35px_85px_150px_85px_90px_90px_90px_90px_90px_90px_75px]' : 'grid-cols-[85px_150px_85px_90px_90px_90px_90px_90px_90px_75px]'} gap-1 px-3 py-2.5 bg-slate-50/80 border-b text-xs font-bold text-slate-700 items-center text-center`}>
                   {canDelete && (
                     <div className="flex justify-center">
                       <Checkbox 
@@ -647,6 +722,7 @@ export function MachineManagement() {
                   )}
                   <div className="text-left text-slate-500 font-mono">Mã Máy</div>
                   <div className="text-left">Tên Máy</div>
+                  <div>Phân loại</div>
                   <div className="text-right bg-blue-50 text-blue-700 py-1 rounded text-[11px] px-2">8h/1Ca</div>
                   <div className="text-right bg-blue-50 text-blue-700 py-1 rounded text-[11px] px-2">10h/1Ca</div>
                   <div className="text-right bg-blue-50 text-blue-700 py-1 rounded text-[11px] px-2">8h/2Ca</div>
@@ -662,7 +738,7 @@ export function MachineManagement() {
                   </div>
                 ) : (
                   filteredMachines.map((machine) => (
-                    <div key={machine.id} className={`grid ${canDelete ? 'grid-cols-[35px_85px_170px_90px_90px_90px_90px_90px_90px_75px]' : 'grid-cols-[85px_170px_90px_90px_90px_90px_90px_90px_75px]'} gap-1 px-3 py-2 items-center border-b text-xs hover:bg-slate-50/40 transition-colors`}>
+                    <div key={machine.id} className={`grid ${canDelete ? 'grid-cols-[35px_85px_150px_85px_90px_90px_90px_90px_90px_90px_75px]' : 'grid-cols-[85px_150px_85px_90px_90px_90px_90px_90px_90px_75px]'} gap-1 px-3 py-2 items-center border-b text-xs hover:bg-slate-50/40 transition-colors`}>
                       {canDelete && (
                         <div className="flex justify-center">
                           <Checkbox 
@@ -679,6 +755,14 @@ export function MachineManagement() {
                       </div>
                       <div className="text-left font-semibold text-slate-900 truncate pr-1" title={machine.tenMay}>
                         {machine.tenMay}
+                      </div>
+                      <div className="flex justify-center">
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] px-1.5 font-semibold ${CATEGORY_BADGE_CLASS[machine.category || 'small'] || CATEGORY_BADGE_CLASS.small}`}
+                        >
+                          {CATEGORY_LABELS[machine.category || 'small'] || CATEGORY_LABELS.small}
+                        </Badge>
                       </div>
                       <div className="text-right font-medium text-slate-800 font-mono">{formatNumber(machine.gia_8h_1ca)}</div>
                       <div className="text-right font-medium text-slate-800 font-mono">{formatNumber(machine.gia_10h_1ca)}</div>
