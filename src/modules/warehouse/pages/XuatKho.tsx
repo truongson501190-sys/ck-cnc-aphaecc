@@ -294,7 +294,8 @@ export const XuatKho: React.FC = () => {
         notes: editFormData.ghiChu
           ? `${editFormData.ghiChu} | Người nhận: ${editFormData.nguoiNhan}`
           : `Người nhận: ${editFormData.nguoiNhan}`,
-        lines: editFormData.items.map((item, index: number) => ({
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        lines: editFormData.items.map((item: any, index: number) => ({
           lineNo: index + 1,
           productId: item.tenChungLoai,
           quantity: Number(item.soLuong),
@@ -634,7 +635,8 @@ export const XuatKho: React.FC = () => {
                 <p className="text-sm font-semibold mb-2">Danh sách vật tư</p>
                 <table className="w-full text-sm">
                   <thead><tr><th className="text-left p-1">Tên</th><th className="text-right p-1">SL</th></tr></thead>
-                  <tbody>{editFormData.items.map((i, idx: number) => <tr key={idx}><td className="p-1">{i.tenChungLoai}</td><td className="p-1 text-right">{i.soLuong}</td></tr>)}</tbody>
+                  {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+                  <tbody>{editFormData.items.map((i: any, idx: number) => <tr key={idx}><td className="p-1">{i.tenChungLoai}</td><td className="p-1 text-right">{i.soLuong}</td></tr>)}</tbody>
                 </table>
               </div>
               <div className="flex justify-end gap-2">

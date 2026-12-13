@@ -20,6 +20,7 @@ export interface ProductionPlanEntry {
 
   hours: number;
   totalHours: number;
+  setupHours: number;
 
   shift: string;
 

@@ -898,7 +898,8 @@ export const NhapKho: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {editFormData.items.map((item, idx: number) => (
+                        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+                        {editFormData.items.map((item: any, idx: number) => (
                           <tr key={idx} className="border-t">
                             <td className="px-3 py-2">{item.tenChungLoai}</td>
                             <td className="px-3 py-2 text-right">{item.soLuong}</td>

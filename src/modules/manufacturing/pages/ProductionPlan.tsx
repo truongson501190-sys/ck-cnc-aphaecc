@@ -242,8 +242,9 @@ export function getMachineDayCapacity(args: {
     const base = weeklyRule.shifts[key] ?? DEFAULT_SHIFT;
     const merged = mergeShiftRule(base, override?.shifts?.[key]);
     const enabled =
-      Boolean(weeklyRule.enabled && merged.enabled) ||
-      Boolean(override?.shifts?.[key]?.enabled);
+      override?.shifts?.[key]?.enabled !== undefined
+        ? Boolean(override.shifts[key]?.enabled)
+        : Boolean(weeklyRule.enabled && merged.enabled);
     return {
       shift: key,
       enabled,
@@ -298,7 +299,25 @@ export function calculateFinishByMachineCalendar(args: {
   const { machine, startDate, calendar, overrides, downtime, maxDays = 3660 } = args;
   let remainingHours = clampNonNegative(args.requiredHours);
 
-  if (!startDate || remainingHours <= 0) {
+  if (!startDate) {
+    return { finishDate: '', daysUsed: 0, remainingHours };
+  }
+
+  if (remainingHours <= 0) {
+    // Không có giờ cần chạy: vẫn trả về ngày làm việc đầu tiên >= startDate
+    // (bỏ qua Chủ nhật / downtime / ngày nghỉ theo override) để finishDate luôn hợp lệ.
+    const zeroCursor = parseISO(startDate);
+    if (isValid(zeroCursor)) {
+      for (let index = 0; index < maxDays; index += 1) {
+        const d = format(zeroCursor, 'yyyy-MM-dd');
+        if (
+          getMachineDayCapacity({ machine, date: d, calendar, overrides, downtime }).totalHours > 0
+        ) {
+          return { finishDate: d, daysUsed: 0, remainingHours };
+        }
+        zeroCursor.setDate(zeroCursor.getDate() + 1);
+      }
+    }
     return { finishDate: startDate, daysUsed: 0, remainingHours };
   }
 
@@ -514,7 +533,9 @@ function calculateFinishDateForPlan(args: {
   downtime: CalendarDowntime[];
 }): { finishDate: string; daysUsed: number } {
   const { startDate, requiredHours, machine, shiftValue, skipSunday, downtime } = args;
-  if (!startDate || requiredHours <= 0) return { finishDate: '', daysUsed: 0 };
+  // Chỉ bỏ qua khi thiếu ngày bắt đầu; requiredHours <= 0 vẫn phải trả về
+  // ngày làm việc hợp lệ (đã xử lý trong calculateFinishByMachineCalendar).
+  if (!startDate) return { finishDate: '', daysUsed: 0 };
   const calendar = getShiftCalendarCached(machine, shiftValue, skipSunday);
   const r = calculateFinishByMachineCalendar({
     machine,
@@ -565,6 +586,7 @@ const defaultPlans: ExtendedPlanEntry[] = [
     remaining: 0,
     hours: 80,
     totalHours: 80,
+    setupHours: 0,
     shift: '10h/2shift',
     days: 4.4,
     progress: 100,
@@ -587,6 +609,7 @@ const defaultPlans: ExtendedPlanEntry[] = [
     remaining: 0.4,
     hours: 160,
     totalHours: 160,
+    setupHours: 0,
     shift: '10h/2shift',
     days: 8.9,
     progress: 60,
@@ -609,6 +632,7 @@ const defaultPlans: ExtendedPlanEntry[] = [
     remaining: 0.2,
     hours: 54,
     totalHours: 54,
+    setupHours: 0,
     shift: '10h/2shift',
     days: 3.0,
     progress: 80,
@@ -632,6 +656,7 @@ const emptyFormState: Omit<ExtendedPlanEntry, 'id'> = {
   remaining: 1,
   hours: 0,
   totalHours: 0,
+  setupHours: 0,
   shift: '10h/2shift',
   days: 0,
   progress: 0,
@@ -1097,12 +1122,15 @@ export function ProductionPlan() {
           : job.totalHours;
       const daysNeeded =
         job.days > 0 ? job.days : effHours > 0 ? Number((remHours / effHours).toFixed(1)) : 1;
-      const requiredHours = Math.max(0, remHours > 0 ? remHours : job.totalHours);
+      const requiredHours = Math.max(0, (job.setupHours || 0) + (remHours > 0 ? remHours : job.totalHours));
 
+      // Không bao giờ xếp lịch lùi về quá khứ: mốc gốc tối thiểu là hôm nay.
+      const plannedStart =
+        job.startDate && job.startDate >= todayStr ? job.startDate : todayStr;
       let nextStart: string;
       if (idx === 0) {
         nextStart = findFirstAvailableOnOrAfter(
-          job.startDate || todayStr,
+          plannedStart,
           targetMachine,
           job.shift,
           skipSunday,
@@ -1118,7 +1146,7 @@ export function ProductionPlan() {
         );
       } else {
         nextStart = findFirstAvailableOnOrAfter(
-          job.startDate || todayStr,
+          plannedStart,
           targetMachine,
           job.shift,
           skipSunday,
@@ -1212,6 +1240,7 @@ export function ProductionPlan() {
           remaining: qty,
           hours,
           totalHours,
+          setupHours: 0,
           shift,
           days,
           progress: 0,
