@@ -60,6 +60,16 @@ const allowedOrigins = (
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+// Origin dev (localhost / loopback / IP LAN nội bộ) ở mọi port — tránh phải cập nhật
+// ALLOWED_ORIGINS mỗi khi Vite đổi port (strictPort: false) hoặc truy cập qua URL Network.
+const isDevOrigin = (origin: string): boolean =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d{1,5})?$/
+    .test(origin);
+
+// Request không kèm Origin (curl/server-to-server) luôn được phép.
+const isAllowedOrigin = (origin: string): boolean =>
+  !origin || allowedOrigins.includes(origin) || isDevOrigin(origin);
+
 function jsonResponse(
   request: Request,
   body: unknown,
@@ -70,7 +80,7 @@ function jsonResponse(
     "Vary": "Origin",
   });
   const origin = request.headers.get("origin") ?? "";
-  if (allowedOrigins.includes(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
   }
   headers.set("Access-Control-Allow-Headers", "authorization, apikey, content-type, x-client-info");
@@ -722,11 +732,8 @@ async function routeRequest(
     method === "POST"
   ) {
     const body = requireRecord(await readJson(request));
-    const documentId = asString(body.documentId, "documentId", 36);
+    const documentId = asString(body.documentId, "documentId", 128);
     const reason = asString(body.reason, "reason", 1000);
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(documentId)) {
-      throw new ApiError(422, "Invalid documentId");
-    }
 
     const rows = await supabaseRequest("GET", "stock_documents", {
       params: {
@@ -761,6 +768,46 @@ async function routeRequest(
           : null,
     });
     return jsonResponse(request, { cancelled: true });
+  }
+
+  if (
+    method === "GET" &&
+    segments.length === 2 &&
+    segments[0] === "api" &&
+    segments[1] === "audit-logs"
+  ) {
+    // Bảng audit_logs bị RLS chặn user thường -> đọc qua service role.
+    await requirePermission(user, "audit_log", "can_view");
+
+    const requestedLimit = Number(path.searchParams.get("limit") ?? 500);
+    const requestedOffset = Number(path.searchParams.get("offset") ?? 0);
+    if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+      throw new ApiError(422, "Invalid audit log limit");
+    }
+    if (!Number.isInteger(requestedOffset) || requestedOffset < 0) {
+      throw new ApiError(422, "Invalid audit log offset");
+    }
+
+    const paged = path.searchParams.get("paged") === "true";
+    const params: Record<string, string> = {
+      select: "id,occurred_at,user_id,action,table_name,record_id",
+      order: "occurred_at.desc,id.desc",
+      limit: String(Math.min(requestedLimit, 1000)),
+    };
+    if (paged || requestedOffset > 0) params.offset = String(requestedOffset);
+
+    const rows = await supabaseRequest("GET", "audit_logs", {
+      params,
+      prefer: paged ? "count=exact" : undefined,
+      includeCount: paged,
+    });
+    const resultRows = paged && isRecord(rows) ? rows.data : rows;
+    const count = paged && isRecord(rows) ? Number(rows.count) : undefined;
+    if (!Array.isArray(resultRows)) throw new ApiError(502, "Invalid audit log response");
+    if (paged && !Number.isFinite(count)) {
+      throw new ApiError(502, "Invalid audit log total response");
+    }
+    return jsonResponse(request, paged ? { data: resultRows, count } : resultRows);
   }
 
   if (segments[0] === "api" && segments[1] === "stock-documents") {
@@ -929,6 +976,29 @@ async function routeRequest(
     });
     if (!Array.isArray(existingRows) || !existingRows[0]) throw new ApiError(404, "Stock document not found");
     const documentType = String((existingRows[0] as JsonRecord).document_type ?? "");
+
+    if (method === "POST" && segments[3] === "post") {
+      await documentPermissions(documentType, "can_approve");
+      if (!isManager(user)) {
+        throw new ApiError(403, "A manager or approver role is required to post stock documents");
+      }
+      const result = await supabaseRequest("POST", "rpc/post_stock_document_atomic", {
+        payload: { p_document_id: documentId },
+        includeResponseBody: true,
+        headers: {
+          ...deviceAuditHeaders(request),
+          "x-client-msnv": user.msnv,
+        },
+        mapError: (_status, responseText) =>
+          /insufficient stock/i.test(responseText)
+            ? new ApiError(409, "Không đủ tồn kho để ghi sổ phiếu kho.")
+            : null,
+      });
+      if (!isRecord(result) || result.success !== true) {
+        throw new ApiError(502, "Invalid stock document posting response");
+      }
+      return jsonResponse(request, result);
+    }
 
     if (method === "GET" && !workflow) {
       await documentPermissions(documentType, "can_view");
@@ -1190,8 +1260,8 @@ async function routeRequest(
 Deno.serve(async (req: Request): Promise<Response> => {
   console.log("🚨 HÀM ĐÃ ĐƯỢC GỌI:", req.method, req.url);
   if (req.method === "OPTIONS") return jsonResponse(req, {});
-  const origin = req.headers.get("origin");
-  if (origin && !allowedOrigins.includes(origin)) {
+  const origin = req.headers.get("origin") ?? "";
+  if (!isAllowedOrigin(origin)) {
     return jsonResponse(req, { error: "Origin is not allowed" }, 403);
   }
 

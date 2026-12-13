@@ -248,7 +248,6 @@ export default defineConfig(({ mode }) => {
   },
   
   optimizeDeps: {
-    noDiscovery: true,
     holdUntilCrawlEnd: false,
     include: [
       'react',
@@ -256,6 +255,9 @@ export default defineConfig(({ mode }) => {
       '@tanstack/react-query',
       'lucide-react',
       'react-router-dom > react-router > cookie',
+      'react-router-dom > react-router > set-cookie-parser',
+      'react-i18next > html-parse-stringify > void-elements',
+      'react-i18next > use-sync-external-store/shim',
     ],
   },
   

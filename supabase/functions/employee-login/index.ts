@@ -24,11 +24,21 @@ const anonKey = getSupabaseKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY")
 const authSecret = Deno.env.get("EMPLOYEE_AUTH_SECRET") ?? "";
 const allowedOrigins = (
   Deno.env.get("ALLOWED_ORIGINS") ??
-  "https://ck-cnc-aphaecc.vercel.app,http://localhost:3000,http://localhost:3001,http://localhost:5173,http://127.0.0.1:3001,http://127.0.0.1:5173"
+  "https://ck-cnc-aphaecc.vercel.app,http://localhost:3000,http://localhost:3001,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:3001,http://127.0.0.1:5173,http://192.168.1.4:3000"
 )
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
+
+// Origin dev (localhost / loopback / IP LAN nội bộ) ở mọi port — tránh phải cập nhật
+// ALLOWED_ORIGINS mỗi khi Vite đổi port (strictPort: false) hoặc truy cập qua URL Network.
+const isDevOrigin = (origin: string): boolean =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d{1,5})?$/
+    .test(origin);
+
+// Request không kèm Origin (curl/server-to-server) luôn được phép.
+const isAllowedOrigin = (origin: string): boolean =>
+  !origin || allowedOrigins.includes(origin) || isDevOrigin(origin);
 
 const admin = createClient(supabaseUrl, serviceRoleKey, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -47,7 +57,7 @@ function response(
     "Content-Type": "application/json",
     "Vary": "Origin",
   });
-  if (allowedOrigins.includes(origin)) {
+  if (origin && isAllowedOrigin(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
   }
   headers.set("Access-Control-Allow-Headers", "authorization, apikey, content-type, x-client-info");
@@ -139,7 +149,8 @@ async function getOrCreateAuthUser(
 
 Deno.serve(async (request: Request): Promise<Response> => {
   if (request.method === "OPTIONS") return response(request, {});
-  if (request.headers.get("origin") && !allowedOrigins.includes(request.headers.get("origin")!)) {
+  const origin = request.headers.get("origin") ?? "";
+  if (!isAllowedOrigin(origin)) {
     return response(request, { error: "Origin is not allowed" }, 403);
   }
   if (request.method !== "POST") {

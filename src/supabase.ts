@@ -1,11 +1,20 @@
-﻿// src/supabase.ts
+// src/supabase.ts
 import { createClient } from '@supabase/supabase-js'
 
-declare const __SUPABASE_URL__: string
-declare const __SUPABASE_PUBLIC_KEY__: string
+declare const __SUPABASE_URL__: string | undefined
+declare const __SUPABASE_PUBLIC_KEY__: string | undefined
 
-export const supabaseUrl = __SUPABASE_URL__.trim().replace(/\/+$/, '')
-export const supabaseAnonKey = __SUPABASE_PUBLIC_KEY__.trim()
+// Vite chèn đúng import.meta.env.VITE_* ở cả dev lẫn build; fallback sang biến define
+// (dùng typeof để tránh ReferenceError khi dev không thay thế token __SUPABASE_*__).
+const rawSupabaseUrl =
+  import.meta.env.VITE_SUPABASE_URL ??
+  (typeof __SUPABASE_URL__ !== 'undefined' ? __SUPABASE_URL__ : '')
+const rawSupabaseAnonKey =
+  import.meta.env.VITE_SUPABASE_ANON_KEY ??
+  (typeof __SUPABASE_PUBLIC_KEY__ !== 'undefined' ? __SUPABASE_PUBLIC_KEY__ : '')
+
+export const supabaseUrl = String(rawSupabaseUrl).trim().replace(/\/+$/, '')
+export const supabaseAnonKey = String(rawSupabaseAnonKey).trim()
 // Chỉ blacklist placeholder, KHÔNG blacklist project thật
 const isDeadSupabaseHost = /your-project-id/i.test(supabaseUrl)
 

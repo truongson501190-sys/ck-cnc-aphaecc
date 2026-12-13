@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { toast } from 'sonner';
 import { AuditLogEntry } from '@/types/system';
 import { usePermission } from '@/hooks/usePermission';
-import { getSupabase } from '@/supabase';
+import { requestBackend } from '@/lib/backendApi';
 
 const actionLabels: Record<AuditLogEntry['action'], string> = {
   login: 'Login',
@@ -46,26 +46,17 @@ export default function AuditLog() {
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
-    const client = getSupabase();
-    if (!client) {
-      setLogs([]);
-      return;
-    }
-    void client
-      .from('audit_logs')
-      .select('id, occurred_at, user_id, action, table_name, record_id')
-      .order('occurred_at', { ascending: false })
-      .limit(500)
-      .then(({ data, error }: {
-        data: Array<{ id: string; occurred_at: string; user_id: string | null; action: string; table_name: string; record_id: string | null }> | null;
-        error: { message: string } | null;
-      }) => {
-        if (error) {
-          console.error('Không thể tải nhật ký audit:', error);
-          toast.error(error.message);
-          setLogs([]);
-          return;
-        }
+    void (async () => {
+      try {
+        const response = await requestBackend('/api/audit-logs?limit=500');
+        const data = (await response.json()) as Array<{
+          id: string;
+          occurred_at: string;
+          user_id: string | null;
+          action: string;
+          table_name: string;
+          record_id: string | null;
+        }>;
         setLogs((data || []).map((row: any) => ({
           id: row.id,
           user: row.user_id || 'system',
@@ -75,7 +66,12 @@ export default function AuditLog() {
           ipAddress: '',
           createdAt: row.occurred_at,
         })));
-      });
+      } catch (err) {
+        console.error('Không thể tải nhật ký audit:', err);
+        toast.error(err instanceof Error ? err.message : 'Lỗi tải audit log');
+        setLogs([]);
+      }
+    })();
   }, []);
 
   const filteredLogs = useMemo(() => {

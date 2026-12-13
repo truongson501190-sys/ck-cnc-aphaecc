@@ -1,4 +1,3 @@
-import { postStockMovement } from '@/api/stockMovement';
 import { requestBackend } from '@/lib/backendApi';
 
 // ============================================================================
@@ -311,65 +310,17 @@ export async function deleteDocument(
 }
 
 // ============================================================================
-// POST — ghi ledger (THÊM MỚI)
+// POST — ghi ledger ATOMIC (all-or-nothing)
 // ============================================================================
 
-async function postOneLine(args: {
-  kind: 'IN' | 'OUT' | 'OIL_OUT' | 'TRANSFER';
-  productId: string;
-  quantity: number;
-  unitCost: number;
-  warehouseId?: string | null;
-  fromWarehouseId?: string | null;
-  toWarehouseId?: string | null;
-  documentId: string;
-  documentLineId: string;
-  notes: string;
-}): Promise<{ ok: true; ledgerIds: string[] } | { ok: false; error: string }> {
-  const idem = `doc:${args.documentId}:${args.documentLineId}`;
-  const input: Parameters<typeof postStockMovement>[0] = {
-    kind: args.kind,
-    productId: args.productId,
-    quantity: args.kind === 'IN' ? args.quantity : Math.abs(args.quantity),
-    unitCost: args.unitCost,
-    documentId: args.documentId,
-    documentLineId: args.documentLineId,
-    notes: args.notes,
-    legacyTransactionId: idem,
-    reference: `DOC-${args.documentId.slice(0, 8)}`,
-  };
-
-  if (args.kind === 'IN') {
-    if (!args.warehouseId) return { ok: false, error: 'IN requires warehouseId' };
-    input.warehouseId = args.warehouseId;
-  } else if (args.kind === 'OUT') {
-    if (!args.warehouseId) return { ok: false, error: 'OUT requires warehouseId' };
-    input.warehouseId = args.warehouseId;
-  } else {
-    if (!args.fromWarehouseId || !args.toWarehouseId) {
-      return { ok: false, error: 'TRANSFER requires from + to warehouse' };
-    }
-    input.fromWarehouseId = args.fromWarehouseId;
-    input.toWarehouseId = args.toWarehouseId;
-  }
-
-  let ids: string[];
-  try {
-    ids = await postStockMovement(input);
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : 'Stock movement failed' };
-  }
-
-  const expected = args.kind === 'TRANSFER' ? 2 : 1;
-  if (ids.length !== expected) {
-    return { ok: false, error: `RPC trả ${ids.length} dòng (kỳ vọng ${expected})` };
-  }
-  return { ok: true, ledgerIds: ids };
-}
-
 /**
- * Ghi ledger cho document (IN/OUT/TRANSFER) + chuyển workflow status.
+ * Ghi sổ cho document (IN/OUT/OIL_OUT/TRANSFER) bằng 1 RPC PL/pgSQL duy nhất.
  * Phải gọi SAU createDocument().
+ *
+ * Việc ghi ledger tất cả các dòng + chuyển trạng thái diễn ra trong 1
+ * transaction ở backend (post_stock_document_atomic). Nếu bất kỳ dòng nào lỗi
+ * (VD âm kho) thì rollback toàn bộ — không còn dữ liệu lệch. Nhân viên thực
+ * hiện được backend lấy từ session (tham số createdBy giữ để tương thích).
  */
 export async function postDocument(
   documentId: string,
@@ -378,11 +329,11 @@ export async function postDocument(
   | { ok: true; ledgerIds: string[]; linesPosted: number }
   | { ok: false; error: string }
 > {
-  // Load doc + lines
+  // Pre-check nhanh phía client (backend vẫn enforce lại trong RPC)
   const docRes = await getDocumentById(documentId);
   if (!docRes.ok) return { ok: false, error: docRes.error };
 
-  const { document: doc, lines } = docRes;
+  const { document: doc } = docRes;
 
   if (doc.posted_at) {
     return { ok: false, error: 'Phiếu đã được ghi ledger trước đó' };
@@ -400,52 +351,24 @@ export async function postDocument(
     return { ok: false, error: `document_type không được hỗ trợ: ${doc.document_type}` };
   }
 
-  const docType = doc.document_type as 'IN' | 'OUT' | 'OIL_OUT' | 'TRANSFER';
-  const ledgerIds: string[] = [];
-  let linesPosted = 0;
-
-  for (const line of lines) {
-    const res = await postOneLine({
-      kind: docType,
-      productId: line.product_id,
-      quantity: Number(line.quantity),
-      unitCost: Number(line.unit_cost ?? 0),
-      warehouseId: doc.warehouse_id,
-      fromWarehouseId: doc.from_warehouse_id,
-      toWarehouseId: doc.to_warehouse_id,
-      documentId: doc.id,
-      documentLineId: line.id,
-      notes: `${docType} — ${doc.reference_number} — line ${line.line_no}`,
+  try {
+    const result = await backendJson<{
+      success: boolean;
+      document_id: string;
+      lines_posted: number;
+      ledger_entry_ids: string[];
+    }>(`/api/stock-documents/${encodeURIComponent(documentId)}/post`, {
+      method: 'POST',
     });
-
-    if (!res.ok) {
-      const progressMessage = linesPosted === 0
-        ? 'Không có dòng ledger nào được ghi; không cần rollback.'
-        : `Đã ghi ${linesPosted} dòng trước đó — cần rollback thủ công cho doc ${doc.id}.`;
-      return {
-        ok: false,
-        error: `Line ${line.line_no} (${line.product_id}): ${res.error}. ${progressMessage}`,
-      };
-    }
-
-    ledgerIds.push(...res.ledgerIds);
-    linesPosted++;
-  }
-
-  // Update workflow
-  const statusResult = await updateWorkflowStatus(
-    documentId,
-    docType === 'IN' ? 'received' : 'transferred',
-    createdBy ?? ''
-  );
-  if (!statusResult.ok) {
+    return {
+      ok: true,
+      ledgerIds: Array.isArray(result.ledger_entry_ids) ? result.ledger_entry_ids : [],
+      linesPosted: Number(result.lines_posted ?? 0),
+    };
+  } catch (error) {
     return {
       ok: false,
-      error:
-        `Đã ghi ${ledgerIds.length} dòng ledger nhưng update doc lỗi: ${statusResult.error}. ` +
-        `Cần rollback thủ công cho doc ${doc.id}.`,
+      error: error instanceof Error ? error.message : 'Ghi sổ phiếu kho thất bại.',
     };
   }
-
-  return { ok: true, ledgerIds, linesPosted };
 }
