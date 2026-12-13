@@ -320,11 +320,10 @@ export async function deleteDocument(
  * Việc ghi ledger tất cả các dòng + chuyển trạng thái diễn ra trong 1
  * transaction ở backend (post_stock_document_atomic). Nếu bất kỳ dòng nào lỗi
  * (VD âm kho) thì rollback toàn bộ — không còn dữ liệu lệch. Nhân viên thực
- * hiện được backend lấy từ session (tham số createdBy giữ để tương thích).
+ * hiện được backend lấy từ session (header x-client-msnv từ JWT).
  */
 export async function postDocument(
-  documentId: string,
-  createdBy?: string
+  documentId: string
 ): Promise<
   | { ok: true; ledgerIds: string[]; linesPosted: number }
   | { ok: false; error: string }

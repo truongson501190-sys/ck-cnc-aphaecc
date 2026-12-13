@@ -5,6 +5,7 @@ import type { User, UserPermissions } from '@/types/user';
 import { EmployeeService } from '@/services/employeeService';
 import { PermissionService } from '@/services/permissionService';
 import { verifyPassword } from '@/lib/passwordUtils';
+import { isSuperAdmin } from '@/lib/authRoles';
 
 interface AuthState {
   user: User | null;
@@ -143,7 +144,7 @@ export const useAuthStore = create<AuthState>()(
       hasPermission: (module: string, level: 'view' | 'edit') => {
         const { user } = get();
         if (!user) return false;
-        if (user.role === 'admin' || user.msnv === '1118') return true;
+        if (isSuperAdmin(user)) return true;
         if (!user.permissions) return false;
         const flag = user.permissions[module];
         if (!flag) return false;

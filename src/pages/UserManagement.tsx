@@ -28,6 +28,7 @@ import { hashPassword } from '@/lib/passwordUtils';
 import { EmployeeService, type Employee as ServiceEmployee } from '@/services/employeeService';
 import { PermissionService } from '@/services/permissionService';
 import { useAuth } from '@/contexts/AuthContext';
+import { isProtectedAdmin } from '@/lib/authRoles';
 
 // ==================== CONSTANTS ====================
 
@@ -339,7 +340,7 @@ export function UserManagement() {
 
   // ===== SOFT DELETE - Chỉ khóa =====
   const handleSoftDelete = async (targetMsnv: string, name: string) => {
-    if (targetMsnv === '1118') {
+    if (isProtectedAdmin(targetMsnv)) {
       toast.error('Không thể khóa tài khoản Admin');
       return;
     }
@@ -375,7 +376,7 @@ export function UserManagement() {
 
   // ===== HARD DELETE - Xóa vĩnh viễn =====
   const handleHardDelete = async (targetMsnv: string, name: string) => {
-    if (targetMsnv === '1118') {
+    if (isProtectedAdmin(targetMsnv)) {
       toast.error('Không thể xóa tài khoản Admin');
       return;
     }
@@ -750,7 +751,7 @@ export function UserManagement() {
                             </TableCell>
                             <TableCell className="font-medium text-slate-800">
                               {emp.ho_ten}
-                              {emp.msnv === '1118' && (
+                              {isProtectedAdmin(emp.msnv) && (
                                 <Badge className="ml-2 text-[10px] bg-red-100 text-red-700 hover:bg-red-100">
                                   Admin
                                 </Badge>
@@ -795,7 +796,7 @@ export function UserManagement() {
                                 >
                                   <Key className="w-3.5 h-3.5" />
                                 </Button>
-                                {emp.msnv !== '1118' && (
+                                {!isProtectedAdmin(emp.msnv) && (
                                   <>
                                     {/* 🔵 Nút Khóa (Soft Delete) */}
                                     <Button

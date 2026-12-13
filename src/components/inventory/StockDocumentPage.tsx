@@ -94,7 +94,7 @@ export function StockDocumentPage({ type, title }: Props) {
       }
 
       // Bước 2: post ledger
-      const r2 = await postDocument(r1.documentId, currentUser.id);
+      const r2 = await postDocument(r1.documentId);
       if (!r2.ok) {
         toast.error('Ghi ledger lỗi: ' + r2.error);
         return;

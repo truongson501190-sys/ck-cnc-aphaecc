@@ -7,6 +7,7 @@ import { hasPermissionFlag } from '../lib/permissions';
 import { requestBackend } from '../lib/backendApi';
 import { supabase, supabaseAnonKey, supabaseUrl } from '../lib/supabase';
 import type { Employee } from '../services/employeeService';
+import { isSuperAdmin } from '../lib/authRoles';
 
 const LEGACY_BACKEND_ACCESS_TOKEN_KEY = 'backendAccessToken';
 
@@ -242,7 +243,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       console.log('❌ hasPermission: User not logged in');
       return false;
     }
-    if (user.role === 'admin' || user.msnv === '1118') {
+    if (isSuperAdmin(user)) {
       console.log('✅ hasPermission: Admin or super user');
       return true;
     }
@@ -277,7 +278,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     user,
     accessToken,
     isAuthenticated: !!user,
-    isAdmin: user?.role === 'admin' || user?.msnv === '1118',
+    isAdmin: isSuperAdmin(user),
     login,
     logout,
     updateProfile,

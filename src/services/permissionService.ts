@@ -12,6 +12,7 @@ import {
   createDefaultPermissions,
   PERMISSION_KEYS,
 } from '../lib/permissions';
+import { isProtectedAdmin } from '../lib/authRoles';
 
 export interface UserPermission {
   id?: string;
@@ -28,7 +29,7 @@ export interface UserPermission {
 }
 
 function getLocalPermissionsFallback(msnv: string): UserPermissions {
-  return msnv === '1118'
+  return isProtectedAdmin(msnv)
     ? createAdminPermissions()
     : createDefaultPermissions();
 }

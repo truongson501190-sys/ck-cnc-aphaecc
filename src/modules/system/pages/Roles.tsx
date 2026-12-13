@@ -21,6 +21,7 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { isProtectedAdmin } from '@/lib/authRoles';
 import { hasSupabaseConfig, supabase } from '@/supabase';
 import {
   PERMISSION_GROUPS as CANONICAL_PERMISSION_GROUPS,
@@ -177,7 +178,7 @@ export function Roles() {
       }
 
       const nonAdminUsers: EmployeeProfile[] = (employees as any[])
-        .filter(emp => emp.msnv !== '1118')
+        .filter(emp => !isProtectedAdmin(emp.msnv))
         .map(emp => ({
           msnv: emp.msnv,
           hoTen: emp.ho_ten || emp.hoTen || '',

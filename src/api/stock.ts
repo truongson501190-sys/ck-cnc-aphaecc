@@ -125,7 +125,7 @@ export async function postStockDocument(
     }
   }
 
-  const posted = await postDocument(documentId, document.created_by || document.operator);
+  const posted = await postDocument(documentId);
   if (!posted.ok) {
     return { ok: false, documentId, error: posted.error, ledgerPosted: false };
   }

@@ -91,6 +91,7 @@ export const NhapKho: React.FC = () => {
 
   // Edit state
   const [editOpen, setEditOpen] = useState(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [editFormData, setEditFormData] = useState<any>(null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -160,8 +161,10 @@ export const NhapKho: React.FC = () => {
   }, [currentPage, fromDate, searchTerm, toDate]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadImports();
     return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       loadRequestId.current++;
     };
   }, [loadImports]);
@@ -218,7 +221,7 @@ export const NhapKho: React.FC = () => {
     });
     if (!r1.ok) throw new Error(r1.error);
 
-    const r2 = await postDocument(r1.documentId, transaction.created_by);
+    const r2 = await postDocument(r1.documentId);
     if (!r2.ok) throw new Error(r2.error);
 
     await queryClient.invalidateQueries({ queryKey: ['inventory'] });
@@ -895,7 +898,7 @@ export const NhapKho: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {editFormData.items.map((item: any, idx: number) => (
+                        {editFormData.items.map((item, idx: number) => (
                           <tr key={idx} className="border-t">
                             <td className="px-3 py-2">{item.tenChungLoai}</td>
                             <td className="px-3 py-2 text-right">{item.soLuong}</td>
@@ -952,6 +955,7 @@ export const NhapKho: React.FC = () => {
           <DialogHeader>
             <DialogTitle className="text-xl">📄 Chi tiết phiếu nhập</DialogTitle>
           </DialogHeader>
+          {/* eslint-disable-next-line react-hooks/static-components */}
           {selectedImport && <PhieuNhapContent data={selectedImport} />}
           <div className="flex justify-end gap-3 mt-4 pt-4 border-t">
             <Button variant="outline" onClick={() => setViewOpen(false)}>

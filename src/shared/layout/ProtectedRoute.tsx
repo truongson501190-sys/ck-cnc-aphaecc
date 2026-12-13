@@ -2,6 +2,7 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
+import { isSuperAdmin } from '@/lib/authRoles';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -33,7 +34,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   // =========================
   // ADMIN LUÔN CÓ TOÀN QUYỀN
   // =========================
-  if (user.role === 'admin' || user.msnv === '1118') {
+  if (isSuperAdmin(user)) {
     return <>{children}</>;
   }
 

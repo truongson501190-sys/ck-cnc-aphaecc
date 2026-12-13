@@ -262,7 +262,7 @@ export const XuatVatTuTieuHao: React.FC = () => {
           }
         }
 
-        const postingResult = await postDocument(exp.id, user?.msnv || '');
+        const postingResult = await postDocument(exp.id);
         if (!postingResult.ok) throw new Error(postingResult.error);
       }
 

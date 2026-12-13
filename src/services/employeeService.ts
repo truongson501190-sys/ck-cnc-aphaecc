@@ -3,6 +3,7 @@ import bcryptjs from 'bcryptjs';
 import { supabase } from '../lib/supabase';
 import { hashPassword, verifyPassword } from '../lib/passwordUtils';
 import type { UserPermissions } from '../types/user';
+import { isProtectedAdmin, SUPER_ADMIN_MSNV } from '../lib/authRoles';
 
 const LOCAL_ADMIN_PASSWORD_HASH = bcryptjs.hashSync('admin123', 12);
 
@@ -30,7 +31,7 @@ function syncLocalEmployeeSeed(): Employee[] {
   // Chỉ seed admin trong DEV. Production phải có admin thật trong Supabase employees table.
   if (!import.meta.env.DEV) return [];
   const seed: Employee = {
-    msnv: '1118',
+    msnv: SUPER_ADMIN_MSNV,
     ho_ten: 'Nguyễn Trường Sơn',
     role: 'admin',
     role_group: 'Admin',
@@ -44,7 +45,7 @@ function syncLocalEmployeeSeed(): Employee[] {
   if (typeof window === 'undefined') return [seed];
 
   const existing = readLocalEmployeeRecords();
-  const found = existing.find(emp => emp.msnv === '1118');
+  const found = existing.find(emp => emp.msnv === SUPER_ADMIN_MSNV);
   if (found) return existing;
 
   const merged = [seed, ...existing];
@@ -202,7 +203,7 @@ export const EmployeeService = {
    */
   async delete(msnv: string): Promise<void> {
     // Check if admin
-    if (msnv === '1118') {
+    if (isProtectedAdmin(msnv)) {
       throw new Error('Cannot delete admin user');
     }
 
@@ -217,7 +218,7 @@ export const EmployeeService = {
    * Hard delete an employee (permanent)
    */
   async hardDelete(msnv: string): Promise<void> {
-    if (msnv === '1118') {
+    if (isProtectedAdmin(msnv)) {
       throw new Error('Cannot delete admin user');
     }
 
