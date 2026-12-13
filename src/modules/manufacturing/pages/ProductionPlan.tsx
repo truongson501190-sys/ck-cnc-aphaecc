@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -55,9 +56,12 @@ import {
   Cpu,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   Link2,
   LayoutList,
   Plus,
+  Settings,
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -686,6 +690,66 @@ function InlineNumberInput({
   );
 }
 
+// ============================================================================
+// CỘT HIỂN THỊ CỦA BẢNG CHÍNH (Column visibility — lưu localStorage)
+// ============================================================================
+
+export type PlanColumnKey =
+  | 'category'
+  | 'project'
+  | 'drawingNo'
+  | 'description'
+  | 'start'
+  | 'finish'
+  | 'actualStart'
+  | 'actualFinish'
+  | 'qty'
+  | 'done'
+  | 'remaining'
+  | 'time'
+  | 'total'
+  | 'days'
+  | 'shift'
+  | 'progress';
+
+export const PLAN_COLUMN_OPTIONS: { key: PlanColumnKey; label: string }[] = [
+  { key: 'qty', label: 'Qty (Số lượng)' },
+  { key: 'done', label: 'Qty Comp. (Đã hoàn thành)' },
+  { key: 'remaining', label: 'Rem. (Số lượng còn lại)' },
+  { key: 'days', label: 'Days (Số ngày)' },
+  { key: 'category', label: 'Nhóm (Phân loại máy)' },
+  { key: 'project', label: 'Project (Dự án)' },
+  { key: 'drawingNo', label: 'Drw No (Bản vẽ)' },
+  { key: 'description', label: 'Description (Mô tả)' },
+  { key: 'shift', label: 'Shift (Ca làm việc)' },
+  { key: 'progress', label: '% Complete (Tiến độ)' },
+  { key: 'actualStart', label: 'Actual Start (Thực tế bắt đầu)' },
+  { key: 'actualFinish', label: 'Actual Finish (Thực tế kết thúc)' },
+];
+
+type PlanColumnVisibility = Record<PlanColumnKey, boolean>;
+
+const DEFAULT_COLUMN_VISIBILITY: PlanColumnVisibility = {
+  category: false,
+  project: true,
+  drawingNo: true,
+  description: true,
+  start: true,
+  finish: true,
+  actualStart: true,
+  actualFinish: true,
+  qty: true,
+  done: true,
+  remaining: true,
+  time: true,
+  total: true,
+  days: true,
+  shift: true,
+  progress: true,
+};
+
+const COLUMN_VISIBILITY_STORAGE_KEY = 'productionPlan.visibleColumns.v4';
+
 export function ProductionPlan() {
   const navigate = useNavigate();
   const { canEdit } = usePermission();
@@ -713,6 +777,30 @@ export function ProductionPlan() {
 
   const [viewMode, setViewMode] = useState<'table' | 'machine'>('table');
 
+  // Cài đặt cột hiển thị bảng chính (C3) — khôi phục từ localStorage
+  const [visibleColumns, setVisibleColumns] = useState<PlanColumnVisibility>(() => {
+    if (typeof window === 'undefined') return DEFAULT_COLUMN_VISIBILITY;
+    try {
+      const raw = localStorage.getItem(COLUMN_VISIBILITY_STORAGE_KEY);
+      if (!raw) return DEFAULT_COLUMN_VISIBILITY;
+      const parsed = JSON.parse(raw) as Partial<PlanColumnVisibility>;
+      return { ...DEFAULT_COLUMN_VISIBILITY, ...parsed };
+    } catch {
+      return DEFAULT_COLUMN_VISIBILITY;
+    }
+  });
+
+  // Hiện/Ẩn dải ngày timeline (C2)
+  const [showTimeline, setShowTimeline] = useState<boolean>(true);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLUMN_VISIBILITY_STORAGE_KEY, JSON.stringify(visibleColumns));
+    } catch {
+      /* bỏ qua lỗi lưu localStorage */
+    }
+  }, [visibleColumns]);
+
   const [activeCategoryTab, setActiveCategoryTab] = useState<'all' | MachineCategory>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -722,7 +810,7 @@ export function ProductionPlan() {
   const [expandedMachines, setExpandedMachines] = useState<Set<string>>(new Set());
 
   const [viewMonth, setViewMonth] = useState<string>(() => format(new Date(), 'yyyy-MM'));
-  const [monthSpan, setMonthSpan] = useState<1 | 2>(2);
+  const [monthSpan, setMonthSpan] = useState<number>(2);
   const [skipSunday, setSkipSunday] = useState<boolean>(true);
 
   const [formData, setFormData] = useState<Omit<ExtendedPlanEntry, 'id'>>(emptyFormState);
@@ -1553,6 +1641,56 @@ export function ProductionPlan() {
   const headerChecked =
     filteredPlans.length > 0 && filteredPlans.every((p) => selectedIds.includes(p.id));
 
+  // Tính colSpan ĐỘNG cho từng nhóm cột + tổng số cột (C1/C2 — co giãn khi ẩn/hiện)
+  const leaderColSpan =
+    3 + // ☑, Job No, Machine
+    (visibleColumns.category ? 1 : 0) +
+    (visibleColumns.project ? 1 : 0) +
+    (visibleColumns.drawingNo ? 1 : 0) +
+    (visibleColumns.description ? 1 : 0);
+  const planGroupColSpan = (visibleColumns.start ? 1 : 0) + (visibleColumns.finish ? 1 : 0);
+  const actualGroupColSpan =
+    (visibleColumns.actualStart ? 1 : 0) + (visibleColumns.actualFinish ? 1 : 0);
+  const qtyGroupColSpan =
+    (visibleColumns.qty ? 1 : 0) +
+    (visibleColumns.done ? 1 : 0) +
+    (visibleColumns.remaining ? 1 : 0);
+  const timeGroupColSpan =
+    (visibleColumns.time ? 1 : 0) + (visibleColumns.total ? 1 : 0) + (visibleColumns.days ? 1 : 0);
+
+  // Bấm vào Header nhóm để bật/tắt toàn bộ cột con (BƯỚC 2)
+  const toggleGroup = (keys: PlanColumnKey[]) => {
+    setVisibleColumns((prev) => {
+      const allOn = keys.every((k) => prev[k]);
+      const next = { ...prev };
+      keys.forEach((k) => {
+        next[k] = !allOn;
+      });
+      return next;
+    });
+  };
+
+  // Hiển thị ngày dạng DD/MM/YYYY (nhận cả ISO yyyy-MM-dd)
+  const formatDateVN = (dateStr?: string) => {
+    if (!dateStr) return '';
+    const d = parseISO(dateStr);
+    return isValid(d) ? format(d, 'dd/MM/yyyy') : dateStr;
+  };
+  const fixedVisibleCount =
+    leaderColSpan +
+    planGroupColSpan +
+    actualGroupColSpan +
+    qtyGroupColSpan +
+    timeGroupColSpan +
+    (visibleColumns.shift ? 1 : 0) +
+    (visibleColumns.progress ? 1 : 0) +
+    1; // Action
+  const totalColSpan = fixedVisibleCount + (showTimeline ? timelineDays.length : 0);
+
+  const allColumnsVisible = (Object.keys(visibleColumns) as PlanColumnKey[]).every(
+    (k) => visibleColumns[k]
+  );
+
   return (
     <div className="min-h-screen bg-slate-100 p-4">
       <div className="space-y-4">
@@ -1714,15 +1852,80 @@ export function ProductionPlan() {
                   <SelectItem value="hold">Tạm dừng (Hold)</SelectItem>
                 </SelectContent>
               </Select>
-              <div className="flex items-center gap-1.5 ml-auto">
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="outline" size="sm">
+                      <Settings className="w-4 h-4 mr-2" /> Cài đặt cột
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-72">
+                    <div className="text-sm font-semibold mb-3">Hiển thị cột</div>
+                    <div className="space-y-2.5">
+                      {PLAN_COLUMN_OPTIONS.map((opt) => (
+                        <label
+                          key={opt.key}
+                          className="flex items-center gap-2 text-sm cursor-pointer select-none"
+                        >
+                          <Checkbox
+                            checked={visibleColumns[opt.key]}
+                            onCheckedChange={(checked) =>
+                              setVisibleColumns((prev) => ({ ...prev, [opt.key]: checked === true }))
+                            }
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setMonthSpan(monthSpan === 1 ? 2 : 1)}
+                  title={allColumnsVisible ? 'Ẩn tất cả cột' : 'Hiện tất cả cột'}
+                  onClick={() =>
+                    setVisibleColumns(() => {
+                      const next = {} as PlanColumnVisibility;
+                      (Object.keys(DEFAULT_COLUMN_VISIBILITY) as PlanColumnKey[]).forEach((k) => {
+                        next[k] = !allColumnsVisible;
+                      });
+                      return next;
+                    })
+                  }
                 >
-                  <CalendarDays className="w-4 h-4 mr-1" /> {monthSpan} Tháng
+                  {allColumnsVisible ? (
+                    <EyeOff className="w-4 h-4 mr-1" />
+                  ) : (
+                    <Eye className="w-4 h-4 mr-1" />
+                  )}
+                  {allColumnsVisible ? 'Ẩn tất cả cột' : 'Hiện tất cả cột'}
                 </Button>
+                <Button
+                  type="button"
+                  variant={showTimeline ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => setShowTimeline((v) => !v)}
+                  title="Hiện/Ẩn dải ngày (timeline)"
+                >
+                  {showTimeline ? (
+                    <Eye className="w-4 h-4 mr-1" />
+                  ) : (
+                    <EyeOff className="w-4 h-4 mr-1" />
+                  )}
+                  Dải ngày
+                </Button>
+                <Select value={String(monthSpan)} onValueChange={(v) => setMonthSpan(Number(v))}>
+                  <SelectTrigger className="h-9 w-[130px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">1 Tháng</SelectItem>
+                    <SelectItem value="2">2 Tháng</SelectItem>
+                    <SelectItem value="3">3 Tháng</SelectItem>
+                    <SelectItem value="6">6 Tháng</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Button type="button" variant="outline" size="icon" onClick={() => shiftMonth(-1)}>
                   <ChevronLeft className="w-4 h-4" />
                 </Button>
@@ -1747,18 +1950,63 @@ export function ProductionPlan() {
               <Table>
                 <TableHeader className="sticky top-0 bg-white z-20 shadow-sm">
                   <TableRow className="bg-slate-50">
-                    <TableHead colSpan={19} className="text-xs font-semibold text-slate-600 uppercase">
+                    <TableHead colSpan={leaderColSpan} className="text-xs font-semibold text-slate-600 uppercase">
                       Kế hoạch chi tiết (Sửa nhanh Done & Shift trực tiếp trên bảng)
                     </TableHead>
-                    {monthGroups.map((mg) => (
+                    {planGroupColSpan > 0 && (
                       <TableHead
-                        key={mg.key}
-                        colSpan={mg.count}
-                        className="text-center font-bold text-slate-800 bg-blue-50/70 border-l"
+                        colSpan={planGroupColSpan}
+                        onClick={() => toggleGroup(['start', 'finish'])}
+                        title="Bấm để ẩn/hiện nhóm Kế hoạch"
+                        className="text-center text-xs font-semibold text-slate-700 bg-amber-50/60 border-l cursor-pointer hover:bg-amber-100 select-none"
                       >
-                        {mg.label}
+                        Kế hoạch
                       </TableHead>
-                    ))}
+                    )}
+                    {actualGroupColSpan > 0 && (
+                      <TableHead
+                        colSpan={actualGroupColSpan}
+                        onClick={() => toggleGroup(['actualStart', 'actualFinish'])}
+                        title="Bấm để ẩn/hiện nhóm Thực tế"
+                        className="text-center text-xs font-semibold text-slate-700 bg-emerald-50/60 border-l cursor-pointer hover:bg-emerald-100 select-none"
+                      >
+                        Thực tế
+                      </TableHead>
+                    )}
+                    {qtyGroupColSpan > 0 && (
+                      <TableHead
+                        colSpan={qtyGroupColSpan}
+                        onClick={() => toggleGroup(['qty', 'done', 'remaining'])}
+                        title="Bấm để ẩn/hiện nhóm Số lượng"
+                        className="text-center text-xs font-semibold text-slate-700 bg-sky-50/60 border-l cursor-pointer hover:bg-sky-100 select-none"
+                      >
+                        Số lượng
+                      </TableHead>
+                    )}
+                    {timeGroupColSpan > 0 && (
+                      <TableHead
+                        colSpan={timeGroupColSpan}
+                        onClick={() => toggleGroup(['time', 'total', 'days'])}
+                        title="Bấm để ẩn/hiện nhóm Thời gian"
+                        className="text-center text-xs font-semibold text-slate-700 bg-violet-50/60 border-l cursor-pointer hover:bg-violet-100 select-none"
+                      >
+                        Thời gian (h)
+                      </TableHead>
+                    )}
+                    {visibleColumns.shift && <TableHead className="border-l" />}
+                    {visibleColumns.progress && <TableHead className="border-l" />}
+                    {showTimeline &&
+                      monthGroups.map((mg, index) => (
+                        <TableHead
+                          key={mg.key}
+                          colSpan={mg.count}
+                          className={`text-center font-bold text-slate-800 border-l ${
+                            index % 2 === 0 ? 'bg-slate-100' : 'bg-white'
+                          }`}
+                        >
+                          {mg.label}
+                        </TableHead>
+                      ))}
                     <TableHead />
                   </TableRow>
                   <TableRow>
@@ -1776,40 +2024,74 @@ export function ProductionPlan() {
                     <TableHead className="sticky left-[130px] bg-white z-30 min-w-[195px] border-r">
                       Machine
                     </TableHead>
-                    <TableHead className="min-w-[105px]">Nhóm</TableHead>
-                    <TableHead className="min-w-[125px]">Project</TableHead>
-                    <TableHead className="min-w-[95px]">Drw No</TableHead>
-                    <TableHead className="min-w-[210px]">Description</TableHead>
-                    <TableHead className="min-w-[100px]">Start</TableHead>
-                    <TableHead className="min-w-[100px]">Finish</TableHead>
-                    <TableHead className="min-w-[100px]">Actual Start</TableHead>
-                    <TableHead className="min-w-[100px]">Actual Finish</TableHead>
-                    <TableHead className="text-right">Qty</TableHead>
-                    <TableHead className="text-right min-w-[75px]">Done</TableHead>
-                    <TableHead className="text-right">Rem</TableHead>
-                    <TableHead className="text-right">Time(h)</TableHead>
-                    <TableHead className="text-right">Total(h)</TableHead>
-                    <TableHead className="min-w-[135px]">Shift</TableHead>
-                    <TableHead className="min-w-[100px] border-r">% Complete</TableHead>
-                    {timelineDays.map((day) => {
-                      const dayStr = format(day, 'yyyy-MM-dd');
-                      const isToday = dayStr === todayStr;
-                      const isSunday = day.getDay() === 0;
-                      return (
-                        <TableHead
-                          key={dayStr}
-                          className={`text-center min-w-[30px] px-0.5 text-xs ${
-                            isToday
-                              ? 'bg-red-100 text-red-700 font-bold border-x border-red-400'
-                              : isSunday
-                              ? 'bg-slate-100 text-slate-400'
-                              : ''
-                          }`}
-                        >
-                          {format(day, 'dd')}
-                        </TableHead>
-                      );
-                    })}
+                    {visibleColumns.category && (
+                      <TableHead className="min-w-[105px]">Nhóm</TableHead>
+                    )}
+                    {visibleColumns.project && (
+                      <TableHead className="min-w-[125px] max-w-[150px]">Project</TableHead>
+                    )}
+                    {visibleColumns.drawingNo && (
+                      <TableHead className="min-w-[95px] max-w-[150px]">Drw No</TableHead>
+                    )}
+                    {visibleColumns.description && (
+                      <TableHead className="min-w-[150px] max-w-[150px]">Description</TableHead>
+                    )}
+                    {visibleColumns.start && (
+                      <TableHead className="min-w-[100px]">Start</TableHead>
+                    )}
+                    {visibleColumns.finish && (
+                      <TableHead className="min-w-[100px]">Finish</TableHead>
+                    )}
+                    {visibleColumns.actualStart && (
+                      <TableHead className="min-w-[100px]">Actual Start</TableHead>
+                    )}
+                    {visibleColumns.actualFinish && (
+                      <TableHead className="min-w-[100px]">Actual Finish</TableHead>
+                    )}
+                    {visibleColumns.qty && (
+                      <TableHead className="text-right">Qty</TableHead>
+                    )}
+                    {visibleColumns.done && (
+                      <TableHead className="text-right min-w-[75px]">Qty Comp.</TableHead>
+                    )}
+                    {visibleColumns.remaining && (
+                      <TableHead className="text-right">Rem.</TableHead>
+                    )}
+                    {visibleColumns.time && (
+                      <TableHead className="text-right">Time(h)</TableHead>
+                    )}
+                    {visibleColumns.total && (
+                      <TableHead className="text-right">Total(h)</TableHead>
+                    )}
+                    {visibleColumns.days && (
+                      <TableHead className="text-right">Days</TableHead>
+                    )}
+                    {visibleColumns.shift && (
+                      <TableHead className="min-w-[135px]">Shift</TableHead>
+                    )}
+                    {visibleColumns.progress && (
+                      <TableHead className="min-w-[100px] border-r">% Complete</TableHead>
+                    )}
+                    {showTimeline &&
+                      timelineDays.map((day) => {
+                        const dayStr = format(day, 'yyyy-MM-dd');
+                        const isToday = dayStr === todayStr;
+                        const isSunday = day.getDay() === 0;
+                        return (
+                          <TableHead
+                            key={dayStr}
+                            className={`text-center min-w-[20px] px-0.5 text-xs ${
+                              isToday
+                                ? 'bg-red-100 text-red-700 font-bold border-x border-red-400'
+                                : isSunday
+                                ? 'bg-slate-100 text-slate-400'
+                                : ''
+                            }`}
+                          >
+                            {format(day, 'dd')}
+                          </TableHead>
+                        );
+                      })}
                     <TableHead className="sticky right-0 bg-white z-30 text-center border-l">
                       Action
                     </TableHead>
@@ -1819,7 +2101,7 @@ export function ProductionPlan() {
                   {filteredPlans.length === 0 ? (
                     <TableRow>
                       <TableCell
-                        colSpan={19 + timelineDays.length}
+                        colSpan={totalColSpan}
                         className="text-center py-10 text-slate-500"
                       >
                         Không có dữ liệu phù hợp với bộ lọc hiện tại.
@@ -1832,7 +2114,7 @@ export function ProductionPlan() {
                       const machineHeader = (
                         <TableRow key={`machine-${machine}`} className="bg-slate-100/90 hover:bg-slate-100">
                           <TableCell
-                            colSpan={19 + timelineDays.length}
+                            colSpan={totalColSpan}
                             className="sticky left-0 border-y border-slate-200 py-2"
                           >
                             <button
@@ -1918,86 +2200,133 @@ export function ProductionPlan() {
                           >
                             {plan.machine}
                           </TableCell>
-                          <TableCell>
-                            <Badge
-                              variant="outline"
-                              className={
-                                category === 'large'
-                                  ? 'border-amber-500 text-amber-700 bg-amber-50'
-                                  : category === 'portable'
-                                  ? 'border-purple-500 text-purple-700 bg-purple-50'
-                                  : category === 'other'
-                                  ? 'border-slate-400 text-slate-600 bg-slate-50'
-                                  : 'border-sky-500 text-sky-700 bg-sky-50'
-                              }
-                            >
-                              {FEATURE_CATEGORY_LABELS[category]}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>{plan.project}</TableCell>
-                          <TableCell>{plan.drawingNo}</TableCell>
-                          <TableCell className="min-w-[210px]">{plan.description}</TableCell>
-                          <TableCell className="whitespace-nowrap">{plan.startDate}</TableCell>
-                          <TableCell className="whitespace-nowrap">{plan.finishDate}</TableCell>
-                          <TableCell className="whitespace-nowrap">{plan.actualStart}</TableCell>
-                          <TableCell className="whitespace-nowrap">{plan.actualFinish}</TableCell>
-                          <TableCell className="text-right">{plan.qty}</TableCell>
-                          <TableCell className="text-right p-1">
-                            <InlineNumberInput
-                              value={plan.qtyCompleted}
-                              disabled={!canEditOrDelete}
-                              onChange={(value) =>
-                                handleInlineUpdate(plan.id, { qtyCompleted: value })
-                              }
-                              className="h-7 w-16 text-right px-1.5 text-xs ml-auto"
-                            />
-                          </TableCell>
-                          <TableCell className="text-right">{plan.remaining}</TableCell>
-                          <TableCell className="text-right">{plan.hours}</TableCell>
-                          <TableCell className="text-right">{plan.totalHours}</TableCell>
-                          <TableCell className="p-1">
-                            <Select
-                              disabled={!canEditOrDelete}
-                              value={featureNormalizeShiftValue(plan.shift)}
-                              onValueChange={(val) => handleInlineUpdate(plan.id, { shift: val })}
-                            >
-                              <SelectTrigger className="h-7 w-[125px] text-xs px-2">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {FEATURE_SHIFT_OPTIONS.map((opt) => (
-                                  <SelectItem key={opt.value} value={opt.value}>
-                                    {opt.shortLabel}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </TableCell>
-                          <TableCell className="border-r">
-                            <div className="w-[85px]">
-                              <div className="w-full bg-slate-200 rounded overflow-hidden">
-                                <div
-                                  className="h-2.5 rounded transition-all"
-                                  style={{
-                                    width: `${Math.min(100, Math.max(0, plan.progress))}%`,
-                                    backgroundColor: isHold
-                                      ? '#9333ea'
-                                      : plan.progress >= 100
-                                      ? '#22c55e'
-                                      : delayed
-                                      ? '#ef4444'
-                                      : plan.progress >= 50
-                                      ? '#3b82f6'
-                                      : '#f59e0b',
-                                  }}
-                                />
+                          {visibleColumns.category && (
+                            <TableCell>
+                              <Badge
+                                variant="outline"
+                                className={
+                                  category === 'large'
+                                    ? 'border-amber-500 text-amber-700 bg-amber-50'
+                                    : category === 'portable'
+                                    ? 'border-purple-500 text-purple-700 bg-purple-50'
+                                    : category === 'other'
+                                    ? 'border-slate-400 text-slate-600 bg-slate-50'
+                                    : 'border-sky-500 text-sky-700 bg-sky-50'
+                                }
+                              >
+                                {FEATURE_CATEGORY_LABELS[category]}
+                              </Badge>
+                            </TableCell>
+                          )}
+                          {visibleColumns.project && (
+                            <TableCell className="truncate max-w-[150px]" title={plan.project}>
+                              {plan.project}
+                            </TableCell>
+                          )}
+                          {visibleColumns.drawingNo && (
+                            <TableCell className="truncate max-w-[150px]" title={plan.drawingNo}>
+                              {plan.drawingNo}
+                            </TableCell>
+                          )}
+                          {visibleColumns.description && (
+                            <TableCell className="truncate max-w-[150px]" title={plan.description}>
+                              {plan.description}
+                            </TableCell>
+                          )}
+                          {visibleColumns.start && (
+                            <TableCell className="whitespace-nowrap">
+                              {formatDateVN(plan.startDate)}
+                            </TableCell>
+                          )}
+                          {visibleColumns.finish && (
+                            <TableCell className="whitespace-nowrap">
+                              {formatDateVN(plan.finishDate)}
+                            </TableCell>
+                          )}
+                          {visibleColumns.actualStart && (
+                            <TableCell className="whitespace-nowrap">
+                              {formatDateVN(plan.actualStart)}
+                            </TableCell>
+                          )}
+                          {visibleColumns.actualFinish && (
+                            <TableCell className="whitespace-nowrap">
+                              {formatDateVN(plan.actualFinish)}
+                            </TableCell>
+                          )}
+                          {visibleColumns.qty && (
+                            <TableCell className="text-right">{plan.qty}</TableCell>
+                          )}
+                          {visibleColumns.done && (
+                            <TableCell className="text-right p-1">
+                              <InlineNumberInput
+                                value={plan.qtyCompleted}
+                                disabled={!canEditOrDelete}
+                                onChange={(value) =>
+                                  handleInlineUpdate(plan.id, { qtyCompleted: value })
+                                }
+                                className="h-7 w-16 text-right px-1.5 text-xs ml-auto"
+                              />
+                            </TableCell>
+                          )}
+                          {visibleColumns.remaining && (
+                            <TableCell className="text-right">{plan.remaining}</TableCell>
+                          )}
+                          {visibleColumns.time && (
+                            <TableCell className="text-right">{plan.hours}</TableCell>
+                          )}
+                          {visibleColumns.total && (
+                            <TableCell className="text-right">{plan.totalHours}</TableCell>
+                          )}
+                          {visibleColumns.days && (
+                            <TableCell className="text-right">{plan.days}</TableCell>
+                          )}
+                          {visibleColumns.shift && (
+                            <TableCell className="p-1">
+                              <Select
+                                disabled={!canEditOrDelete}
+                                value={featureNormalizeShiftValue(plan.shift)}
+                                onValueChange={(val) => handleInlineUpdate(plan.id, { shift: val })}
+                              >
+                                <SelectTrigger className="h-7 w-[125px] text-xs px-2">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {FEATURE_SHIFT_OPTIONS.map((opt) => (
+                                    <SelectItem key={opt.value} value={opt.value}>
+                                      {opt.shortLabel}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </TableCell>
+                          )}
+                          {visibleColumns.progress && (
+                            <TableCell className="border-r">
+                              <div className="w-[85px]">
+                                <div className="w-full bg-slate-200 rounded overflow-hidden">
+                                  <div
+                                    className="h-2.5 rounded transition-all"
+                                    style={{
+                                      width: `${Math.min(100, Math.max(0, plan.progress))}%`,
+                                      backgroundColor: isHold
+                                        ? '#9333ea'
+                                        : plan.progress >= 100
+                                        ? '#22c55e'
+                                        : delayed
+                                        ? '#ef4444'
+                                        : plan.progress >= 50
+                                        ? '#3b82f6'
+                                        : '#f59e0b',
+                                    }}
+                                  />
+                                </div>
+                                <div className="text-center text-xs mt-0.5 text-slate-600">
+                                  {Math.min(100, Math.max(0, plan.progress))}%
+                                </div>
                               </div>
-                              <div className="text-center text-xs mt-0.5 text-slate-600">
-                                {Math.min(100, Math.max(0, plan.progress))}%
-                              </div>
-                            </div>
-                          </TableCell>
-                          {timelineDays.map((day) => {
+                            </TableCell>
+                          )}
+                          {showTimeline && timelineDays.map((day) => {
                             const dayStr = format(day, 'yyyy-MM-dd');
                             const isToday = dayStr === todayStr;
                             const isPlanActive =
@@ -2013,8 +2342,8 @@ export function ProductionPlan() {
                             return (
                               <TableCell
                                 key={dayStr}
-                                title={`${plan.jobNo} | Plan: ${plan.startDate} → ${plan.finishDate}${
-                                  plan.actualStart ? ` | Actual: ${plan.actualStart}` : ''
+                                title={`${plan.jobNo} | Plan: ${formatDateVN(plan.startDate)} → ${formatDateVN(plan.finishDate)}${
+                                  plan.actualStart ? ` | Actual: ${formatDateVN(plan.actualStart)}` : ''
                                 }`}
                                 className={`p-0 border-r border-slate-100 ${
                                   isToday ? 'border-x border-red-400 bg-red-50/30' : ''
@@ -2100,7 +2429,7 @@ export function ProductionPlan() {
                     <TableHead className="min-w-[95px]">Nhóm</TableHead>
                     <TableHead className="min-w-[115px]">Tải công suất</TableHead>
                     <TableHead className="min-w-[115px] border-r">Trạng thái</TableHead>
-                    {timelineDays.map((day) => {
+                    {showTimeline && timelineDays.map((day) => {
                       const dayStr = format(day, 'yyyy-MM-dd');
                       const isToday = dayStr === todayStr;
                       const isSunday = day.getDay() === 0;
@@ -2269,7 +2598,7 @@ export function ProductionPlan() {
                               </Badge>
                             )}
                           </TableCell>
-                          {timelineDays.map((day) => {
+                          {showTimeline && timelineDays.map((day) => {
                             const dayStr = format(day, 'yyyy-MM-dd');
                             const isToday = dayStr === todayStr;
                             const jobsOnDay = machineJobs.filter(
@@ -2566,197 +2895,219 @@ export function ProductionPlan() {
               </div>
             )}
 
-            <form onSubmit={handleSaveSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div>
-                  <Label>Job No *</Label>
-                  <Input
-                    required
-                    value={formData.jobNo}
-                    onChange={(e) => setFormData({ ...formData, jobNo: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Project</Label>
-                  <Input
-                    value={formData.project}
-                    onChange={(e) => setFormData({ ...formData, project: e.target.value })}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <Label>Machine (Phân nhóm thiết bị) *</Label>
-                  <Select
-                    value={formData.machine}
-                    onValueChange={(val) => updateFormCalculations({ machine: val })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Chọn máy gia công..." />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-80">
-                      <SelectGroup>
-                        <SelectLabel className="text-amber-700 font-bold bg-amber-50">
-                          — NHÓM MÁY LỚN / HẠNG NẶNG ({groupedCatalog.large.length}) —
-                        </SelectLabel>
-                        {groupedCatalog.large.map((m) => (
-                          <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                        ))}
-                      </SelectGroup>
-                      <SelectGroup>
-                        <SelectLabel className="text-sky-700 font-bold bg-sky-50 mt-1">
-                          — NHÓM MÁY NHỎ & TRUNG BÌNH ({groupedCatalog.small.length}) —
-                        </SelectLabel>
-                        {groupedCatalog.small.map((m) => (
-                          <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                        ))}
-                      </SelectGroup>
-                      <SelectGroup>
-                        <SelectLabel className="text-purple-700 font-bold bg-purple-50 mt-1">
-                          — NHÓM MÁY DI ĐỘNG / TẠI CHỖ ({groupedCatalog.portable.length}) —
-                        </SelectLabel>
-                        {groupedCatalog.portable.map((m) => (
-                          <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                        ))}
-                      </SelectGroup>
-                      <SelectGroup>
-                        <SelectLabel className="text-slate-600 font-bold bg-slate-50 mt-1">
-                          — NHÓM MÁY KHÁC ({groupedCatalog.other.length}) —
-                        </SelectLabel>
-                        {groupedCatalog.other.map((m) => (
-                          <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <Label>Drawing No</Label>
-                  <Input
-                    value={formData.drawingNo}
-                    onChange={(e) => setFormData({ ...formData, drawingNo: e.target.value })}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <Label>Description</Label>
-                  <Input
-                    value={formData.description}
-                    onChange={(e) =>
-                      setFormData({ ...formData, description: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="flex items-center gap-2 pt-5">
-                  <Checkbox
-                    id="plan-hold"
-                    checked={formData.status === 'hold'}
-                    onCheckedChange={(checked) =>
-                      setFormData({
-                        ...formData,
-                        status: checked === true ? 'hold' : 'planned',
-                      })
-                    }
-                  />
-                  <Label htmlFor="plan-hold" className="cursor-pointer">
-                    Tạm dừng (Hold)
-                  </Label>
-                </div>
-                <div>
-                  <Label>Qty</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    value={formData.qty}
-                    onChange={(e) => updateFormCalculations({ qty: Number(e.target.value) })}
-                  />
-                </div>
-                <div>
-                  <Label>Time / pc (h)</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    value={formData.hours}
-                    onChange={(e) => updateFormCalculations({ hours: Number(e.target.value) })}
-                  />
-                </div>
-                <div>
-                  <Label>Total Time (h)</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    value={formData.totalHours}
-                    onChange={(e) =>
-                      updateFormCalculations({ totalHours: Number(e.target.value) })
-                    }
-                  />
-                </div>
-                <div>
-                  <Label>Shift (Ca làm việc)</Label>
-                  <Select
-                    value={formData.shift}
-                    onValueChange={(val) => updateFormCalculations({ shift: val })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Chọn chế độ ca..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FEATURE_SHIFT_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <Label>Start (Ngày bắt đầu)</Label>
-                  <Input
-                    type="date"
-                    value={formData.startDate}
-                    onChange={(e) => updateFormCalculations({ startDate: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>Finish (Tự gợi ý theo Days)</Label>
-                  <Input
-                    type="date"
-                    value={formData.finishDate}
-                    onChange={(e) =>
-                      setFormData({ ...formData, finishDate: e.target.value })
-                    }
-                  />
-                </div>
-                <div className="flex items-end pb-2">
-                  <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={skipSunday}
-                      onChange={(e) => setSkipSunday(e.target.checked)}
-                      className="w-4 h-4"
+            <form onSubmit={handleSaveSubmit} className="space-y-5">
+              {/* ① Thông tin chung */}
+              <fieldset className="rounded-lg border border-slate-200 p-4">
+                <legend className="px-2 text-sm font-semibold text-slate-700">
+                  ① Thông tin chung
+                </legend>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div>
+                    <Label>Job No *</Label>
+                    <Input
+                      required
+                      value={formData.jobNo}
+                      onChange={(e) => setFormData({ ...formData, jobNo: e.target.value })}
                     />
-                    <span>Trừ ngày Chủ Nhật khi tính Finish</span>
-                  </label>
-                </div>
-                <div>
-                  <Label>Qty Complete</Label>
-                  <Input
-                    type="number"
-                    step="any"
-                    value={formData.qtyCompleted}
-                    onChange={(e) =>
-                      updateFormCalculations({ qtyCompleted: Number(e.target.value) })
-                    }
-                  />
-                </div>
-                <div>
-                  <Label>Remaining</Label>
-                  <Input value={formData.remaining} readOnly className="bg-slate-100" />
-                </div>
-                <div>
-                  <Label>Progress % (tự động)</Label>
-                  <div className="h-9 flex items-center px-3 rounded-md border border-slate-200 bg-slate-100 text-sm">
-                    {formData.progress}%
+                  </div>
+                  <div>
+                    <Label>Project</Label>
+                    <Input
+                      value={formData.project}
+                      onChange={(e) => setFormData({ ...formData, project: e.target.value })}
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <Label>Machine (Phân nhóm thiết bị) *</Label>
+                    <Select
+                      value={formData.machine}
+                      onValueChange={(val) => updateFormCalculations({ machine: val })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Chọn máy gia công..." />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-80">
+                        <SelectGroup>
+                          <SelectLabel className="text-amber-700 font-bold bg-amber-50">
+                            — NHÓM MÁY LỚN / HẠNG NẶNG ({groupedCatalog.large.length}) —
+                          </SelectLabel>
+                          {groupedCatalog.large.map((m) => (
+                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                        <SelectGroup>
+                          <SelectLabel className="text-sky-700 font-bold bg-sky-50 mt-1">
+                            — NHÓM MÁY NHỎ & TRUNG BÌNH ({groupedCatalog.small.length}) —
+                          </SelectLabel>
+                          {groupedCatalog.small.map((m) => (
+                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                        <SelectGroup>
+                          <SelectLabel className="text-purple-700 font-bold bg-purple-50 mt-1">
+                            — NHÓM MÁY DI ĐỘNG / TẠI CHỖ ({groupedCatalog.portable.length}) —
+                          </SelectLabel>
+                          {groupedCatalog.portable.map((m) => (
+                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                        <SelectGroup>
+                          <SelectLabel className="text-slate-600 font-bold bg-slate-50 mt-1">
+                            — NHÓM MÁY KHÁC ({groupedCatalog.other.length}) —
+                          </SelectLabel>
+                          {groupedCatalog.other.map((m) => (
+                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Drawing No</Label>
+                    <Input
+                      value={formData.drawingNo}
+                      onChange={(e) => setFormData({ ...formData, drawingNo: e.target.value })}
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <Label>Description</Label>
+                    <Input
+                      value={formData.description}
+                      onChange={(e) =>
+                        setFormData({ ...formData, description: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 pt-5">
+                    <Checkbox
+                      id="plan-hold"
+                      checked={formData.status === 'hold'}
+                      onCheckedChange={(checked) =>
+                        setFormData({
+                          ...formData,
+                          status: checked === true ? 'hold' : 'planned',
+                        })
+                      }
+                    />
+                    <Label htmlFor="plan-hold" className="cursor-pointer">
+                      Tạm dừng (Hold)
+                    </Label>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+              </fieldset>
+
+              {/* ② Lịch & Thời gian */}
+              <fieldset className="rounded-lg border border-slate-200 p-4">
+                <legend className="px-2 text-sm font-semibold text-slate-700">
+                  ② Lịch &amp; Thời gian
+                </legend>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <Label>Qty</Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={formData.qty}
+                      onChange={(e) => updateFormCalculations({ qty: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Time / pc (h)</Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={formData.hours}
+                      onChange={(e) => updateFormCalculations({ hours: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Total Time (h)</Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={formData.totalHours}
+                      onChange={(e) =>
+                        updateFormCalculations({ totalHours: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <Label>Shift (Ca làm việc)</Label>
+                    <Select
+                      value={formData.shift}
+                      onValueChange={(val) => updateFormCalculations({ shift: val })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Chọn chế độ ca..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {FEATURE_SHIFT_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Start (Ngày bắt đầu)</Label>
+                    <Input
+                      type="date"
+                      value={formData.startDate}
+                      onChange={(e) => updateFormCalculations({ startDate: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Finish (Tự gợi ý theo Days)</Label>
+                    <Input
+                      type="date"
+                      value={formData.finishDate}
+                      onChange={(e) =>
+                        setFormData({ ...formData, finishDate: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-end pb-2 md:col-span-3">
+                    <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={skipSunday}
+                        onChange={(e) => setSkipSunday(e.target.checked)}
+                        className="w-4 h-4"
+                      />
+                      <span>Trừ ngày Chủ Nhật khi tính Finish</span>
+                    </label>
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* ③ Tiến độ thực tế */}
+              <fieldset className="rounded-lg border border-slate-200 p-4">
+                <legend className="px-2 text-sm font-semibold text-slate-700">
+                  ③ Tiến độ thực tế
+                </legend>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <Label>Qty Complete</Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={formData.qtyCompleted}
+                      onChange={(e) =>
+                        updateFormCalculations({ qtyCompleted: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <Label>Remaining</Label>
+                    <Input value={formData.remaining} readOnly className="bg-slate-100" />
+                  </div>
+                  <div>
+                    <Label>Progress % (tự động)</Label>
+                    <div className="h-9 flex items-center px-3 rounded-md border border-slate-200 bg-slate-100 text-sm">
+                      {formData.progress}%
+                    </div>
+                  </div>
                   <div>
                     <Label className="text-xs">Actual Start</Label>
                     <Input
@@ -2777,15 +3128,15 @@ export function ProductionPlan() {
                       }
                     />
                   </div>
+                  <div className="md:col-span-3">
+                    <Label>Note (Ghi chú / Lý do Hold)</Label>
+                    <Textarea
+                      value={formData.note}
+                      onChange={(e) => setFormData({ ...formData, note: e.target.value })}
+                    />
+                  </div>
                 </div>
-                <div className="md:col-span-4">
-                  <Label>Note (Ghi chú / Lý do Hold)</Label>
-                  <Textarea
-                    value={formData.note}
-                    onChange={(e) => setFormData({ ...formData, note: e.target.value })}
-                  />
-                </div>
-              </div>
+              </fieldset>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
                   Cancel
