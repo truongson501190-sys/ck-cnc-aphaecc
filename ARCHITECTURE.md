@@ -1,7 +1,7 @@
 # ARCHITECTURE — ERP Kho CK-CNC
 
-> Tài liệu kiến trúc hệ thống, rà soát trạng thái mã nguồn hiện tại (sau đợt refactor Atomicity / Cancel API / Audit Log).
-> Vai trò: Senior Architect. Ngày lập: 2026-12-13. Nhánh: `main` @ `4ae2d19c4`.
+> Tài liệu kiến trúc hệ thống, rà soát trạng thái mã nguồn hiện tại (sau đợt refactor Atomicity / Cancel API / Audit Log và đợt nâng cấp **Production Plan Pro**).
+> Vai trò: Senior Architect. Ngày lập: 2026-12-13. Cập nhật: 2026-12-14. Nhánh: `main` @ `4ae2d19c4`.
 
 ---
 
@@ -131,6 +131,15 @@ PostgreSQL
 | `restrict_delete_to_employee_1118` | 039 | Chỉ MSNV 1118 (quản trị) được xóa bản ghi nhạy cảm |
 | `sync_master_data_*` | 022/023 | Đồng bộ/chuẩn hóa dữ liệu master |
 
+### 2.5 Migration 046–049 (Production Plan Pro)
+
+| Migration | Thay đổi | Ghi chú |
+|-----------|----------|---------|
+| `046_add_setup_hours_to_production_plans.sql` | `production_plans.setup_hours NUMERIC(18,4) DEFAULT 0` | Thời gian gá đặt (setup) của mỗi Job |
+| `047_add_category_aliases_to_machines.sql` | `machines.category TEXT` + `machines.aliases TEXT[]` | Phân loại máy (`large`/`small`/`portable`) + tên viết tắt/bí danh; seed 34 máy từ `MACHINE_CATALOG` (FE), khớp theo `ma_may` nên chạy lại vẫn an toàn |
+| `048_add_other_category_to_machines.sql` | Nới constraint `machines_category_check` | Thêm phân loại thứ 4 `other` (Máy Khác) |
+| `049_add_auto_progress_to_plans.sql` | `production_plans.auto_progress BOOLEAN DEFAULT FALSE` | Cờ bật/tắt Tự động tính tiến độ theo thời gian cho từng Job |
+
 ---
 
 ## 3. BACKEND (Edge Functions & API)
@@ -189,6 +198,15 @@ Chỉ có **2 Edge Function**: `employee-login` (đăng nhập) và `erp-api` (A
 
 Helper đọc key: `supabase/functions/_shared/supabaseKeys.ts` (`getSupabaseKey`, `getServiceRoleKey`).
 
+### 3.4 Mapping cột mới của Kế hoạch sản xuất
+
+Dữ liệu Production Plan ghi/đọc **trực tiếp qua Supabase client** (`src/api/productionPlan.ts`) — **không** đi qua `erp-api` (khác với các thao tác ghi kho). Hai hàm `planToDb` / `rowToPlan` là điểm mapping duy nhất, phải cập nhật đồng thời khi thêm cột:
+
+- `setup_hours` ⇄ `setupHours` (046) — giờ gá đặt.
+- `auto_progress` ⇄ `autoProgress` (049) — cờ bật Auto Progress.
+- Cột cũ vẫn giữ: `plan_date` ⇄ `startDate`, `planned_qty` ⇄ `qty`, `actual_qty` ⇄ `qtyCompleted`, `shift_key` ⇄ `shift`, `part_no`/`part_name`, `status`, `notes`.
+- `machine_downtime` map `from_date`/`to_date`/`reason` ⇄ `startDate`/`endDate`/`note`.
+
 ---
 
 ## 4. FRONTEND & TÍNH NĂNG
@@ -236,13 +254,23 @@ Routing: `src/App.tsx` (React.lazy + Suspense) + `src/modules/erp/routes.ts`.
 - Dịch vụ: `src/services/permissionService.ts`.
 - Kiểm tra: `src/contexts/AuthContext.tsx` (`hasPermission`), hook `src/hooks/usePermission.ts`.
 - Bảo vệ route: `src/shared/layout/ProtectedRoute.tsx` (`requiredRole` / `requiredModule`).
-- **Bypass super admin**: MSNV `1118` được toàn quyền (xem mục 7 — Tech Debt).
+- **Bypass super admin**: MSNV `1118` được toàn quyền — đã gom về một hằng số dùng chung `src/lib/authRoles.ts` (thay cho việc hardcode rải rác trước đây).
 
 ### 4.4 Các file vừa sửa để fix lỗi màn hình trắng
 
 - `src/supabase.ts` — Sửa cách đọc biến môi trường: `import.meta.env.VITE_SUPABASE_URL ?? (typeof __SUPABASE_URL__ !== 'undefined' ? __SUPABASE_URL__ : '')` (tương tự cho anon key) ⇒ tránh crash khi biến không được inject.
 - `vite.config.ts` — **Bỏ `optimizeDeps.noDiscovery: true`**, thêm `include` cho các CJS transitive dep (`cookie`, `set-cookie-parser`, `void-elements`, `use-sync-external-store/shim`), `holdUntilCrawlEnd: false` ⇒ hết lỗi named import.
 - `src/modules/system/pages/AuditLog.tsx` — Ổn định trang Nhật ký thao tác.
+
+### 4.5 Tính năng "Pro" — Module Kế hoạch sản xuất (Production Plan Pro)
+
+Trang chính: `src/modules/manufacturing/pages/ProductionPlan.tsx`; domain/util tách sang `src/features/production-plan/`.
+
+- **Setup Time (gá đặt)** — Mỗi Job có trường `setupHours`; `Total Time (h) = setupHours + qty × Time/pc` và bị **khóa read-only** (tự tính). Setup được cộng vào số giờ cần xếp lịch nhưng **không double-count** (các hàm tính lịch/tự động tiến độ chỉ dùng `totalHours` đã gồm Setup).
+- **SSOT tiến độ** — Chỉ nhập `Qty Comp.` (`qtyCompleted`) là nguồn gốc; `Remaining = qty − qtyCompleted` và `%` được **tự suy ra** (hàm `normalizePlanQuantities`). Không cho nhập tay `%`/`Remaining`.
+- **Auto Progress** — Bật/tắt bằng checkbox theo từng Job (`autoProgress`). Khi bật: `% = elapsedDays / totalDays` theo **ngày làm việc thực tế** (tôn trọng lịch ca máy, skip Sunday, lịch ngừng máy), dùng **cùng một mốc** `start = actualStart || startDate` cho cả tử số lẫn mẫu số. Job `Hold` bị **đóng băng**. Chỉ recompute ở tầng View; tới khi bấm **Lưu** mới ghi con số Auto hiện tại xuống DB.
+- **Compact UI** — Ẩn/hiện cột (lưu `localStorage`), click header nhóm máy để lọc, dải timeline co giãn lên tới **6 tháng**.
+- **Date Input** — Component dùng chung `src/components/ui/DateInput.tsx` (bọc `Input` trong `Popover` + `Calendar`): hiển thị `DD/MM/YYYY`, lưu ISO `yyyy-MM-dd`, có **popup lịch** và vẫn cho gõ tay.
 
 ---
 
@@ -266,15 +294,28 @@ Routing: `src/App.tsx` (React.lazy + Suspense) + `src/modules/erp/routes.ts`.
 - `cancel_stock_document` (043/044) **không xóa dữ liệu**; thay vào đó sinh bút toán **đảo** (reversal) để bù trừ, giữ nguyên lịch sử.
 - Frontend gọi qua `POST /api/cancel-document`; trạng thái phiếu chuyển `cancelled`.
 
+### 5.4 Đẩy lùi FinishDate theo tiến độ nhập tay (Finite Capacity)
+
+Khi người dùng nhập `Qty Comp.` thủ công (sửa inline) hoặc bấm Lưu form, hệ thống **tính lại FinishDate theo số giờ còn lại** thay vì giữ nguyên ngày kế hoạch:
+
+```text
+remainingHours = ((qty − qtyCompleted) / qty) × totalHours      // totalHours đã bao gồm Setup
+finishDate     = calculateFinishDateForPlan({ startDate: actualStart || startDate,
+                                              requiredHours: remainingHours, machine, shift, … })
+```
+
+- Áp dụng ở `handleInlineUpdate` và `handleSaveSubmit` (`ProductionPlan.tsx`).
+- Hệ quả Finite-Capacity: **giảm** Qty Comp. ⇒ còn nhiều giờ máy hơn ⇒ FinishDate bị **đẩy lùi (muộn hơn)**; **tăng** Qty Comp. ⇒ FinishDate kéo về trước. Đây là cơ chế tránh "Job xong sớm giả tạo" khi còn việc chưa làm.
+
 ---
 
 ## 6. TRẠNG THÁI HIỆN TẠI
 
 ### 6.1 Migration
 
-- Tổng số file migration: **001 → 045** (`supabase/migrations/`).
+- Tổng số file migration: **001 → 049** (`supabase/migrations/`).
 - Đã xác nhận bằng `supabase migration list --remote`: **001–045 có ở CẢ local và remote** ⇒ Production đã chạy đến **045**.
-- Migration mới nhất: `045_post_stock_document_atomic.sql` (kèm `supabase/rollback/045_rollback.sql`).
+- Migration **046–049** (Production Plan Pro, xem mục 2.5) là mới nhất: `049_add_auto_progress_to_plans.sql`. ⚠️ Nhóm này hiện **chỉ có ở local** — cần chạy `supabase db push` (hoặc dán SQL vào Supabase SQL Editor) để áp lên remote.
 
 ### 6.2 File có thay đổi cục bộ (chưa commit/push)
 
@@ -307,13 +348,11 @@ Commit gần nhất: `4ae2d19c4 refactor: apply server-side pagination, unified 
 ## 7. ĐIỂM CẦN CẢI THIỆN (Tech Debt / Known Issues)
 
 ### 7.1 Bảo mật & cấu hình
-- **Hardcode MSNV `1118`** (super admin bypass) rải rác nhiều nơi: `permissionService.ts`, `employeeService.ts`, `ProtectedRoute.tsx`, `AuthContext.tsx`, `store/authStore.ts`, `UserManagement.tsx`, `Roles.tsx`. Nên gom vào 1 hằng số/bảng cấu hình hoặc dùng cờ role trong DB.
 - **Secret `ALLOWED_ORIGINS`** hiện đang giữ bản mở rộng (có thêm origin dev). Cân nhắc khôi phục về **production-only** nếu muốn siết chặt.
 - **`strictPort` chưa bật**: Vite nhảy port (3000→3001→3003) khiến phải xử lý CORS phức tạp. Có thể đặt `server.strictPort: true` để ổn định.
 
 ### 7.2 Chất lượng mã
 - **~20 lỗi ESLint** còn tồn (chủ yếu cảnh báo/định kiểu), chưa được dọn.
-- **Dead-param `createdBy`** trong `postDocument` (frontend) — tham số không còn dùng sau khi chuyển sang RPC atomic; cần xóa hoặc tận dụng.
 - **`erp-api/index.ts` còn 6 lỗi type có sẵn** liên quan Deno/`npm:bcryptjs` (cần cấu hình `deno.json`/types để sạch).
 - **Không có script typecheck độc lập**; nên thêm `tsc --noEmit` vào CI.
 
@@ -322,6 +361,11 @@ Commit gần nhất: `4ae2d19c4 refactor: apply server-side pagination, unified 
 - **Progress bar chưa có component dùng chung** — nên tách `components/ui/progress` và dùng thống nhất cho export/import.
 - **`ReportTable.tsx` vẫn client-side** — chưa chuyển sang server-side pagination như các trang giao dịch.
 - **Kiểm thử**: hiện chỉ có mock test cho stock movement; **chưa có integration/e2e test** cho luồng post/cancel/audit thực tế trên DB.
+
+### 7.4 Module Kế hoạch sản xuất (Production Plan Pro)
+- **Chưa có Gantt chart** — mới có bảng danh sách + dải timeline ngày, chưa trực quan hóa chồng lấn/thứ tự giữa các Job trên cùng máy.
+- **Chưa tự động cascade khi lưu** — việc xếp lịch nối đuôi trên một máy vẫn phải bấm nút thủ công (`cascadeScheduleForMachine`), chưa tự động chạy khi lưu kế hoạch.
+- **Lỗi ESLint cũ** — vẫn còn tồn đọng chưa dọn (chi tiết ở mục 7.2).
 
 ---
 
@@ -337,4 +381,5 @@ Commit gần nhất: `4ae2d19c4 refactor: apply server-side pagination, unified 
 | Export | `src/utils/exportToExcel.ts` |
 | Edge Functions | `supabase/functions/erp-api/index.ts`, `supabase/functions/employee-login/index.ts` |
 | Shared BE | `supabase/functions/_shared/supabaseKeys.ts`, `supabase/functions/erp-api/maintenance.ts` |
-| Migration mới nhất | `supabase/migrations/045_post_stock_document_atomic.sql` |
+| Kế hoạch sản xuất | `src/modules/manufacturing/pages/ProductionPlan.tsx`, `src/api/productionPlan.ts`, `src/features/production-plan/*`, `src/components/ui/DateInput.tsx` |
+| Migration mới nhất | `supabase/migrations/049_add_auto_progress_to_plans.sql` |
