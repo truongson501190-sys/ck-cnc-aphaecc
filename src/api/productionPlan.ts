@@ -13,6 +13,7 @@ function planToDb(entry: ExtendedPlanEntry) {
     setup_hours: entry.setupHours || 0,
     planned_qty: Number(entry.qty) || 0,
     actual_qty: Number(entry.qtyCompleted) || 0,
+    auto_progress: entry.autoProgress === true,
     status: entry.status || 'planned',
     notes: entry.note || null,
     raw_data: entry,
@@ -42,6 +43,7 @@ function rowToPlan(row: any): ExtendedPlanEntry | null {
     shift: raw.shift || row.shift_key || '',
     days: Number(raw.days ?? 0),
     progress: Number(raw.progress ?? 0),
+    autoProgress: Boolean(raw.autoProgress ?? row.auto_progress ?? false),
     status: raw.status || row.status || 'planned',
     note: raw.note || row.notes || '',
   };

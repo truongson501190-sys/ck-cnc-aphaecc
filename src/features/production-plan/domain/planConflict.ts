@@ -41,10 +41,12 @@ export function normalizePlanQuantities<T extends ExtendedPlanEntry>(entry: T): 
   const rawQty = Number(entry.qty);
   const qty = Number.isFinite(rawQty) ? Math.max(0, rawQty) : 0;
   const rawCompleted = Number(entry.qtyCompleted);
-  const qtyCompleted =
-    entry.status === 'completed'
-      ? qty
-      : Math.min(qty, Number.isFinite(rawCompleted) ? Math.max(0, rawCompleted) : 0);
+  // SSOT: qtyCompleted là nguồn gốc. Luôn tôn trọng giá trị đã nhập (kẹp trong [0, qty]),
+  // KHÔNG ép bằng qty dù status = 'completed' — tránh nuốt tiến độ lẻ (VD: 0.5 -> 1).
+  const qtyCompleted = Math.min(
+    qty,
+    Number.isFinite(rawCompleted) ? Math.max(0, rawCompleted) : 0
+  );
   const progress = qty > 0 ? Math.min(100, Math.round((qtyCompleted / qty) * 100)) : 0;
   return {
     ...entry,

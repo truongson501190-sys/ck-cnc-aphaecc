@@ -28,6 +28,9 @@ export interface ProductionPlanEntry {
 
   progress: number;
 
+  /** Tự động tính tiến độ (qtyCompleted/progress) theo thời gian. */
+  autoProgress?: boolean;
+
   status:
     | 'planned'
     | 'running'

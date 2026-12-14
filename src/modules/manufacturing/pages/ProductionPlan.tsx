@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import DialogHomeButton from '@/components/DialogHomeButton';
 import { Card, CardContent } from '@/components/ui/card';
+import { DateInput } from '@/components/ui/DateInput';
 import {
   Dialog,
   DialogContent,
@@ -293,6 +294,36 @@ export function getMachineCapacityInRange(args: {
   return Number(total.toFixed(2));
 }
 
+/**
+ * Đếm số ngày làm việc thực tế trong khoảng [startDate, endDate].
+ * Dùng getMachineDayCapacity để bỏ qua Chủ nhật (theo calendar), ngày nghỉ/override và downtime.
+ */
+export function countWorkingDaysInRange(args: {
+  machine: string;
+  startDate: string;
+  endDate: string;
+  calendar?: MachineWeeklyCalendar;
+  overrides?: MachineCalendarDateOverride[];
+  downtime?: CalendarDowntime[];
+}): number {
+  const { machine, startDate, endDate, calendar, overrides, downtime } = args;
+  if (!startDate || !endDate || startDate > endDate) return 0;
+
+  const cursor = parseISO(startDate);
+  const end = parseISO(endDate);
+  if (!isValid(cursor) || !isValid(end)) return 0;
+
+  let count = 0;
+  while (cursor <= end) {
+    const date = format(cursor, 'yyyy-MM-dd');
+    if (getMachineDayCapacity({ machine, date, calendar, overrides, downtime }).totalHours > 0) {
+      count += 1;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return count;
+}
+
 export function calculateFinishByMachineCalendar(args: {
   machine: string;
   startDate: string;
@@ -515,6 +546,63 @@ function calculateFinishDateForPlan(args: {
 }
 
 /**
+ * Tính tiến độ tự động theo thời gian cho một Job (chỉ dùng khi plan.autoProgress = true).
+ * - Bỏ qua (giữ nguyên) nếu không bật auto, đang Hold, thiếu ngày bắt đầu hoặc qty <= 0.
+ * - totalDays: số ngày làm việc dự kiến (daysUsed từ calculateFinishDateForPlan).
+ * - elapsedDays: số ngày làm việc từ (actualStart || startDate) đến hôm nay.
+ * - progress = elapsedDays / totalDays (clamp 0-100); qtyCompleted = qty * progress / 100.
+ */
+function applyAutoProgressToPlan(
+  plan: ExtendedPlanEntry,
+  opts: { todayStr: string; skipSunday: boolean; downtime: CalendarDowntime[] }
+): ExtendedPlanEntry {
+  if (!plan.autoProgress || plan.status === 'hold') return plan;
+
+  const qty = Math.max(0, Number(plan.qty) || 0);
+  const start = plan.actualStart || plan.startDate;
+  if (!start || qty <= 0) return plan;
+
+  const calendar = getShiftCalendarCached(plan.machine, plan.shift, opts.skipSunday);
+
+  const requiredHours = Math.max(
+    0,
+    (Number(plan.setupHours) || 0) + (Number(plan.totalHours) || 0)
+  );
+  const { daysUsed: totalDays } = calculateFinishDateForPlan({
+    startDate: plan.startDate || start,
+    requiredHours,
+    machine: plan.machine,
+    shiftValue: plan.shift,
+    skipSunday: opts.skipSunday,
+    downtime: opts.downtime,
+  });
+  if (totalDays <= 0) return plan;
+
+  let elapsedDays: number;
+  if (opts.todayStr < start) {
+    elapsedDays = 0;
+  } else if (plan.finishDate && opts.todayStr > plan.finishDate) {
+    elapsedDays = totalDays;
+  } else {
+    elapsedDays = countWorkingDaysInRange({
+      machine: plan.machine,
+      startDate: start,
+      endDate: opts.todayStr,
+      calendar,
+      downtime: opts.downtime,
+    });
+  }
+
+  const progress = Math.max(0, Math.min(100, Math.round((elapsedDays / totalDays) * 100)));
+  const qtyCompleted = Number(((qty * progress) / 100).toFixed(2));
+  const remaining = Number((qty - qtyCompleted).toFixed(2));
+  const status: ExtendedPlanEntry['status'] =
+    progress >= 100 ? 'completed' : progress > 0 ? 'running' : 'planned';
+
+  return { ...plan, progress, qtyCompleted, remaining, status };
+}
+
+/**
  * WORKAROUND tam thoi: chon ca pho bien nhat cua cac job dang mo tren may
  * de suy ra quy gio/ngay. Day KHONG phai cau hinh that cua may.
  * TODO: thay bang MachineShiftConfig khi co UI cau hinh ca theo may.
@@ -627,6 +715,7 @@ const emptyFormState: Omit<ExtendedPlanEntry, 'id'> = {
   shift: '10h/2shift',
   days: 0,
   progress: 0,
+  autoProgress: false,
   status: 'planned',
   note: '',
 };
@@ -723,8 +812,8 @@ export const PLAN_COLUMN_OPTIONS: { key: PlanColumnKey; label: string }[] = [
   { key: 'description', label: 'Description (Mô tả)' },
   { key: 'shift', label: 'Shift (Ca làm việc)' },
   { key: 'progress', label: '% Complete (Tiến độ)' },
-  { key: 'actualStart', label: 'Actual Start (Thực tế bắt đầu)' },
-  { key: 'actualFinish', label: 'Actual Finish (Thực tế kết thúc)' },
+  { key: 'actualStart', label: 'Bắt đầu (Thực tế)' },
+  { key: 'actualFinish', label: 'Kết thúc (Thực tế)' },
 ];
 
 type PlanColumnVisibility = Record<PlanColumnKey, boolean>;
@@ -1039,9 +1128,12 @@ export function ProductionPlan() {
   }, [plans]);
 
   const categoryPlans = useMemo(() => {
-    if (activeCategoryTab === 'all') return plans;
-    return plans.filter((p) => featureGetMachineCategory(p.machine) === activeCategoryTab);
-  }, [plans, activeCategoryTab]);
+    // Áp dụng Auto Progress (immutable map) trước khi đếm/tính KPI — không đổi mảng plans gốc.
+    const autoCtx = { todayStr, skipSunday, downtime: machineDowntime };
+    const processed = plans.map((plan) => applyAutoProgressToPlan(plan, autoCtx));
+    if (activeCategoryTab === 'all') return processed;
+    return processed.filter((p) => featureGetMachineCategory(p.machine) === activeCategoryTab);
+  }, [plans, activeCategoryTab, todayStr, skipSunday, machineDowntime]);
 
   const kpiStats = useMemo(() => {
     const total = categoryPlans.length;
@@ -1082,6 +1174,7 @@ export function ProductionPlan() {
 
   const filteredPlans = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
+    // categoryPlans đã được áp Auto Progress (chỉ đọc) — chỉ còn lọc.
     return categoryPlans.filter((plan) => {
       const searchMatch =
         !term ||
@@ -1363,6 +1456,18 @@ export function ProductionPlan() {
               : 'planned';
         }
       }
+
+      // Auto: luôn tính lại tiến độ theo thời gian sau mọi thay đổi inline (bỏ qua nhập tay).
+      if (updated.autoProgress && updated.status !== 'hold') {
+        Object.assign(
+          updated,
+          applyAutoProgressToPlan(updated, {
+            todayStr,
+            skipSunday,
+            downtime: machineDowntime,
+          })
+        );
+      }
       return updated;
     });
     await savePlans(next);
@@ -1474,7 +1579,7 @@ export function ProductionPlan() {
       'Job No', 'Nhóm Máy', 'Machine', 'Project', 'Drawing No', 'Description',
       'Start', 'Finish', 'Actual Start', 'Actual Finish', 'Qty', 'Qty Complete',
       'Remaining', 'Time/pc (h)', 'Total Time (h)', 'Shift', 'Progress (%)',
-      'Status', 'Note',
+      'Tự động', 'Status', 'Note',
     ];
     const rows = filteredPlans.map((p) => [
       p.jobNo,
@@ -1494,6 +1599,7 @@ export function ProductionPlan() {
       p.totalHours,
       p.shift,
       p.progress,
+      p.autoProgress ? 'Yes' : 'No',
       isPlanDelayed(p, todayStr) ? 'Delay' : p.status,
       `"${(p.note || '').replace(/"/g, '""')}"`,
     ]);
@@ -1591,20 +1697,29 @@ export function ProductionPlan() {
       return;
     }
 
+    // Nếu bật Auto: tính lại qtyCompleted/progress theo thời gian để ghi con số hiện tại khi Lưu.
+    const effectiveForm =
+      formData.autoProgress && formData.status !== 'hold'
+        ? applyAutoProgressToPlan(
+            { id: selectedPlan?.id ?? 'draft', ...formData },
+            { todayStr, skipSunday, downtime: machineDowntime }
+          )
+        : formData;
+
     const computedStatus: ExtendedPlanEntry['status'] =
-      formData.status === 'hold'
+      effectiveForm.status === 'hold'
         ? 'hold'
-        : formData.progress >= 100 || formData.actualFinish
+        : effectiveForm.progress >= 100 || effectiveForm.actualFinish
         ? 'completed'
-        : formData.progress > 0 || formData.actualStart
+        : effectiveForm.progress > 0 || effectiveForm.actualStart
         ? 'running'
         : 'planned';
 
-    const qty = Math.max(0, Number(formData.qty) || 0);
+    const qty = Math.max(0, Number(effectiveForm.qty) || 0);
     const entry = normalizePlanQuantities({
+      ...effectiveForm,
       id: selectedPlan?.id ?? buildLocalId('plan'),
-      ...formData,
-      qtyCompleted: computedStatus === 'completed' ? qty : formData.qtyCompleted,
+      qtyCompleted: computedStatus === 'completed' ? qty : effectiveForm.qtyCompleted,
       status: computedStatus,
     });
     const candidate = selectedPlan
@@ -1675,6 +1790,12 @@ export function ProductionPlan() {
     if (!dateStr) return '';
     const d = parseISO(dateStr);
     return isValid(d) ? format(d, 'dd/MM/yyyy') : dateStr;
+  };
+  // Hiển thị số gọn: bỏ phần thập phân thừa (.00), giữ tối đa 2 chữ số khi có phần lẻ.
+  const formatNumber = (val?: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return '0';
+    return Number.isInteger(n) ? n.toString() : n.toFixed(2);
   };
   const fixedVisibleCount =
     leaderColSpan +
@@ -2037,16 +2158,16 @@ export function ProductionPlan() {
                       <TableHead className="min-w-[150px] max-w-[150px]">Description</TableHead>
                     )}
                     {visibleColumns.start && (
-                      <TableHead className="min-w-[100px]">Start</TableHead>
+                      <TableHead className="min-w-[130px]">Bắt đầu (Dự án)</TableHead>
                     )}
                     {visibleColumns.finish && (
-                      <TableHead className="min-w-[100px]">Finish</TableHead>
+                      <TableHead className="min-w-[130px]">Kết thúc (Dự án)</TableHead>
                     )}
                     {visibleColumns.actualStart && (
-                      <TableHead className="min-w-[100px]">Actual Start</TableHead>
+                      <TableHead className="min-w-[130px]">Bắt đầu (Thực tế)</TableHead>
                     )}
                     {visibleColumns.actualFinish && (
-                      <TableHead className="min-w-[100px]">Actual Finish</TableHead>
+                      <TableHead className="min-w-[130px]">Kết thúc (Thực tế)</TableHead>
                     )}
                     {visibleColumns.qty && (
                       <TableHead className="text-right">Qty</TableHead>
@@ -2254,13 +2375,13 @@ export function ProductionPlan() {
                             </TableCell>
                           )}
                           {visibleColumns.qty && (
-                            <TableCell className="text-right">{plan.qty}</TableCell>
+                            <TableCell className="text-right">{formatNumber(plan.qty)}</TableCell>
                           )}
                           {visibleColumns.done && (
                             <TableCell className="text-right p-1">
                               <InlineNumberInput
                                 value={plan.qtyCompleted}
-                                disabled={!canEditOrDelete}
+                                disabled={!canEditOrDelete || plan.autoProgress === true}
                                 onChange={(value) =>
                                   handleInlineUpdate(plan.id, { qtyCompleted: value })
                                 }
@@ -2269,7 +2390,9 @@ export function ProductionPlan() {
                             </TableCell>
                           )}
                           {visibleColumns.remaining && (
-                            <TableCell className="text-right">{plan.remaining}</TableCell>
+                            <TableCell className="text-right">
+                              {formatNumber(plan.remaining)}
+                            </TableCell>
                           )}
                           {visibleColumns.time && (
                             <TableCell className="text-right">{plan.hours}</TableCell>
@@ -2795,18 +2918,16 @@ export function ProductionPlan() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Ngày bắt đầu</Label>
-                  <Input
-                    type="date"
+                  <DateInput
                     value={downtimeStartDate}
-                    onChange={(e) => setDowntimeStartDate(e.target.value)}
+                    onChange={(value) => setDowntimeStartDate(value)}
                   />
                 </div>
                 <div>
                   <Label>Ngày kết thúc</Label>
-                  <Input
-                    type="date"
+                  <DateInput
                     value={downtimeEndDate}
-                    onChange={(e) => setDowntimeEndDate(e.target.value)}
+                    onChange={(value) => setDowntimeEndDate(value)}
                   />
                 </div>
               </div>
@@ -3026,10 +3147,12 @@ export function ProductionPlan() {
                       type="number"
                       step="any"
                       value={formData.totalHours}
-                      onChange={(e) =>
-                        updateFormCalculations({ totalHours: Number(e.target.value) })
-                      }
+                      readOnly
+                      className="bg-slate-100 cursor-not-allowed"
                     />
+                    <p className="mt-1 text-xs text-slate-500">
+                      (Tự động tính = Setup + Qty × Time/pc)
+                    </p>
                   </div>
                   <div>
                     <Label>Shift (Ca làm việc)</Label>
@@ -3050,21 +3173,17 @@ export function ProductionPlan() {
                     </Select>
                   </div>
                   <div>
-                    <Label>Start (Ngày bắt đầu)</Label>
-                    <Input
-                      type="date"
+                    <Label>Bắt đầu (Dự án)</Label>
+                    <DateInput
                       value={formData.startDate}
-                      onChange={(e) => updateFormCalculations({ startDate: e.target.value })}
+                      onChange={(value) => updateFormCalculations({ startDate: value })}
                     />
                   </div>
                   <div>
-                    <Label>Finish (Tự gợi ý theo Days)</Label>
-                    <Input
-                      type="date"
+                    <Label>Kết thúc (Dự án)</Label>
+                    <DateInput
                       value={formData.finishDate}
-                      onChange={(e) =>
-                        setFormData({ ...formData, finishDate: e.target.value })
-                      }
+                      onChange={(value) => setFormData({ ...formData, finishDate: value })}
                     />
                   </div>
                   <div className="flex items-end pb-2 md:col-span-3">
@@ -3087,12 +3206,26 @@ export function ProductionPlan() {
                   ③ Tiến độ thực tế
                 </legend>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="md:col-span-3 flex items-center gap-2">
+                    <Checkbox
+                      id="plan-auto-progress"
+                      checked={formData.autoProgress === true}
+                      onCheckedChange={(checked) =>
+                        updateFormCalculations({ autoProgress: checked === true })
+                      }
+                    />
+                    <Label htmlFor="plan-auto-progress" className="cursor-pointer">
+                      Tự động tính tiến độ theo ngày
+                    </Label>
+                  </div>
                   <div>
                     <Label>Qty Complete</Label>
                     <Input
                       type="number"
                       step="any"
                       value={formData.qtyCompleted}
+                      readOnly={formData.autoProgress === true}
+                      className={formData.autoProgress ? 'bg-slate-100' : undefined}
                       onChange={(e) =>
                         updateFormCalculations({ qtyCompleted: Number(e.target.value) })
                       }
@@ -3109,23 +3242,17 @@ export function ProductionPlan() {
                     </div>
                   </div>
                   <div>
-                    <Label className="text-xs">Actual Start</Label>
-                    <Input
-                      type="date"
-                      value={formData.actualStart}
-                      onChange={(e) =>
-                        setFormData({ ...formData, actualStart: e.target.value })
-                      }
+                    <Label className="text-xs">Bắt đầu (Thực tế)</Label>
+                    <DateInput
+                      value={formData.actualStart || ''}
+                      onChange={(value) => setFormData({ ...formData, actualStart: value })}
                     />
                   </div>
                   <div>
-                    <Label className="text-xs">Actual Finish</Label>
-                    <Input
-                      type="date"
-                      value={formData.actualFinish}
-                      onChange={(e) =>
-                        setFormData({ ...formData, actualFinish: e.target.value })
-                      }
+                    <Label className="text-xs">Kết thúc (Thực tế)</Label>
+                    <DateInput
+                      value={formData.actualFinish || ''}
+                      onChange={(value) => setFormData({ ...formData, actualFinish: value })}
                     />
                   </div>
                   <div className="md:col-span-3">
