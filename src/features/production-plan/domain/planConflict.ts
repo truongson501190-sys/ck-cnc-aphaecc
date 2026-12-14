@@ -7,29 +7,40 @@ import type {
 } from './types';
 
 export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConflict[] {
-  const active = entries.filter(
-    (entry) =>
-      entry.status !== 'completed' &&
-      entry.progress < 100 &&
-      entry.machine &&
-      entry.startDate &&
-      entry.finishDate &&
-      entry.startDate <= entry.finishDate
-  );
+  const today = getTodayStr();
+
+  // Ngày Start/Finish là DEADLINE dự án — ĐƯỢC PHÉP trùng nhau.
+  // Chỉ xét trùng lịch trên khoảng máy THỰC SỰ chạy: actualStart → (actualFinish || hôm nay).
+  // Job chưa có actualStart (chưa chạy) coi như chưa chiếm máy → bỏ qua, không tính trùng.
+  const occupancies = entries
+    .filter(
+      (entry) =>
+        entry.status !== 'completed' &&
+        entry.progress < 100 &&
+        entry.machine &&
+        entry.actualStart
+    )
+    .map((entry) => ({
+      entry,
+      start: entry.actualStart as string,
+      end: entry.actualFinish || today,
+    }))
+    .filter((item) => item.start <= item.end);
+
   const conflicts: ScheduleConflict[] = [];
-  for (let i = 0; i < active.length; i += 1) {
-    const first = active[i];
-    for (let j = i + 1; j < active.length; j += 1) {
-      const second = active[j];
+  for (let i = 0; i < occupancies.length; i += 1) {
+    const first = occupancies[i];
+    for (let j = i + 1; j < occupancies.length; j += 1) {
+      const second = occupancies[j];
       if (
-        first.machine === second.machine &&
-        first.startDate <= second.finishDate &&
-        first.finishDate >= second.startDate
+        first.entry.machine === second.entry.machine &&
+        first.start <= second.end &&
+        first.end >= second.start
       ) {
         conflicts.push({
-          key: [first.id, second.id].sort().join(':'),
-          first,
-          second,
+          key: [first.entry.id, second.entry.id].sort().join(':'),
+          first: first.entry,
+          second: second.entry,
         });
       }
     }

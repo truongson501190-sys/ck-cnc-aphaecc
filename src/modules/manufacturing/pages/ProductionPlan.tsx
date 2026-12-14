@@ -993,8 +993,9 @@ export function ProductionPlan() {
     );
     if (introduced) {
       toast.error(
-        `Không thể lưu: Job ${introduced.first.jobNo} và ` +
-          `${introduced.second.jobNo} trùng lịch máy ${introduced.first.machine}`
+        `Lỗi trùng lịch: Job ${introduced.first.jobNo} (BV: ${introduced.first.drawingNo || 'N/A'}) ` +
+          `và Job ${introduced.second.jobNo} (BV: ${introduced.second.drawingNo || 'N/A'}) ` +
+          `đều chạy trên máy ${introduced.first.machine}. Vui lòng đổi ngày hoặc đổi máy.`
       );
       return false;
     }
@@ -1510,38 +1511,50 @@ export function ProductionPlan() {
 
   // Conflict warnings trong Dialog
   const formConflicts = useMemo(() => {
+    // Downtime: máy đang ngừng — xét theo khoảng Kế hoạch (deadline dự án).
+    const downtime =
+      formData.machine && formData.startDate && formData.finishDate
+        ? findDowntimeConflict(
+            formData.machine,
+            formData.startDate,
+            formData.finishDate,
+            machineDowntime
+          )
+        : null;
+
+    // Schedule: chỉ dựa trên ngày máy THỰC SỰ chạy (actualStart → actualFinish).
+    // Job chưa có actualStart (chưa chạy) → chưa chiếm máy → không tính trùng.
+    const start = formData.actualStart;
+    const end = formData.actualFinish || getTodayStr();
     if (
       !formData.machine ||
-      !formData.startDate ||
-      !formData.finishDate ||
+      !start ||
+      start > end ||
       formData.status === 'completed' ||
       formData.progress >= 100
     ) {
-      return { schedule: null, downtime: null };
+      return { schedule: null, downtime };
     }
     return {
-      schedule: plans.find(
-        (p) =>
-          p.id !== selectedPlan?.id &&
-          p.machine === formData.machine &&
-          p.progress < 100 &&
-          p.status !== 'completed' &&
-          p.startDate &&
-          p.finishDate &&
-          formData.startDate <= p.finishDate &&
-          formData.finishDate >= p.startDate
-      ) || null,
-      downtime: findDowntimeConflict(
-        formData.machine,
-        formData.startDate,
-        formData.finishDate,
-        machineDowntime
-      ),
+      schedule:
+        plans.find(
+          (p) =>
+            p.id !== selectedPlan?.id &&
+            p.machine === formData.machine &&
+            p.progress < 100 &&
+            p.status !== 'completed' &&
+            p.actualStart &&
+            start <= (p.actualFinish || getTodayStr()) &&
+            end >= p.actualStart
+        ) || null,
+      downtime,
     };
   }, [
     formData.machine,
     formData.startDate,
     formData.finishDate,
+    formData.actualStart,
+    formData.actualFinish,
     formData.status,
     formData.progress,
     plans,
@@ -1795,7 +1808,9 @@ export function ProductionPlan() {
     if (conflict) {
       const other = conflict.first.id === entry.id ? conflict.second : conflict.first;
       toast.error(
-        `Không thể lưu: Job ${entry.jobNo} trùng lịch với ${other.jobNo} trên máy ${entry.machine}`
+        `Lỗi trùng lịch: Job ${entry.jobNo} (BV: ${entry.drawingNo || 'N/A'}) và ` +
+          `Job ${other.jobNo} (BV: ${other.drawingNo || 'N/A'}) đều chạy trên máy ${entry.machine}. ` +
+          `Vui lòng đổi ngày hoặc đổi máy.`
       );
       return;
     }
@@ -3062,9 +3077,10 @@ export function ProductionPlan() {
                 <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
                 <span>
                   Không thể lưu do trùng lịch: Máy <strong>{formConflicts.schedule.machine}</strong>{' '}
-                  đang có Job <strong>{formConflicts.schedule.jobNo}</strong> (
-                  {formConflicts.schedule.startDate} → {formConflicts.schedule.finishDate}). Hãy đổi lịch
-                  hoặc đánh dấu Job hoàn thành.
+                  đang có Job <strong>{formConflicts.schedule.jobNo}</strong> (thực tế:{' '}
+                  {formConflicts.schedule.actualStart} →{' '}
+                  {formConflicts.schedule.actualFinish || 'đang chạy'}). Hãy đổi ngày thực tế hoặc
+                  đánh dấu Job hoàn thành.
                 </span>
               </div>
             )}
