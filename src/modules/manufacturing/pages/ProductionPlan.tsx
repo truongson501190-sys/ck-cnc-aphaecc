@@ -564,12 +564,13 @@ function applyAutoProgressToPlan(
 
   const calendar = getShiftCalendarCached(plan.machine, plan.shift, opts.skipSunday);
 
-  const requiredHours = Math.max(
-    0,
-    (Number(plan.setupHours) || 0) + (Number(plan.totalHours) || 0)
-  );
+  // P0-1(c): totalHours đã bao gồm Setup (Setup + Qty × Time/pc) → KHÔNG cộng thêm setupHours
+  // để tránh double-count.
+  const requiredHours = Math.max(0, Number(plan.totalHours) || 0);
+  // P0-3: dùng cùng mốc `start` (= actualStart || startDate) cho CẢ tử số (elapsed)
+  // lẫn mẫu số (totalDays) để tỉ lệ elapsedDays / totalDays đồng nhất.
   const { daysUsed: totalDays } = calculateFinishDateForPlan({
-    startDate: plan.startDate || start,
+    startDate: start,
     requiredHours,
     machine: plan.machine,
     shiftValue: plan.shift,
@@ -742,9 +743,11 @@ function InlineNumberInput({
   step?: number | 'any';
 }) {
   const [local, setLocal] = useState(String(value));
+  const valueRef = useRef(value);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    valueRef.current = value;
     setLocal(String(value));
   }, [value]);
 
@@ -759,9 +762,18 @@ function InlineNumberInput({
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
       const numberValue = Number(next);
-      if (Number.isFinite(numberValue) && numberValue !== value) {
+      if (!Number.isFinite(numberValue)) return;
+      if (numberValue !== valueRef.current) {
         onChange(numberValue);
       }
+      // P1-2: parent có thể clamp giá trị (VD gõ 150% → 100%). Sau khi parent xử lý,
+      // nếu giá trị thực tế khác số vừa gõ (kể cả clamp về đúng giá trị cũ) thì
+      // force đồng bộ lại text hiển thị để không giữ số đã gõ.
+      timeoutRef.current = setTimeout(() => {
+        if (valueRef.current !== numberValue) {
+          setLocal(String(valueRef.current));
+        }
+      }, 0);
     }, 400);
   };
 
@@ -1119,21 +1131,24 @@ export function ProductionPlan() {
     setViewMonth(format(next, 'yyyy-MM'));
   };
 
+  // P0-4: mảng plans đã qua Auto Progress (immutable map) — SSOT chung cho Tab đếm và KPI/bảng.
+  const autoPlans = useMemo(() => {
+    const autoCtx = { todayStr, skipSunday, downtime: machineDowntime };
+    return plans.map((plan) => applyAutoProgressToPlan(plan, autoCtx));
+  }, [plans, todayStr, skipSunday, machineDowntime]);
+
+  const categoryPlans = useMemo(() => {
+    if (activeCategoryTab === 'all') return autoPlans;
+    return autoPlans.filter((p) => featureGetMachineCategory(p.machine) === activeCategoryTab);
+  }, [autoPlans, activeCategoryTab]);
+
   const categoryCounts = useMemo(() => {
-    const counts = { all: plans.length, large: 0, small: 0, portable: 0, other: 0 };
-    plans.forEach((p) => {
+    const counts = { all: autoPlans.length, large: 0, small: 0, portable: 0, other: 0 };
+    autoPlans.forEach((p) => {
       counts[featureGetMachineCategory(p.machine)] += 1;
     });
     return counts;
-  }, [plans]);
-
-  const categoryPlans = useMemo(() => {
-    // Áp dụng Auto Progress (immutable map) trước khi đếm/tính KPI — không đổi mảng plans gốc.
-    const autoCtx = { todayStr, skipSunday, downtime: machineDowntime };
-    const processed = plans.map((plan) => applyAutoProgressToPlan(plan, autoCtx));
-    if (activeCategoryTab === 'all') return processed;
-    return processed.filter((p) => featureGetMachineCategory(p.machine) === activeCategoryTab);
-  }, [plans, activeCategoryTab, todayStr, skipSunday, machineDowntime]);
+  }, [autoPlans]);
 
   const kpiStats = useMemo(() => {
     const total = categoryPlans.length;
@@ -1273,7 +1288,9 @@ export function ProductionPlan() {
           : job.totalHours;
       const daysNeeded =
         job.days > 0 ? job.days : effHours > 0 ? Number((remHours / effHours).toFixed(1)) : 1;
-      const requiredHours = Math.max(0, (job.setupHours || 0) + (remHours > 0 ? remHours : job.totalHours));
+      // P0-1(c): totalHours đã bao gồm Setup → remHours (phần tỉ lệ còn lại) đã chứa
+      // phần Setup tương ứng; KHÔNG cộng thêm setupHours để tránh double-count.
+      const requiredHours = Math.max(0, remHours > 0 ? remHours : job.totalHours);
 
       // Không bao giờ xếp lịch lùi về quá khứ: mốc gốc tối thiểu là hôm nay.
       const plannedStart =
@@ -1455,6 +1472,24 @@ export function ProductionPlan() {
               ? 'running'
               : 'planned';
         }
+        // P0-2: đẩy FinishDate theo số giờ còn lại khi Qty Comp. thay đổi.
+        // remainingHours = ((qty - qtyCompleted) / qty) × totalHours (totalHours đã gồm Setup).
+        const totalH = Number(updated.totalHours) || 0;
+        const q = Number(updated.qty) || 0;
+        const done = Number(updated.qtyCompleted) || 0;
+        const startRef = updated.actualStart || updated.startDate;
+        if (q > 0 && totalH > 0 && startRef) {
+          const remainingHours = Number((((q - done) / q) * totalH).toFixed(1));
+          const r = calculateFinishDateForPlan({
+            startDate: startRef,
+            requiredHours: remainingHours,
+            machine: updated.machine,
+            shiftValue: updated.shift,
+            skipSunday,
+            downtime: machineDowntime,
+          });
+          updated.finishDate = r.finishDate;
+        }
       }
 
       // Auto: luôn tính lại tiến độ theo thời gian sau mọi thay đổi inline (bỏ qua nhập tay).
@@ -1527,15 +1562,23 @@ export function ProductionPlan() {
       // SSOT: progress luôn được suy ra từ qtyCompleted, không nhận input trực tiếp.
       const progress = qty > 0 ? Math.round((qtyCompleted / qty) * 100) : 0;
       const hoursPerUnit = Math.max(0, Number(next.hours) || 0);
+      const setupHours = Math.max(0, Number(next.setupHours) || 0);
       const remaining = Number((qty - qtyCompleted).toFixed(2));
 
+      // P0-1: Total Time = Setup + (Qty × Time/pc).
       let totalHours = Number(next.totalHours) || 0;
-      if ('qty' in patch || 'hours' in patch) {
-        totalHours = Number((qty * hoursPerUnit).toFixed(1));
+      if ('qty' in patch || 'hours' in patch || 'setupHours' in patch) {
+        totalHours = Number((setupHours + qty * hoursPerUnit).toFixed(1));
       }
 
       let days = Number(next.days) || 0;
-      if ('qty' in patch || 'hours' in patch || 'totalHours' in patch || 'shift' in patch) {
+      if (
+        'qty' in patch ||
+        'hours' in patch ||
+        'setupHours' in patch ||
+        'totalHours' in patch ||
+        'shift' in patch
+      ) {
         const eff = featureGetEffectiveHoursPerDay(next.shift || '10h/2shift');
         days = eff > 0 ? Number((totalHours / eff).toFixed(1)) : 0;
       }
@@ -1545,6 +1588,7 @@ export function ProductionPlan() {
         ('startDate' in patch ||
           'qty' in patch ||
           'hours' in patch ||
+          'setupHours' in patch ||
           'shift' in patch ||
           'machine' in patch) &&
         next.startDate &&
@@ -1716,12 +1760,32 @@ export function ProductionPlan() {
         : 'planned';
 
     const qty = Math.max(0, Number(effectiveForm.qty) || 0);
-    const entry = normalizePlanQuantities({
+    let entry = normalizePlanQuantities({
       ...effectiveForm,
       id: selectedPlan?.id ?? buildLocalId('plan'),
       qtyCompleted: computedStatus === 'completed' ? qty : effectiveForm.qtyCompleted,
       status: computedStatus,
     });
+    // P0-2: đẩy FinishDate theo số giờ còn lại khi Lưu (Qty Comp. có thể đã thay đổi).
+    // remainingHours = ((qty - qtyCompleted) / qty) × totalHours (totalHours đã gồm Setup).
+    {
+      const totalH = Number(entry.totalHours) || 0;
+      const q = Number(entry.qty) || 0;
+      const done = Number(entry.qtyCompleted) || 0;
+      const startRef = entry.actualStart || entry.startDate;
+      if (q > 0 && totalH > 0 && startRef) {
+        const remainingHours = Number((((q - done) / q) * totalH).toFixed(1));
+        const r = calculateFinishDateForPlan({
+          startDate: startRef,
+          requiredHours: remainingHours,
+          machine: entry.machine,
+          shiftValue: entry.shift,
+          skipSunday,
+          downtime: machineDowntime,
+        });
+        entry = { ...entry, finishDate: r.finishDate };
+      }
+    }
     const candidate = selectedPlan
       ? plans.map((p) => (p.id === selectedPlan.id ? entry : p))
       : [entry, ...plans];
@@ -2950,7 +3014,7 @@ export function ProductionPlan() {
                       className="flex items-center justify-between gap-3 rounded border p-2 text-sm"
                     >
                       <span>
-                        {w.startDate} → {w.endDate}
+                        {formatDateVN(w.startDate)} → {formatDateVN(w.endDate)}
                         {w.note ? ` — ${w.note}` : ''}
                       </span>
                       <Button
@@ -3139,6 +3203,17 @@ export function ProductionPlan() {
                       step="any"
                       value={formData.hours}
                       onChange={(e) => updateFormCalculations({ hours: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Setup (h)</Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      value={formData.setupHours}
+                      onChange={(e) =>
+                        updateFormCalculations({ setupHours: Number(e.target.value) })
+                      }
                     />
                   </div>
                   <div>
