@@ -585,13 +585,24 @@ function calculateFinishDateForPlan(args: {
  * - Bỏ qua (giữ nguyên) nếu không bật auto, đang Hold, thiếu ngày bắt đầu hoặc qty <= 0.
  * - totalDays: số ngày làm việc dự kiến (daysUsed từ calculateFinishDateForPlan).
  * - elapsedDays: số ngày làm việc từ (actualStart || startDate) đến hôm nay.
- * - progress = elapsedDays / totalDays (clamp 0-100); qtyCompleted = qty * progress / 100.
+ * - progress = elapsedDays / totalDays; tối đa 99% khi chưa đủ ngày công, chỉ 100% khi
+ *   elapsedDays >= totalDays. KHÔNG phụ thuộc finishDate (Finish là trường nhập tay).
  */
 function applyAutoProgressToPlan(
   plan: ExtendedPlanEntry,
   opts: { todayStr: string; skipSunday: boolean; downtime: CalendarDowntime[] }
 ): ExtendedPlanEntry {
-  if (!plan.autoProgress || plan.status === 'hold' || plan.status === 'completed') return plan;
+  if (!plan.autoProgress || plan.status === 'hold') return plan;
+
+  // Chỉ coi 'completed' là THẬT khi Act. Finish đã tới (<= hôm nay). Act. Finish ở tương lai
+  // hoặc trống → status 'completed' chỉ là dữ liệu cũ (do bug Finish < today trước đây đã
+  // persist) → PHẢI tính lại theo thời gian, không skip.
+  const actualFinishStr = plan.actualFinish || '';
+  const isTrulyCompleted =
+    plan.status === 'completed' &&
+    actualFinishStr !== '' &&
+    actualFinishStr <= opts.todayStr;
+  if (isTrulyCompleted) return plan;
 
   const qty = Math.max(0, Number(plan.qty) || 0);
   const start = plan.actualStart || plan.startDate;
@@ -614,22 +625,25 @@ function applyAutoProgressToPlan(
   });
   if (totalDays <= 0) return plan;
 
-  let elapsedDays: number;
-  if (opts.todayStr < start) {
-    elapsedDays = 0;
-  } else if (plan.finishDate && opts.todayStr > plan.finishDate) {
-    elapsedDays = totalDays;
-  } else {
-    elapsedDays = countWorkingDaysInRange({
-      machine: plan.machine,
-      startDate: start,
-      endDate: opts.todayStr,
-      calendar,
-      downtime: opts.downtime,
-    });
-  }
+  // elapsedDays tính DUY NHẤT theo khoảng start → hôm nay. KHÔNG dùng finishDate (nhập tay)
+  // làm mốc nhảy thẳng 100%: Finish (kế hoạch) nằm trong quá khứ không có nghĩa là Job đã chạy
+  // xong — nếu Act. Start mới bắt đầu thì tiến độ phải tính lại từ đầu.
+  const elapsedDays =
+    opts.todayStr < start
+      ? 0
+      : countWorkingDaysInRange({
+          machine: plan.machine,
+          startDate: start,
+          endDate: opts.todayStr,
+          calendar,
+          downtime: opts.downtime,
+        });
 
-  const progress = Math.max(0, Math.min(100, Math.round((elapsedDays / totalDays) * 100)));
+  // Chỉ đạt 100% khi số ngày công đã trôi qua >= tổng ngày công cần làm.
+  const progress =
+    elapsedDays >= totalDays
+      ? 100
+      : Math.max(0, Math.min(99, Math.round((elapsedDays / totalDays) * 100)));
   const qtyCompleted = Number(((qty * progress) / 100).toFixed(2));
   const remaining = Number((qty - qtyCompleted).toFixed(2));
   const status: ExtendedPlanEntry['status'] =
@@ -1475,17 +1489,9 @@ export function ProductionPlan() {
         }
       }
 
-      // Auto: luôn tính lại tiến độ theo thời gian sau mọi thay đổi inline (bỏ qua nhập tay).
-      if (updated.autoProgress && updated.status !== 'hold') {
-        Object.assign(
-          updated,
-          applyAutoProgressToPlan(updated, {
-            todayStr,
-            skipSunday,
-            downtime: machineDowntime,
-          })
-        );
-      }
+      // KHÔNG persist tiến độ ảo theo thời gian xuống DB: số % đó do useMemo `autoPlans`
+      // tính lại ngay trên bảng ở mỗi lần render. Lưu vào DB sẽ khiến dữ liệu bị "kẹt"
+      // (VD dòng 100% do bug cũ) và lần sau guard lại skip, không tự sửa được nữa.
       return updated;
     });
     await savePlans(next);
@@ -1926,23 +1932,18 @@ export function ProductionPlan() {
       return;
     }
 
-    // Nếu bật Auto: tính lại qtyCompleted/progress theo thời gian để ghi con số hiện tại khi Lưu.
-    const effectiveForm =
-      formData.autoProgress && formData.status !== 'hold'
-        ? applyAutoProgressToPlan(
-            { id: selectedPlan?.id ?? 'draft', ...formData },
-            { todayStr, skipSunday, downtime: machineDowntime }
-          )
-        : formData;
-
-    const formQty = Number(effectiveForm.qty) || 0;
-    const formDone = Number(effectiveForm.qtyCompleted) || 0;
+    // KHÔNG persist tiến độ ảo của auto-progress xuống DB. Số % theo thời gian do useMemo
+    // `autoPlans` tính lại trên bảng ở mỗi render; DB chỉ lưu qty/progress THỰC (user nhập
+    // hoặc giá trị đang hiển thị lúc mở form). Nếu lưu số ảo, dòng sẽ bị "kẹt" và guard
+    // isTrulyCompleted/progress sau này không tự sửa được.
+    const formQty = Number(formData.qty) || 0;
+    const formDone = Number(formData.qtyCompleted) || 0;
     const computedStatus: ExtendedPlanEntry['status'] =
-      effectiveForm.status === 'hold'
+      formData.status === 'hold'
         ? 'hold'
         : formQty > 0 && formDone >= formQty
         ? 'completed'
-        : effectiveForm.progress > 0 || effectiveForm.actualStart
+        : formData.progress > 0 || formData.actualStart
         ? 'running'
         : 'planned';
 
@@ -1950,7 +1951,7 @@ export function ProductionPlan() {
     // suy dẫn tự động (Act. Start + Days) nên không còn là tín hiệu "đã xong".
     // Finish là trường NHẬP TAY → không auto-calc ở đây.
     const entry = normalizePlanQuantities({
-      ...effectiveForm,
+      ...formData,
       id: selectedPlan?.id ?? buildLocalId('plan'),
       status: computedStatus,
     });
