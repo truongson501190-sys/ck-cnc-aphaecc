@@ -625,78 +625,6 @@ function getDominantShift(jobs: ExtendedPlanEntry[]): string {
 // D. TYPES NỘI BỘ
 // ============================================================================
 
-const defaultPlans: ExtendedPlanEntry[] = [
-  {
-    id: '1',
-    jobNo: 'AL-5540',
-    project: 'Seaconics-P.CNC',
-    machine: 'Máy CNC FB160HC',
-    drawingNo: '2209899',
-    description: 'Machine House-N2',
-    startDate: '2026-11-02',
-    finishDate: '2026-11-06',
-    actualStart: '2026-11-02',
-    actualFinish: '2026-11-06',
-    qty: 1,
-    qtyCompleted: 1,
-    remaining: 0,
-    hours: 80,
-    totalHours: 80,
-    setupHours: 0,
-    shift: '10h/2shift',
-    days: 4.4,
-    progress: 100,
-    status: 'completed',
-    note: '',
-  },
-  {
-    id: '2',
-    jobNo: 'AL-5541',
-    project: 'Seaconics-P.CNC',
-    machine: 'Máy CNC FB160HC',
-    drawingNo: '2219461',
-    description: 'Kingpost Lower Part',
-    startDate: '2026-11-18',
-    finishDate: '2026-11-28',
-    actualStart: '2026-11-19',
-    actualFinish: '',
-    qty: 1,
-    qtyCompleted: 0.6,
-    remaining: 0.4,
-    hours: 160,
-    totalHours: 160,
-    setupHours: 0,
-    shift: '10h/2shift',
-    days: 8.9,
-    progress: 60,
-    status: 'running',
-    note: '',
-  },
-  {
-    id: '3',
-    jobNo: 'AL-5548',
-    project: 'Seaconics-P.KTDA',
-    machine: 'Máy doa SHIBAURA B2',
-    drawingNo: '219587',
-    description: 'Inner Boom - Primary Structure',
-    startDate: '2026-11-12',
-    finishDate: '2026-11-16',
-    actualStart: '2026-11-12',
-    actualFinish: '',
-    qty: 1,
-    qtyCompleted: 0.8,
-    remaining: 0.2,
-    hours: 54,
-    totalHours: 54,
-    setupHours: 0,
-    shift: '10h/2shift',
-    days: 3.0,
-    progress: 80,
-    status: 'running',
-    note: 'Chờ QC kiểm tra lỗ doa',
-  },
-];
-
 const emptyFormState: Omit<ExtendedPlanEntry, 'id'> = {
   jobNo: '',
   project: '',
@@ -929,21 +857,13 @@ export function ProductionPlan() {
         ]);
         if (cancelled) return;
 
-        const normalized = (cloudPlans.length > 0 ? cloudPlans : defaultPlans).map((item) => ({
+        const normalized = cloudPlans.map((item) => ({
           ...normalizePlanQuantities(item),
           machine: featureNormalizeMachineName(item.machine),
           shift: featureNormalizeShiftValue(item.shift || ''),
         }));
         setPlans(normalized);
         setMachineDowntime(cloudDowntime);
-
-        if (cloudPlans.length === 0 && normalized.length > 0) {
-          const earliest = [...normalized]
-            .map((p) => p.startDate)
-            .filter(Boolean)
-            .sort()[0];
-          if (earliest) setViewMonth(earliest.slice(0, 7));
-        }
       } catch (error) {
         console.error('Không thể tải kế hoạch sản xuất:', error);
         toast.error(error instanceof Error ? error.message : 'Không thể tải kế hoạch sản xuất');
