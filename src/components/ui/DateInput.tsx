@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { CalendarIcon } from 'lucide-react';
+
+import { cn } from '@/lib/utils';
+import { Calendar } from './calendar';
 import { Input } from './input';
+import { Popover, PopoverContent, PopoverTrigger } from './popover';
 
 interface DateInputProps {
   value: string; // YYYY-MM-DD
@@ -7,33 +12,47 @@ interface DateInputProps {
   [key: string]: any;
 }
 
-export function DateInput({ value, onChange, ...props }: DateInputProps) {
-  // Convert YYYY-MM-DD to DD/MM/YYYY for display
-  const [displayValue, setDisplayValue] = useState(() => {
-    if (!value) return '';
-    const parts = value.split('-');
-    if (parts.length === 3) {
-      return `${parts[2]}/${parts[1]}/${parts[0]}`;
-    }
-    return value;
-  });
+// YYYY-MM-DD -> Date (giờ LOCAL, tránh lệch ngày do UTC).
+function toDate(value?: string): Date | undefined {
+  if (!value) return undefined;
+  const parts = value.split('-');
+  if (parts.length !== 3) return undefined;
+  const [y, m, d] = parts.map(Number);
+  if (!y || !m || !d) return undefined;
+  const date = new Date(y, m - 1, d);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
 
+// Date -> YYYY-MM-DD (dùng giờ LOCAL để gửi DB).
+function toISO(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// YYYY-MM-DD -> DD/MM/YYYY để hiển thị.
+function toDisplay(value?: string): string {
+  if (!value) return '';
+  const parts = value.split('-');
+  if (parts.length !== 3) return value;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function DateInput({ value, onChange, className, ...props }: DateInputProps) {
+  const [open, setOpen] = useState(false);
+  const [displayValue, setDisplayValue] = useState(() => toDisplay(value));
+
+  // Đồng bộ text hiển thị khi giá trị gốc (ISO) thay đổi từ bên ngoài.
   useEffect(() => {
-    if (!value) {
-      setDisplayValue('');
-      return;
-    }
-    const parts = value.split('-');
-    if (parts.length === 3) {
-      setDisplayValue(`${parts[2]}/${parts[1]}/${parts[0]}`);
-    }
+    setDisplayValue(toDisplay(value));
   }, [value]);
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Cho phép gõ tay trực tiếp: DD/MM/YYYY -> ISO khi đủ 3 phần.
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setDisplayValue(val);
 
-    // Convert DD/MM/YYYY to YYYY-MM-DD
     const parts = val.split('/');
     if (parts.length === 3) {
       const day = parts[0].padStart(2, '0');
@@ -43,13 +62,40 @@ export function DateInput({ value, onChange, ...props }: DateInputProps) {
     }
   };
 
+  // Chọn ngày trên lịch -> cập nhật ISO + đóng Popover.
+  const handleSelect = (date?: Date) => {
+    if (!date) return;
+    const iso = toISO(date);
+    setDisplayValue(toDisplay(iso));
+    onChange(iso);
+    setOpen(false);
+  };
+
+  const selectedDate = toDate(value);
+
   return (
-    <Input
-      {...props}
-      type="text"
-      value={displayValue}
-      onChange={handleChange}
-      placeholder="dd/mm/yyyy"
-    />
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <div className="relative cursor-pointer">
+          <Input
+            {...props}
+            type="text"
+            value={displayValue}
+            onChange={handleInputChange}
+            placeholder="dd/mm/yyyy"
+            className={cn('pr-9', className)}
+          />
+          <CalendarIcon className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        </div>
+      </PopoverTrigger>
+      <PopoverContent className="w-auto p-0" align="start">
+        <Calendar
+          mode="single"
+          selected={selectedDate}
+          defaultMonth={selectedDate}
+          onSelect={handleSelect}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
