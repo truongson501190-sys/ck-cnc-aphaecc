@@ -58,7 +58,15 @@ export function normalizePlanQuantities<T extends ExtendedPlanEntry>(entry: T): 
     qty,
     Number.isFinite(rawCompleted) ? Math.max(0, rawCompleted) : 0
   );
-  const progress = qty > 0 ? Math.min(100, Math.round((qtyCompleted / qty) * 100)) : 0;
+  // Progress chỉ đạt 100% khi thực sự hoàn thành hết (qtyCompleted >= qty).
+  // Tránh trường hợp 199/200 bị Math.round thành 100% → tự fix các chỗ đọc
+  // `progress >= 100` (KPI, filter, màu timeline, isPlanDelayed) mà không phải sửa từng chỗ.
+  const progress =
+    qty > 0
+      ? qtyCompleted >= qty
+        ? 100
+        : Math.min(99, Math.round((qtyCompleted / qty) * 100))
+      : 0;
   return {
     ...entry,
     qty,

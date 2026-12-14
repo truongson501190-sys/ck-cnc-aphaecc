@@ -5,6 +5,9 @@ export interface ProductionPlanEntry {
   project: string;
   machine: string;
 
+  /** Công đoạn (operation) hiện tại của Job trên máy này. 1 = Op 1, 2 = Op 2... */
+  operationNo?: number;
+
   drawingNo: string;
   description: string;
 

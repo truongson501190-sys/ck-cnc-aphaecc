@@ -15,6 +15,7 @@ function planToDb(entry: ExtendedPlanEntry) {
     actual_qty: Number(entry.qtyCompleted) || 0,
     auto_progress: entry.autoProgress === true,
     status: entry.status || 'planned',
+    operation_no: entry.operationNo ?? 1,
     notes: entry.note || null,
     raw_data: entry,
   };
@@ -44,6 +45,7 @@ function rowToPlan(row: any): ExtendedPlanEntry | null {
     days: Number(raw.days ?? 0),
     progress: Number(raw.progress ?? 0),
     autoProgress: Boolean(raw.autoProgress ?? row.auto_progress ?? false),
+    operationNo: Number(raw.operationNo ?? row.operation_no ?? 1),
     status: raw.status || row.status || 'planned',
     note: raw.note || row.notes || '',
   };

@@ -53,6 +53,12 @@ export function DateInput({ value, onChange, className, ...props }: DateInputPro
     const val = e.target.value;
     setDisplayValue(val);
 
+    // Xoá trắng → báo parent là "không có ngày" thay vì giữ im lặng giá trị cũ.
+    if (val.trim() === '') {
+      onChange('');
+      return;
+    }
+
     const parts = val.split('/');
     if (parts.length === 3) {
       const day = parts[0].padStart(2, '0');
