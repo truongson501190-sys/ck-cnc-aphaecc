@@ -86,6 +86,10 @@ export const CATEGORY_LABELS: Record<MachineCategory, string> = {
 // ---------------------------------------------------------------------------
 const dynamicCategoryByName = new Map<string, MachineCategory>();
 const dynamicCanonicalNameByName = new Map<string, string>();
+// Các key là tên canonical (ten_may) — dùng để ưu tiên exact match trong normalizeMachineName.
+const canonicalLookupKeys = new Set<string>();
+// Các key bị nhiều máy giành nhau (alias trùng, không phải canonical) → KHÔNG remap để tránh đổi nhầm máy.
+const ambiguousLookupKeys = new Set<string>();
 
 function normalizeLookupKey(value: string): string {
   return (value || '').trim().toLowerCase();
@@ -94,19 +98,72 @@ function normalizeLookupKey(value: string): string {
 /**
  * Nạp danh mục máy từ DB vào Map đồng bộ để getMachineCategory/normalizeMachineName
  * tra cứu tức thời (không cần async). Truyền mảng rỗng để quay về fallback hardcode.
+ *
+ * Quy tắc chống xung đột:
+ * - Tên canonical (ten_may) ghi TRƯỚC và luôn thắng alias.
+ * - Alias chỉ điền vào key còn trống, KHÔNG ghi đè key đã tồn tại.
+ * - Nếu một key (không phải canonical) bị nhiều máy tranh nhau → đánh dấu ambiguous để
+ *   normalizeMachineName giữ nguyên input thay vì remap sai.
  */
 export function syncMachineCatalog(records: MachineMasterItem[]): void {
   dynamicCategoryByName.clear();
   dynamicCanonicalNameByName.clear();
+  canonicalLookupKeys.clear();
+  ambiguousLookupKeys.clear();
+
+  const collisions: string[] = [];
+  const assignKey = (key: string, record: MachineMasterItem, isCanonicalKey: boolean) => {
+    const lookupKey = normalizeLookupKey(key);
+    if (!lookupKey) return;
+    const existing = dynamicCanonicalNameByName.get(lookupKey);
+    if (existing !== undefined) {
+      if (existing !== record.name) {
+        // Canonical luôn thắng: chỉ coi là ambiguous khi key KHÔNG phải tên canonical.
+        if (!canonicalLookupKeys.has(lookupKey)) ambiguousLookupKeys.add(lookupKey);
+        collisions.push(
+          `"${key}" bị dùng bởi cả "${existing}" và "${record.name}" — giữ "${existing}"`
+        );
+      }
+      return;
+    }
+    dynamicCategoryByName.set(lookupKey, record.category);
+    dynamicCanonicalNameByName.set(lookupKey, record.name);
+    if (isCanonicalKey) canonicalLookupKeys.add(lookupKey);
+  };
+
+  // Pass 1: tên canonical (ten_may) — ghi trước, luôn thắng.
+  records.forEach((record) => assignKey(record.name, record, true));
+  // Pass 2: aliases — chỉ điền chỗ trống, không ghi đè.
   records.forEach((record) => {
-    const keys = [record.name, ...(record.aliases ?? [])];
-    keys.forEach((key) => {
-      const lookupKey = normalizeLookupKey(key);
-      if (!lookupKey) return;
-      dynamicCategoryByName.set(lookupKey, record.category);
-      dynamicCanonicalNameByName.set(lookupKey, record.name);
+    (record.aliases ?? []).forEach((alias) => assignKey(alias, record, false));
+  });
+
+  if (collisions.length > 0) {
+    console.warn('[machineCatalog] Phát hiện tên/alias máy bị trùng:', collisions);
+  }
+}
+
+/**
+ * Gộp nhiều nguồn danh mục máy thành một danh sách KHÔNG trùng, dùng cho mọi dropdown/filter.
+ * Thứ tự mảng truyền vào = thứ tự ưu tiên (nguồn đứng trước thắng khi trùng key).
+ * Key so trùng = normalizeLookupKey(name).
+ */
+export function mergeMachineCatalogSources(
+  sources: MachineMasterItem[][]
+): MachineMasterItem[] {
+  const seen = new Set<string>();
+  const result: MachineMasterItem[] = [];
+  sources.forEach((source) => {
+    (source ?? []).forEach((item) => {
+      const name = (item?.name || '').trim();
+      if (!name) return;
+      const key = normalizeLookupKey(name);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      result.push({ name, category: item.category, aliases: item.aliases });
     });
   });
+  return result;
 }
 
 export function getMachineCategory(machineName: string): MachineCategory {
@@ -125,11 +182,19 @@ export function getMachineCategory(machineName: string): MachineCategory {
 }
 
 export function normalizeMachineName(machineName: string): string {
+  const trimmed = (machineName || '').trim();
   const normalized = normalizeLookupKey(machineName);
   if (!normalized) return '';
   // Ưu tiên dữ liệu động từ DB khi đã nạp.
   if (dynamicCanonicalNameByName.size > 0) {
-    return dynamicCanonicalNameByName.get(normalized) ?? machineName.trim();
+    // 1) Exact canonical match (tên ten_may) luôn thắng.
+    if (canonicalLookupKeys.has(normalized)) {
+      return dynamicCanonicalNameByName.get(normalized) ?? trimmed;
+    }
+    // 2) Key mơ hồ (alias trùng nhiều máy) → giữ nguyên input, KHÔNG remap.
+    if (ambiguousLookupKeys.has(normalized)) return trimmed;
+    // 3) Alias rõ ràng → trả canonical.
+    return dynamicCanonicalNameByName.get(normalized) ?? trimmed;
   }
   // Fallback: khớp exact + fuzzy trên danh mục hardcode.
   const exact = MACHINE_CATALOG.find(
@@ -147,7 +212,7 @@ export function normalizeMachineName(machineName: string): string {
         alias.toLowerCase().replace(/\s+/g, '') === compact
       )
   );
-  return fuzzy ? fuzzy.name : machineName.trim();
+  return fuzzy ? fuzzy.name : trimmed;
 }
 
 export function normalizeShiftValue(shiftValue: string): string {

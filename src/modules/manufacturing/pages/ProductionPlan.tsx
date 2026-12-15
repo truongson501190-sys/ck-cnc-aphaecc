@@ -103,9 +103,11 @@ import {
   SHIFT_TO_RULE as FEATURE_SHIFT_TO_RULE,
   getEffectiveHoursPerDay as featureGetEffectiveHoursPerDay,
   getMachineCategory as featureGetMachineCategory,
+  mergeMachineCatalogSources,
   normalizeMachineName as featureNormalizeMachineName,
   normalizeShiftValue as featureNormalizeShiftValue,
 } from '@/features/production-plan/domain/machineCatalog';
+import type { MachineMasterItem } from '@/features/production-plan/domain/machineCatalog';
 import { useMachineCatalog } from '@/features/production-plan/hooks/useMachineCatalog';
 
 // ============================================================================
@@ -881,15 +883,28 @@ export function ProductionPlan() {
   const { canEdit } = usePermission();
   const canEditOrDelete = canEdit('ke_hoach_san_xuat');
 
-  // Danh mục máy: ưu tiên dữ liệu từ DB (bảng machines), fallback catalog hardcode khi chưa nạp xong.
+  // Danh mục máy từ DB (bảng machines) — có thể rỗng khi chưa nạp xong.
   const dbMachineCatalog = useMachineCatalog();
-  const machineCatalog = useMemo(
-    () => (dbMachineCatalog.length > 0 ? dbMachineCatalog : FEATURE_MACHINE_CATALOG),
-    [dbMachineCatalog]
-  );
 
   const [plans, setPlans] = useState<ExtendedPlanEntry[]>([]);
   const [machineDowntime, setMachineDowntime] = useState<MachineDowntime[]>([]);
+
+  // Danh sách máy cho MỌI dropdown/filter = gộp 3 nguồn (DB > fallback > tên máy đang có trong plans),
+  // dedup theo key chuẩn hóa. Đảm bảo giá trị đang chọn luôn có SelectItem khớp (không highlight nhầm).
+  const machineCatalog = useMemo<MachineMasterItem[]>(() => {
+    const fromPlans: MachineMasterItem[] = Array.from(
+      new Set(
+        plans
+          .map((plan) => plan.machine)
+          .filter((name): name is string => Boolean(name && name.trim()))
+      )
+    ).map((name) => ({ name, category: featureGetMachineCategory(name) }));
+    return mergeMachineCatalogSources([
+      dbMachineCatalog,
+      FEATURE_MACHINE_CATALOG,
+      fromPlans,
+    ]);
+  }, [dbMachineCatalog, plans]);
   const [selectedPlan, setSelectedPlan] = useState<ExtendedPlanEntry | null>(null);
   const [transferSource, setTransferSource] = useState<ExtendedPlanEntry | null>(null);
   const [transferMachine, setTransferMachine] = useState('');
@@ -1753,6 +1768,13 @@ export function ProductionPlan() {
           }
         }
       }
+      // Job MỚI: đổi máy có thể vừa auto-điền Act. Start → phải tính lại Act. Finish theo Act. Start
+      // mới. Job đang Edit (selectedPlan) thì KHÔNG đụng Act. Finish dù đổi máy (đúng Q3=A).
+      const machineAutoFilledStart =
+        'machine' in patch &&
+        !selectedPlan &&
+        Boolean(next.actualStart) &&
+        next.actualStart !== prev.actualStart;
       const rawQty = Number(next.qty);
       const qty = Number.isFinite(rawQty) ? Math.max(0, rawQty) : 0;
       const rawCompleted = Number(next.qtyCompleted);
@@ -1782,7 +1804,7 @@ export function ProductionPlan() {
       // ghi đè cả giá trị auto cũ. CHỈ giữ nguyên khi user đã tự gõ Act. Finish (manual).
       const actualFinishTriggered =
         'actualStart' in patch ||
-        'machine' in patch ||
+        machineAutoFilledStart ||
         'qty' in patch ||
         'hours' in patch ||
         'setupHours' in patch ||
@@ -1979,7 +2001,9 @@ export function ProductionPlan() {
     const normalizedShift = featureNormalizeShiftValue(plan.shift);
     setFormData({
       ...plan,
-      machine: featureNormalizeMachineName(plan.machine),
+      // Giữ NGUYÊN tên máy gốc — KHÔNG normalize lại để tránh đổi tên làm tách dữ liệu cũ.
+      // Chỉ đổi khi user chủ động chọn máy mới trong dropdown Machine.
+      machine: plan.machine,
       shift: normalizedShift,
       // Days là trường suy dẫn → luôn làm mới khi mở form để không hiển thị số cũ/stale.
       days: derivePlanDays(plan.totalHours, normalizedShift),
@@ -2177,8 +2201,17 @@ export function ProductionPlan() {
     // KHÔNG ép qtyCompleted = qty khi user nhập Act. Finish: Act. Finish giờ là trường
     // suy dẫn tự động (Act. Start + Days) nên không còn là tín hiệu "đã xong".
     // Finish là trường NHẬP TAY → không auto-calc ở đây.
+    // Giữ NGUYÊN chuỗi machine nếu user KHÔNG đổi máy trong dropdown khi Edit — không
+    // normalize/remap lại (tránh âm thầm đổi tên máy cũ / tách nhóm). Chỉ nhận giá trị mới
+    // khi user chủ động chọn SelectItem khác (khi đó formData.machine != plan.machine gốc).
+    const machineValue =
+      selectedPlan && formData.machine === selectedPlan.machine
+        ? selectedPlan.machine
+        : formData.machine;
+
     const entry = normalizePlanQuantities({
       ...formData,
+      machine: machineValue,
       id: selectedPlan?.id ?? buildLocalId('plan'),
       status: computedStatus,
     });
@@ -3801,9 +3834,10 @@ export function ProductionPlan() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div>
+                  <div className="md:col-span-2">
                     <Label>Drawing No</Label>
                     <Input
+                      title={formData.drawingNo}
                       value={formData.drawingNo}
                       onChange={(e) => setFormData({ ...formData, drawingNo: e.target.value })}
                     />
@@ -3811,6 +3845,7 @@ export function ProductionPlan() {
                   <div className="md:col-span-2">
                     <Label>Description</Label>
                     <Input
+                      title={formData.description}
                       value={formData.description}
                       onChange={(e) =>
                         setFormData({ ...formData, description: e.target.value })
