@@ -1307,22 +1307,24 @@ export function ProductionPlan() {
       if (!grouped.has(plan.machine)) grouped.set(plan.machine, []);
       grouped.get(plan.machine)?.push(plan);
     });
-    // Trong mỗi nhóm máy: nếu CÓ ít nhất 1 dòng sortOrder != null → tôn trọng thứ tự thủ công
-    // (sortOrder tăng dần, dòng null đẩy xuống cuối). Ngược lại (tất cả null) → auto-sort theo Act. Start.
+    // Trong mỗi nhóm máy: CHỈ coi là thứ tự THỦ CÔNG khi có ít nhất 1 dòng mang sortOrder HỢP LỆ > 0.
+    // Giá trị 0/null cũ (không do người dùng đẩy tay) bị bỏ qua → auto-sort theo Act. Start vẫn chạy.
     grouped.forEach((jobs) => {
-      const hasManualOrder = jobs.some((job) => job.sortOrder != null);
-      if (hasManualOrder) {
-        jobs.sort((a, b) => {
-          const ao = a.sortOrder;
-          const bo = b.sortOrder;
-          if (ao == null && bo == null) return 0;
-          if (ao == null) return 1;
-          if (bo == null) return -1;
-          return ao - bo;
-        });
-      } else {
-        jobs.sort(compareByActualStart);
-      }
+      const manualRank = (job: ExtendedPlanEntry): number =>
+        typeof job.sortOrder === 'number' && job.sortOrder > 0
+          ? job.sortOrder
+          : Number.POSITIVE_INFINITY;
+      const hasManualOrder = jobs.some(
+        (job) => manualRank(job) !== Number.POSITIVE_INFINITY
+      );
+      jobs.sort((a, b) => {
+        if (hasManualOrder) {
+          const ao = manualRank(a);
+          const bo = manualRank(b);
+          if (ao !== bo) return ao - bo;
+        }
+        return compareByActualStart(a, b);
+      });
     });
     return grouped;
   }, [filteredPlans]);
@@ -1345,14 +1347,15 @@ export function ProductionPlan() {
   };
 
   /**
-   * Ghi thứ tự hiển thị của 1 nhóm máy thành sortOrder tường minh (0, 1, 2, ...).
+   * Ghi thứ tự hiển thị của 1 nhóm máy thành sortOrder tường minh (1, 2, 3, ...).
    * Dùng chung cho đẩy lên/xuống: nhóm chưa ghim thứ tự cũng được "ghim" theo thứ tự hiện tại
    * rồi mới đổi chỗ, đảm bảo các lần đẩy sau luôn tôn trọng thứ tự thủ công.
+   * Lưu ý: bắt đầu từ 1 (không dùng 0) để phân biệt với giá trị 0/null cũ trong DB.
    */
   const applyMachineOrder = async (machineJobs: ExtendedPlanEntry[]): Promise<void> => {
     if (!canEditOrDelete) return;
     const orderMap = new Map<string, number>();
-    machineJobs.forEach((job, index) => orderMap.set(job.id, index));
+    machineJobs.forEach((job, index) => orderMap.set(job.id, index + 1));
     const next = plans.map((plan) =>
       orderMap.has(plan.id) ? { ...plan, sortOrder: orderMap.get(plan.id)! } : plan
     );
@@ -2677,7 +2680,7 @@ export function ProductionPlan() {
                           </TableHead>
                         );
                       })}
-                    <TableHead className="sticky right-0 bg-white z-40 text-center border-l whitespace-nowrap px-3 py-2">
+                    <TableHead className="sticky right-0 bg-white z-40 text-center border-l whitespace-nowrap px-1 py-1">
                       Action
                     </TableHead>
                   </TableRow>
@@ -2742,7 +2745,7 @@ export function ProductionPlan() {
                                   {jobs.length} công đoạn
                                 </span>
                               </button>
-                              {canEditOrDelete && jobs.some((job) => job.sortOrder != null) && (
+                              {canEditOrDelete && jobs.some((job) => typeof job.sortOrder === 'number' && job.sortOrder > 0) && (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -3029,59 +3032,62 @@ export function ProductionPlan() {
                               </TableCell>
                             );
                           })}
-                          <TableCell className={`sticky right-0 z-40 border-l whitespace-nowrap px-3 py-2 ${rowBg}`}>
-                            <div className="flex justify-center gap-1">
+                          <TableCell className={`sticky right-0 z-40 border-l whitespace-nowrap px-1 py-1 ${rowBg}`}>
+                            <div className="flex justify-center gap-0.5">
                               {canEditOrDelete && (
                                 <>
                                   <Button
-                                    size="sm"
+                                    size="icon"
                                     variant="ghost"
-                                    className="opacity-40 hover:opacity-100 px-2"
+                                    className="h-6 w-6 p-0 opacity-60 hover:opacity-100"
                                     title="Đẩy lên"
                                     aria-label={`Đẩy Job ${plan.jobNo} lên`}
                                     onClick={() => handleMoveUp(plan)}
                                     disabled={rowIndex === 0}
                                   >
-                                    <ChevronUp className="w-3.5 h-3.5" />
+                                    <ChevronUp className="w-3 h-3" />
                                   </Button>
                                   <Button
-                                    size="sm"
+                                    size="icon"
                                     variant="ghost"
-                                    className="opacity-40 hover:opacity-100 px-2"
+                                    className="h-6 w-6 p-0 opacity-60 hover:opacity-100"
                                     title="Đẩy xuống"
                                     aria-label={`Đẩy Job ${plan.jobNo} xuống`}
                                     onClick={() => handleMoveDown(plan)}
                                     disabled={rowIndex === jobs.length - 1}
                                   >
-                                    <ChevronDown className="w-3.5 h-3.5" />
+                                    <ChevronDown className="w-3 h-3" />
                                   </Button>
                                 </>
                               )}
                               <Button
-                                size="sm"
+                                size="icon"
                                 variant="outline"
+                                className="h-6 w-6 p-0"
                                 title="Chuyển sản lượng sang công đoạn tiếp theo"
                                 aria-label={`Chuyển Job ${plan.jobNo} sang công đoạn tiếp theo`}
                                 onClick={() => openTransferDialog(plan)}
                                 disabled={!canEditOrDelete || transferableQty <= 0}
                               >
-                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                                <ArrowRightLeft className="w-3 h-3" />
                               </Button>
                               <Button
-                                size="sm"
-                                variant="outline"
+                                size="icon"
+                                variant="ghost"
+                                className="h-6 w-6 p-0"
                                 onClick={() => handleEdit(plan)}
                                 disabled={!canEditOrDelete}
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
+                                <Edit3 className="w-3 h-3" />
                               </Button>
                               <Button
-                                size="sm"
-                                variant="destructive"
+                                size="icon"
+                                variant="ghost"
+                                className="h-6 w-6 p-0 text-red-600 hover:bg-red-50 hover:text-red-700"
                                 onClick={() => handleDelete(plan.id)}
                                 disabled={!canEditOrDelete}
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-3 h-3" />
                               </Button>
                             </div>
                           </TableCell>
