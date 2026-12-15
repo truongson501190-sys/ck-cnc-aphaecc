@@ -1307,24 +1307,23 @@ export function ProductionPlan() {
       if (!grouped.has(plan.machine)) grouped.set(plan.machine, []);
       grouped.get(plan.machine)?.push(plan);
     });
-    // Trong mỗi nhóm máy: CHỈ coi là thứ tự THỦ CÔNG khi có ít nhất 1 dòng mang sortOrder HỢP LỆ > 0.
-    // Giá trị 0/null cũ (không do người dùng đẩy tay) bị bỏ qua → auto-sort theo Act. Start vẫn chạy.
+    // Mỗi nhóm máy CHỈ tôn trọng thứ tự THỦ CÔNG khi TOÀN BỘ dòng đã ghim (sortOrder > 0).
+    // Nếu nhóm ở trạng thái TRỘN (vài dòng có sortOrder > 0, dòng khác null/0) → coi cả nhóm là
+    // auto-sort theo Act. Start. TUYỆT ĐỐI không đẩy dòng null xuống đáy (tránh dòng Act. Start
+    // sớm nhất, VD 10/12/2026, bị nhảy xuống cuối sau dòng 10/01/2027).
     grouped.forEach((jobs) => {
-      const manualRank = (job: ExtendedPlanEntry): number =>
-        typeof job.sortOrder === 'number' && job.sortOrder > 0
-          ? job.sortOrder
-          : Number.POSITIVE_INFINITY;
-      const hasManualOrder = jobs.some(
-        (job) => manualRank(job) !== Number.POSITIVE_INFINITY
+      const rankOf = (job: ExtendedPlanEntry): number | null =>
+        typeof job.sortOrder === 'number' && job.sortOrder > 0 ? job.sortOrder : null;
+      const rankedCount = jobs.reduce(
+        (count, job) => count + (rankOf(job) !== null ? 1 : 0),
+        0
       );
-      jobs.sort((a, b) => {
-        if (hasManualOrder) {
-          const ao = manualRank(a);
-          const bo = manualRank(b);
-          if (ao !== bo) return ao - bo;
-        }
-        return compareByActualStart(a, b);
-      });
+      const fullyManual = jobs.length > 0 && rankedCount === jobs.length;
+      if (fullyManual) {
+        jobs.sort((a, b) => (rankOf(a)! - rankOf(b)!) || compareByActualStart(a, b));
+      } else {
+        jobs.sort(compareByActualStart);
+      }
     });
     return grouped;
   }, [filteredPlans]);
@@ -1386,6 +1385,49 @@ export function ProductionPlan() {
       plan.machine === machine ? { ...plan, sortOrder: null } : plan
     );
     await savePlans(next);
+  };
+
+  /**
+   * Khi thêm dòng MỚI (Job mới / Op mới khi chuyển máy / import Excel) vào một nhóm máy đang ở
+   * chế độ THỦ CÔNG (TOÀN BỘ dòng cũ đã có sortOrder > 0), gán luôn sortOrder = (max + 1) cho
+   * dòng mới để nhóm giữ nguyên trạng thái thủ công, KHÔNG bị "trộn" (trộn sẽ khiến cả nhóm tự
+   * sắp lại theo Act. Start và mất thứ tự đã đẩy tay). Nhóm auto (chưa ghim) → để null cho auto.
+   */
+  const assignSortOrderForNewEntries = (
+    currentPlans: ExtendedPlanEntry[],
+    newEntries: ExtendedPlanEntry[]
+  ): ExtendedPlanEntry[] => {
+    const isManual = (value: ExtendedPlanEntry['sortOrder']) =>
+      typeof value === 'number' && value > 0;
+    const manualStats = new Map<string, { total: number; manual: number }>();
+    const maxRank = new Map<string, number>();
+    currentPlans.forEach((plan) => {
+      const stat = manualStats.get(plan.machine) ?? { total: 0, manual: 0 };
+      stat.total += 1;
+      if (isManual(plan.sortOrder)) {
+        stat.manual += 1;
+        maxRank.set(
+          plan.machine,
+          Math.max(maxRank.get(plan.machine) ?? 0, plan.sortOrder as number)
+        );
+      }
+      manualStats.set(plan.machine, stat);
+    });
+    return newEntries.map((entry) => {
+      const stat = manualStats.get(entry.machine);
+      const groupFullyManual = !!stat && stat.total > 0 && stat.manual === stat.total;
+      if (!groupFullyManual) {
+        if (stat) manualStats.set(entry.machine, { total: stat.total + 1, manual: stat.manual });
+        return { ...entry, sortOrder: null };
+      }
+      const rank = (maxRank.get(entry.machine) ?? 0) + 1;
+      maxRank.set(entry.machine, rank);
+      manualStats.set(entry.machine, {
+        total: (stat?.total ?? 0) + 1,
+        manual: (stat?.manual ?? 0) + 1,
+      });
+      return { ...entry, sortOrder: rank };
+    });
   };
 
   // Fix: prune selectedIds khi filter thay đổi
@@ -1591,7 +1633,7 @@ export function ProductionPlan() {
       toast.error('Không đọc được dòng dữ liệu hợp lệ nào từ Excel');
       return;
     }
-    if (!(await savePlans([...parsedExcelRows, ...plans]))) return;
+    if (!(await savePlans([...assignSortOrderForNewEntries(plans, parsedExcelRows), ...plans]))) return;
     toast.success(`Đã nhập thành công ${parsedExcelRows.length} Job từ Excel`);
     setPasteRawText('');
     setIsPasteModalOpen(false);
@@ -2084,7 +2126,7 @@ export function ProductionPlan() {
         status: 'planned',
         note: '',
       });
-      candidate = [newOperation, ...plans];
+      candidate = [...assignSortOrderForNewEntries(plans, [newOperation]), ...plans];
     }
 
     setIsTransferring(true);
@@ -2142,7 +2184,7 @@ export function ProductionPlan() {
     });
     const candidate = selectedPlan
       ? plans.map((p) => (p.id === selectedPlan.id ? entry : p))
-      : [entry, ...plans];
+      : [...assignSortOrderForNewEntries(plans, [entry]), ...plans];
     // Chỉ kiểm tra trùng lịch khi user có đụng tới trường LỊCH/MÁY. Sửa qty/qtyCompleted/
     // hours/setupHours/shift/note/autoProgress thì không thể sinh ra trùng lịch mới → bỏ qua
     // check, cho lưu luôn.
@@ -2335,7 +2377,7 @@ export function ProductionPlan() {
         {/* KPI CARDS */}
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
           <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Tổng công đoạn</div>
+            <div className="text-xs font-medium text-slate-500">Tổng Job</div>
             <div className="text-2xl font-bold mt-1">{kpiStats.total}</div>
           </CardContent></Card>
           <Card><CardContent className="p-3.5">
@@ -2742,7 +2784,7 @@ export function ProductionPlan() {
                                   {FEATURE_CATEGORY_LABELS[category]}
                                 </Badge>
                                 <span className="text-xs font-medium text-slate-500">
-                                  {jobs.length} công đoạn
+                                  {jobs.length} Job
                                 </span>
                               </button>
                               {canEditOrDelete && jobs.some((job) => typeof job.sortOrder === 'number' && job.sortOrder > 0) && (
