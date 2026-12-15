@@ -20,4 +20,7 @@ export interface ScheduleConflict {
   key: string;
   first: ExtendedPlanEntry;
   second: ExtendedPlanEntry;
+  /** Khoảng ngày THỰC SỰ chồng lấn (để hiện cảnh báo "trùng ngày ..."). */
+  overlapStart: string;
+  overlapEnd: string;
 }

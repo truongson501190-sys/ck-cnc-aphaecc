@@ -6,6 +6,31 @@ import type {
   CalendarDowntime,
 } from './types';
 
+/**
+ * Bỏ tiền tố "Máy " khỏi tên máy để thông báo không bị lặp ("Máy Máy CNC FB160HC"
+ * → "Máy CNC FB160HC"). Dùng khi ghép vào câu đã có sẵn chữ "Máy/máy".
+ */
+export function machineLabel(machine: string): string {
+  return (machine || '').replace(/^Máy\s+/i, '');
+}
+
+/**
+ * Hai khoảng ngày có THỰC SỰ chồng lấn không.
+ * - Chạm ngày biên (A.end === B.start) KHÔNG tính là trùng: chuỗi Job nối đuôi nhau trên
+ *   cùng máy thường chạm biên do làm tròn ngày công (ceil) hoặc gối đầu nửa ngày.
+ * - Ngoại lệ: cả hai đều gói trong đúng 1 ngày và trùng đúng ngày đó → cùng chiếm trọn
+ *   1 ngày máy, bất khả thi thực tế → vẫn tính là trùng.
+ */
+export function rangesOverlap(
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string
+): boolean {
+  if (aStart === aEnd && bStart === bEnd) return aStart === bStart;
+  return aStart < bEnd && aEnd > bStart;
+}
+
 export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConflict[] {
   const today = getTodayStr();
 
@@ -34,13 +59,14 @@ export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConf
       const second = occupancies[j];
       if (
         first.entry.machine === second.entry.machine &&
-        first.start <= second.end &&
-        first.end >= second.start
+        rangesOverlap(first.start, first.end, second.start, second.end)
       ) {
         conflicts.push({
           key: [first.entry.id, second.entry.id].sort().join(':'),
           first: first.entry,
           second: second.entry,
+          overlapStart: first.start > second.start ? first.start : second.start,
+          overlapEnd: first.end < second.end ? first.end : second.end,
         });
       }
     }
@@ -85,8 +111,7 @@ export function findDowntimeConflict(
   return downtime.find(
     (item) =>
       item.machine === machine &&
-      startDate <= item.endDate &&
-      finishDate >= item.startDate
+      rangesOverlap(startDate, finishDate, item.startDate, item.endDate)
   );
 }
 

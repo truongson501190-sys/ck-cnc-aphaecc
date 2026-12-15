@@ -34,6 +34,9 @@ export interface ProductionPlanEntry {
   /** Tự động tính tiến độ (qtyCompleted/progress) theo thời gian. */
   autoProgress?: boolean;
 
+  /** Thứ tự thủ công trong nhóm máy (null/undefined = auto-sort theo Act. Start). */
+  sortOrder?: number | null;
+
   status:
     | 'planned'
     | 'running'

@@ -16,6 +16,7 @@ function planToDb(entry: ExtendedPlanEntry) {
     auto_progress: entry.autoProgress === true,
     status: entry.status || 'planned',
     operation_no: entry.operationNo ?? 1,
+    sort_order: entry.sortOrder ?? null,
     notes: entry.note || null,
     raw_data: entry,
   };
@@ -46,6 +47,7 @@ function rowToPlan(row: any): ExtendedPlanEntry | null {
     progress: Number(raw.progress ?? 0),
     autoProgress: Boolean(raw.autoProgress ?? row.auto_progress ?? false),
     operationNo: Number(raw.operationNo ?? row.operation_no ?? 1),
+    sortOrder: raw.sortOrder ?? row.sort_order ?? null,
     status: raw.status || row.status || 'planned',
     note: raw.note || row.notes || '',
   };
