@@ -170,7 +170,7 @@ export function getMachineCategory(machineName: string): MachineCategory {
   const normalized = normalizeLookupKey(machineName);
   // Ưu tiên dữ liệu động từ DB khi đã nạp.
   if (dynamicCategoryByName.size > 0) {
-    return dynamicCategoryByName.get(normalized) ?? 'small';
+    return dynamicCategoryByName.get(normalized) ?? 'other';
   }
   // Fallback: danh mục hardcode khi DB chưa sẵn sàng.
   const found = MACHINE_CATALOG.find(
@@ -178,7 +178,7 @@ export function getMachineCategory(machineName: string): MachineCategory {
       machine.name.toLowerCase() === normalized ||
       machine.aliases?.some((alias) => alias.toLowerCase() === normalized)
   );
-  return found ? found.category : 'small';
+  return found ? found.category : 'other';
 }
 
 export function normalizeMachineName(machineName: string): string {
