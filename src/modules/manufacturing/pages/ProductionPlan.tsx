@@ -1385,7 +1385,7 @@ export function ProductionPlan() {
       if (last && last.key === key) {
         last.count += 1;
       } else {
-        groups.push({ key, label: `Tháng ${format(d, 'MM/yyyy')}`, count: 1 });
+        groups.push({ key, label: `T${format(d, 'MM/yyyy')}`, count: 1 });
       }
     });
     return { timelineDays: days, monthGroups: groups };
@@ -2824,17 +2824,21 @@ export function ProductionPlan() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-100 p-4">
-      <div className="space-y-4">
+    // Layout full-height trong vùng <main> (main là flex-1 trong h-screen): cột flex cao 100%,
+    // khối bảng co giãn chiếm hết phần còn lại → thanh cuộn ngang native của bảng nằm sát đáy vùng nhìn.
+    <div className="flex h-full min-h-0 flex-col bg-slate-100 p-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {/* KHỐI TRÊN (Header + Tabs + KPI + Filter): nén gọn để nhường chỗ cho bảng, tự cuộn nếu quá cao. */}
+        <div className="flex max-h-[32vh] shrink-0 flex-col gap-2 overflow-y-auto pr-1">
         {/* HEADER */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Button variant="outline" onClick={() => navigate('/')}>
-              <ArrowLeft className="w-4 h-4 mr-2" /> Back
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => navigate('/')}>
+              <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
             </Button>
             <div>
-              <h1 className="text-2xl font-bold text-slate-900">Production Plan Pro</h1>
-              <p className="text-xs text-slate-500">
+              <h1 className="text-xl font-bold text-slate-900">Production Plan Pro</h1>
+              <p className="text-[11px] text-slate-500">
                 Điều độ kế hoạch sản xuất, Tải công suất & Xếp lịch tự động (34 thiết bị)
               </p>
             </div>
@@ -2862,26 +2866,28 @@ export function ProductionPlan() {
 
             <Button
               variant="outline"
+              size="sm"
               onClick={() => setIsPasteModalOpen(true)}
               disabled={!canEditOrDelete}
             >
-              <ClipboardPaste className="w-4 h-4 mr-2" /> Dán từ Excel
+              <ClipboardPaste className="w-4 h-4 mr-1.5" /> Dán từ Excel
             </Button>
-            <Button variant="outline" onClick={exportToExcelCSV}>
-              <Download className="w-4 h-4 mr-2" /> Xuất Excel
+            <Button variant="outline" size="sm" onClick={exportToExcelCSV}>
+              <Download className="w-4 h-4 mr-1.5" /> Xuất Excel
             </Button>
             {viewMode === 'table' && (
               <Button
                 variant="destructive"
+                size="sm"
                 onClick={deleteSelected}
                 disabled={!canEditOrDelete || selectedIds.length === 0}
               >
-                <Trash2 className="w-4 h-4 mr-2" /> Delete{' '}
+                <Trash2 className="w-4 h-4 mr-1.5" /> Delete{' '}
                 {selectedIds.length > 0 ? `(${selectedIds.length})` : ''}
               </Button>
             )}
-            <Button onClick={() => openNewDialog()} disabled={!canEditOrDelete}>
-              <Plus className="w-4 h-4 mr-2" /> Add Job
+            <Button size="sm" onClick={() => openNewDialog()} disabled={!canEditOrDelete}>
+              <Plus className="w-4 h-4 mr-1.5" /> Add Job
             </Button>
           </div>
         </div>
@@ -2895,42 +2901,52 @@ export function ProductionPlan() {
             setSelectedIds([]);
           }}
         >
-          <TabsList className="bg-white border h-11 p-1">
-            <TabsTrigger value="all" className="px-4">Tất cả ({categoryCounts.all})</TabsTrigger>
-            <TabsTrigger value="large" className="px-4">Máy Lớn ({categoryCounts.large})</TabsTrigger>
-            <TabsTrigger value="small" className="px-4">Máy Nhỏ ({categoryCounts.small})</TabsTrigger>
-            <TabsTrigger value="portable" className="px-4">Máy Di Động ({categoryCounts.portable})</TabsTrigger>
-            <TabsTrigger value="other" className="px-4">Máy Khác ({categoryCounts.other})</TabsTrigger>
+          <TabsList className="bg-white border h-9 p-1">
+            <TabsTrigger value="all" className="px-3 text-xs">Tất cả ({categoryCounts.all})</TabsTrigger>
+            <TabsTrigger value="large" className="px-3 text-xs">Máy Lớn ({categoryCounts.large})</TabsTrigger>
+            <TabsTrigger value="small" className="px-3 text-xs">Máy Nhỏ ({categoryCounts.small})</TabsTrigger>
+            <TabsTrigger value="portable" className="px-3 text-xs">Máy Di Động ({categoryCounts.portable})</TabsTrigger>
+            <TabsTrigger value="other" className="px-3 text-xs">Máy Khác ({categoryCounts.other})</TabsTrigger>
           </TabsList>
         </Tabs>
 
         {/* KPI CARDS */}
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-          <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Tổng Job</div>
-            <div className="text-2xl font-bold mt-1">{kpiStats.total}</div>
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-2">
+          <Card><CardContent className="p-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-500">Tổng Job</span>
+              <span className="text-lg font-bold text-slate-900">{kpiStats.total}</span>
+            </div>
           </CardContent></Card>
-          <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Đang chạy</div>
-            <div className="text-2xl font-bold text-blue-600 mt-1">{kpiStats.running}</div>
+          <Card><CardContent className="p-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-500">Đang chạy</span>
+              <span className="text-lg font-bold text-blue-600">{kpiStats.running}</span>
+            </div>
           </CardContent></Card>
-          <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Hoàn thành</div>
-            <div className="text-2xl font-bold text-green-600 mt-1">{kpiStats.completed}</div>
+          <Card><CardContent className="p-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-500">Hoàn thành</span>
+              <span className="text-lg font-bold text-green-600">{kpiStats.completed}</span>
+            </div>
           </CardContent></Card>
-          <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Trễ tiến độ</div>
-            <div className="text-2xl font-bold text-red-600 mt-1">{kpiStats.delay}</div>
+          <Card><CardContent className="p-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-500">Trễ tiến độ</span>
+              <span className="text-lg font-bold text-red-600">{kpiStats.delay}</span>
+            </div>
           </CardContent></Card>
-          <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Tạm dừng (Hold)</div>
-            <div className="text-2xl font-bold text-purple-600 mt-1">{kpiStats.hold}</div>
+          <Card><CardContent className="p-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-slate-500">Tạm dừng (Hold)</span>
+              <span className="text-lg font-bold text-purple-600">{kpiStats.hold}</span>
+            </div>
           </CardContent></Card>
-          <Card><CardContent className="p-3.5">
-            <div className="text-xs font-medium text-slate-500">Tổng giờ / Máy chạy</div>
-            <div className="text-xl font-bold text-slate-800 mt-1">
+          <Card><CardContent className="p-2">
+            <div className="text-[11px] font-medium text-slate-500">Tổng giờ / Máy chạy</div>
+            <div className="mt-0.5 text-base font-bold text-slate-800">
               {kpiStats.totalHours}h{' '}
-              <span className="text-xs font-normal text-slate-500">
+              <span className="text-[10px] font-normal text-slate-500">
                 ({kpiStats.activeMachines}/{availableMachinesForTab.length})
               </span>
             </div>
@@ -2939,17 +2955,17 @@ export function ProductionPlan() {
 
         {/* FILTER BAR */}
         <Card>
-          <CardContent className="p-4">
-            <div className="flex flex-wrap items-center gap-3">
+          <CardContent className="p-3">
+            <div className="flex flex-wrap items-center gap-1 pb-0.5">
               <Input
-                className="w-full md:w-[220px]"
+                className="h-8 w-full text-xs md:w-[160px]"
                 placeholder="Tìm Job No, Dự án, Bản vẽ..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
               <Select value={projectFilter} onValueChange={setProjectFilter}>
-                <SelectTrigger className="w-full md:w-[165px]">
-                  <SelectValue placeholder="All Project" />
+                <SelectTrigger className="h-8 w-[120px] text-xs">
+                  <SelectValue placeholder="All Project" className="truncate" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Project</SelectItem>
@@ -2959,8 +2975,8 @@ export function ProductionPlan() {
                 </SelectContent>
               </Select>
               <Select value={machineFilter} onValueChange={setMachineFilter}>
-                <SelectTrigger className="w-full md:w-[215px]">
-                  <SelectValue placeholder="All Machine" />
+                <SelectTrigger className="h-8 w-[150px] text-xs">
+                  <SelectValue placeholder="All Machine" className="truncate" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">
@@ -2972,8 +2988,8 @@ export function ProductionPlan() {
                 </SelectContent>
               </Select>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-full md:w-[150px]">
-                  <SelectValue />
+                <SelectTrigger className="h-8 w-[110px] text-xs">
+                  <SelectValue className="truncate" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Status</SelectItem>
@@ -2984,13 +3000,12 @@ export function ProductionPlan() {
                   <SelectItem value="hold">Tạm dừng (Hold)</SelectItem>
                 </SelectContent>
               </Select>
-              <div className="flex flex-wrap items-center gap-2 ml-auto">
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button variant="outline" size="sm">
-                      <Settings className="w-4 h-4 mr-2" /> Cài đặt cột
-                    </Button>
-                  </PopoverTrigger>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-8 px-2 text-xs" title="Cài đặt cột">
+                    <Settings className="w-3.5 h-3.5 mr-1" /> Cài đặt cột
+                  </Button>
+                </PopoverTrigger>
                   <PopoverContent align="end" className="w-72">
                     <div className="text-sm font-semibold mb-3">Hiển thị cột</div>
                     <div className="space-y-2.5">
@@ -3015,6 +3030,7 @@ export function ProductionPlan() {
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="h-8 px-2 text-xs"
                   title={allColumnsVisible ? 'Ẩn tất cả cột' : 'Hiện tất cả cột'}
                   onClick={() =>
                     setVisibleColumns(() => {
@@ -3027,9 +3043,9 @@ export function ProductionPlan() {
                   }
                 >
                   {allColumnsVisible ? (
-                    <EyeOff className="w-4 h-4 mr-1" />
+                    <EyeOff className="w-3.5 h-3.5 mr-1" />
                   ) : (
-                    <Eye className="w-4 h-4 mr-1" />
+                    <Eye className="w-3.5 h-3.5 mr-1" />
                   )}
                   {allColumnsVisible ? 'Ẩn tất cả cột' : 'Hiện tất cả cột'}
                 </Button>
@@ -3037,6 +3053,7 @@ export function ProductionPlan() {
                   type="button"
                   variant={showTimeline ? 'default' : 'outline'}
                   size="sm"
+                  className="h-8 px-2.5 text-xs"
                   onClick={() => setShowTimeline((v) => !v)}
                   title="Hiện/Ẩn dải ngày (timeline)"
                 >
@@ -3047,15 +3064,15 @@ export function ProductionPlan() {
                   )}
                   Dải ngày
                 </Button>
-                <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+                <label className="flex shrink-0 items-center gap-1.5 text-xs cursor-pointer select-none">
                   <Checkbox
                     checked={showCompleted}
                     onCheckedChange={(checked) => setShowCompleted(checked === true)}
                   />
-                  <span>Hiện job đã hoàn thành</span>
+                  <span className="whitespace-nowrap">Hiện đã xong</span>
                 </label>
                 <Select value={String(monthSpan)} onValueChange={(v) => setMonthSpan(Number(v))}>
-                  <SelectTrigger className="h-9 w-[130px]">
+                  <SelectTrigger className="h-8 w-[88px] text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3065,39 +3082,43 @@ export function ProductionPlan() {
                     <SelectItem value="6">6 Tháng</SelectItem>
                   </SelectContent>
                 </Select>
-                <Button type="button" variant="outline" size="icon" onClick={() => shiftMonth(-1)}>
+                <Button type="button" variant="outline" size="icon" className="h-8 w-8" onClick={() => shiftMonth(-1)}>
                   <ChevronLeft className="w-4 h-4" />
                 </Button>
                 <Input
                   type="month"
                   value={viewMonth}
                   onChange={(e) => e.target.value && setViewMonth(e.target.value)}
-                  className="w-[150px]"
+                  className="h-8 w-[160px] text-xs"
                 />
-                <Button type="button" variant="outline" size="icon" onClick={() => shiftMonth(1)}>
+                <Button type="button" variant="outline" size="icon" className="h-8 w-8" onClick={() => shiftMonth(1)}>
                   <ChevronRight className="w-4 h-4" />
                 </Button>
-              </div>
             </div>
           </CardContent>
         </Card>
+        </div>
+        {/* HẾT KHỐI TRÊN (Header + Tabs + KPI + Filter) */}
 
         {/* ================= TABLE VIEW ================= */}
         {viewMode === 'table' ? (
-          <Card>
-            <CardContent className="p-0 overflow-auto max-h-[68vh]">
-              <Table className="min-w-full">
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <CardContent className="min-h-0 flex-1 overflow-auto p-0">
+              <Table className="min-w-full" containerClassName="overflow-visible">
                 <TableHeader className="sticky top-0 bg-white z-50 shadow-sm">
                   <TableRow className="bg-slate-50">
-                    <TableHead colSpan={leaderColSpan} className="text-xs font-semibold text-slate-600 uppercase">
-                      Kế hoạch chi tiết (Sửa nhanh Done & Shift trực tiếp trên bảng)
+                    <TableHead
+                      colSpan={leaderColSpan}
+                      className="text-[11px] font-semibold text-slate-600 uppercase px-3 py-1.5 whitespace-nowrap"
+                    >
+                      Kế hoạch chi tiết
                     </TableHead>
                     {planGroupColSpan > 0 && (
                       <TableHead
                         colSpan={planGroupColSpan}
                         onClick={() => toggleGroup(['start', 'finish'])}
                         title="Bấm để ẩn/hiện nhóm Kế hoạch"
-                        className="text-center text-xs font-semibold text-slate-700 bg-amber-50/60 border-l cursor-pointer hover:bg-amber-100 select-none"
+                        className="text-center text-[11px] font-semibold text-slate-700 bg-amber-50/60 border-l py-1 cursor-pointer hover:bg-amber-100 select-none"
                       >
                         Kế hoạch
                       </TableHead>
@@ -3107,7 +3128,7 @@ export function ProductionPlan() {
                         colSpan={actualGroupColSpan}
                         onClick={() => toggleGroup(['actualStart', 'actualFinish'])}
                         title="Bấm để ẩn/hiện nhóm Thực tế"
-                        className="text-center text-xs font-semibold text-slate-700 bg-emerald-50/60 border-l cursor-pointer hover:bg-emerald-100 select-none"
+                        className="text-center text-[11px] font-semibold text-slate-700 bg-emerald-50/60 border-l py-1 cursor-pointer hover:bg-emerald-100 select-none"
                       >
                         Thực tế
                       </TableHead>
@@ -3117,7 +3138,7 @@ export function ProductionPlan() {
                         colSpan={qtyGroupColSpan}
                         onClick={() => toggleGroup(['qty', 'done', 'remaining'])}
                         title="Bấm để ẩn/hiện nhóm Số lượng"
-                        className="text-center text-xs font-semibold text-slate-700 bg-sky-50/60 border-l cursor-pointer hover:bg-sky-100 select-none"
+                        className="text-center text-[11px] font-semibold text-slate-700 bg-sky-50/60 border-l py-1 cursor-pointer hover:bg-sky-100 select-none"
                       >
                         Số lượng
                       </TableHead>
@@ -3127,21 +3148,27 @@ export function ProductionPlan() {
                         colSpan={timeGroupColSpan}
                         onClick={() => toggleGroup(['time', 'total', 'days'])}
                         title="Bấm để ẩn/hiện nhóm Thời gian"
-                        className="text-center text-xs font-semibold text-slate-700 bg-violet-50/60 border-l cursor-pointer hover:bg-violet-100 select-none"
+                        className="text-center text-[11px] font-semibold text-slate-700 bg-violet-50/60 border-l py-1 cursor-pointer hover:bg-violet-100 select-none"
                       >
                         Thời gian (h)
                       </TableHead>
                     )}
-                    {visibleColumns.shift && <TableHead className="border-l" />}
-                    {visibleColumns.progress && <TableHead className="border-l" />}
+                    {visibleColumns.shift && (
+                      <TableHead className="text-center text-[11px] font-semibold text-slate-700 border-l py-1 whitespace-nowrap">
+                        Shift (Ca)
+                      </TableHead>
+                    )}
+                    {visibleColumns.progress && (
+                      <TableHead className="text-center text-[11px] font-semibold text-slate-700 border-l py-1 whitespace-nowrap">
+                        % Complete
+                      </TableHead>
+                    )}
                     {showTimeline &&
-                      monthGroups.map((mg, index) => (
+                      monthGroups.map((mg) => (
                         <TableHead
                           key={mg.key}
                           colSpan={mg.count}
-                          className={`text-center font-bold text-slate-800 border-l ${
-                            index % 2 === 0 ? 'bg-slate-100' : 'bg-white'
-                          }`}
+                          className="text-center text-[11px] font-bold text-slate-700 bg-slate-100 border-l py-1 whitespace-nowrap"
                         >
                           {mg.label}
                         </TableHead>
@@ -3158,82 +3185,82 @@ export function ProductionPlan() {
                       />
                     </TableHead>
                     {visibleColumns.op && (
-                      <TableHead className="bg-white min-w-[64px] whitespace-nowrap px-2 py-2 text-center">
+                      <TableHead className="bg-white min-w-[64px] whitespace-nowrap px-2 py-1.5 text-xs text-center">
                         Op
                       </TableHead>
                     )}
                     {visibleColumns.jobNo && (
-                      <TableHead className="bg-white min-w-[100px] whitespace-nowrap px-3 py-2">
+                      <TableHead className="bg-white min-w-[100px] whitespace-nowrap px-3 py-1.5 text-xs">
                         Job No
                       </TableHead>
                     )}
                     {visibleColumns.machine && (
-                      <TableHead className="bg-white min-w-[180px] max-w-[220px] border-r whitespace-nowrap px-3 py-2">
+                      <TableHead className="bg-white min-w-[180px] max-w-[220px] border-r whitespace-nowrap px-3 py-1.5 text-xs">
                         Machine
                       </TableHead>
                     )}
                     {visibleColumns.category && (
-                      <TableHead className="min-w-[105px] whitespace-nowrap px-3 py-2">
+                      <TableHead className="min-w-[105px] whitespace-nowrap px-3 py-1.5 text-xs">
                         Nhóm
                       </TableHead>
                     )}
                     {visibleColumns.project && (
-                      <TableHead className="min-w-[120px] whitespace-nowrap px-3 py-2">
+                      <TableHead className="min-w-[120px] whitespace-nowrap px-3 py-1.5 text-xs">
                         Project
                       </TableHead>
                     )}
                     {visibleColumns.drawingNo && (
-                      <TableHead className="min-w-[95px] whitespace-nowrap px-3 py-2">
+                      <TableHead className="min-w-[95px] whitespace-nowrap px-3 py-1.5 text-xs">
                         Drw No
                       </TableHead>
                     )}
                     {visibleColumns.description && (
-                      <TableHead className="min-w-[200px] max-w-[300px] whitespace-nowrap px-3 py-2">
+                      <TableHead className="min-w-[200px] max-w-[300px] whitespace-nowrap px-3 py-1.5 text-xs">
                         Description
                       </TableHead>
                     )}
                     {visibleColumns.start && (
-                      <TableHead className="min-w-[130px] whitespace-nowrap px-3 py-2">Start</TableHead>
+                      <TableHead className="min-w-[130px] whitespace-nowrap px-3 py-1.5 text-xs">Start</TableHead>
                     )}
                     {visibleColumns.finish && (
-                      <TableHead className="min-w-[130px] whitespace-nowrap px-3 py-2">Finish</TableHead>
+                      <TableHead className="min-w-[130px] whitespace-nowrap px-3 py-1.5 text-xs">Finish</TableHead>
                     )}
                     {visibleColumns.actualStart && (
-                      <TableHead className="min-w-[130px] whitespace-nowrap px-3 py-2">Act. Start</TableHead>
+                      <TableHead className="min-w-[115px] whitespace-nowrap px-3 py-1.5 text-xs">Act. Start</TableHead>
                     )}
                     {visibleColumns.actualFinish && (
-                      <TableHead className="min-w-[130px] whitespace-nowrap px-3 py-2">Act. Finish</TableHead>
+                      <TableHead className="min-w-[108px] whitespace-nowrap px-3 py-1.5 text-xs">Act. Finish</TableHead>
                     )}
                     {visibleColumns.qty && (
-                      <TableHead className="text-right whitespace-nowrap px-3 py-2">Qty</TableHead>
+                      <TableHead className="text-right whitespace-nowrap px-3 py-1.5 text-xs">Qty</TableHead>
                     )}
                     {visibleColumns.done && (
-                      <TableHead className="text-right min-w-[75px] whitespace-nowrap px-3 py-2">
+                      <TableHead className="text-right min-w-[75px] whitespace-nowrap px-3 py-1.5 text-xs">
                         Qty Comp.
                       </TableHead>
                     )}
                     {visibleColumns.remaining && (
-                      <TableHead className="text-right whitespace-nowrap px-3 py-2">Rem.</TableHead>
+                      <TableHead className="text-right whitespace-nowrap px-3 py-1.5 text-xs">Rem.</TableHead>
                     )}
                     {visibleColumns.time && (
-                      <TableHead className="text-right whitespace-nowrap px-3 py-2">Time(h)</TableHead>
+                      <TableHead className="text-right whitespace-nowrap px-3 py-1.5 text-xs">Time(h)</TableHead>
                     )}
                     {visibleColumns.total && (
-                      <TableHead className="text-right whitespace-nowrap px-3 py-2">Total(h)</TableHead>
+                      <TableHead className="text-right whitespace-nowrap px-3 py-1.5 text-xs">Total(h)</TableHead>
                     )}
                     {visibleColumns.days && (
                       <TableHead
-                        className="text-right whitespace-nowrap px-3 py-2"
+                        className="text-right whitespace-nowrap px-3 py-1.5 text-xs"
                         title="Số ngày công thực tế = Total(h) ÷ giờ/ca. Xếp lịch làm tròn lên ngày công kế tiếp."
                       >
                         Days
                       </TableHead>
                     )}
                     {visibleColumns.shift && (
-                      <TableHead className="min-w-[135px] whitespace-nowrap px-3 py-2">Shift</TableHead>
+                      <TableHead className="min-w-[135px] whitespace-nowrap px-3 py-1.5 text-xs">Shift</TableHead>
                     )}
                     {visibleColumns.progress && (
-                      <TableHead className="min-w-[100px] border-r whitespace-nowrap px-3 py-2">
+                      <TableHead className="min-w-[100px] border-r whitespace-nowrap px-3 py-1.5 text-xs">
                         % Complete
                       </TableHead>
                     )}
@@ -3289,24 +3316,24 @@ export function ProductionPlan() {
                             }
                             className={`sticky ${
                               visibleColumns.op ? 'left-10' : 'left-0'
-                            } z-20 bg-slate-100 min-w-[344px] border-b whitespace-nowrap px-3 py-2`}
+                            } z-20 bg-slate-100 min-w-[344px] border-b whitespace-nowrap px-2 py-1.5`}
                           >
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => toggleMachine(machine)}
-                                className="flex flex-1 items-center gap-3 whitespace-nowrap text-left"
+                                className="flex flex-1 items-center gap-2 whitespace-nowrap text-left"
                                 aria-expanded={expanded}
                               >
                                 {expanded ? (
-                                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-600" />
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-600" />
                                 ) : (
-                                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-600" />
+                                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-600" />
                                 )}
-                                <span className="text-base font-bold text-slate-800">{machine}</span>
+                                <span className="text-sm font-semibold text-slate-800">{machine}</span>
                                 <Badge
                                   variant="outline"
-                                  className={
+                                  className={`text-[11px] px-1.5 py-0 ${
                                     category === 'large'
                                       ? 'border-amber-500 text-amber-700 bg-amber-50'
                                       : category === 'portable'
@@ -3314,11 +3341,11 @@ export function ProductionPlan() {
                                       : category === 'other'
                                       ? 'border-slate-400 text-slate-600 bg-slate-50'
                                       : 'border-sky-500 text-sky-700 bg-sky-50'
-                                  }
+                                  }`}
                                 >
                                   {FEATURE_CATEGORY_LABELS[category]}
                                 </Badge>
-                                <span className="text-xs font-medium text-slate-500">
+                                <span className="text-[11px] font-medium text-slate-500">
                                   {jobs.length} Job
                                 </span>
                               </button>
@@ -3380,13 +3407,13 @@ export function ProductionPlan() {
                       return (
                         <TableRow
                           key={plan.id}
-                          className={
+                          className={`text-xs ${
                             delayed
                               ? 'text-red-600 font-medium bg-red-50/30'
                               : isHold
                               ? 'text-purple-700 bg-purple-50/30'
                               : ''
-                          }
+                          }`}
                         >
                           <TableCell className={`sticky left-0 z-30 text-center w-10 ${rowBg}`}>
                             <input
@@ -3398,20 +3425,20 @@ export function ProductionPlan() {
                           </TableCell>
                           {visibleColumns.op && (
                             <TableCell
-                              className={`min-w-[64px] whitespace-nowrap px-2 py-2 text-center font-semibold text-slate-600 ${rowBg}`}
+                              className={`min-w-[64px] whitespace-nowrap px-2 py-1.5 text-center font-semibold text-slate-600 ${rowBg}`}
                             >
                               {plan.operationNo ?? 1}
                             </TableCell>
                           )}
                           {visibleColumns.jobNo && (
                             <TableCell
-                              className={`font-semibold min-w-[100px] max-w-[100px] whitespace-nowrap px-3 py-2 ${rowBg}`}
+                              className={`font-semibold min-w-[100px] max-w-[100px] whitespace-nowrap px-2 py-1.5 ${rowBg}`}
                             >
                               <div className="flex items-center gap-1 truncate">
                                 <span className="truncate">{plan.jobNo}</span>
                                 {isHold && (
                                   <Badge
-                                    className="bg-purple-600 text-white text-[10px] px-1 py-0"
+                                    className="bg-purple-600 text-white text-[10px] px-1.5 py-0"
                                     title={
                                       plan.holdStartDate
                                         ? `Hold từ ${formatDateVN(plan.holdStartDate)}${
@@ -3434,16 +3461,17 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.machine && (
                             <TableCell
-                              className={`border-r font-medium min-w-[180px] max-w-[220px] whitespace-nowrap px-3 py-2 ${rowBg}`}
+                              className={`border-r font-medium truncate min-w-[150px] max-w-[170px] whitespace-nowrap px-2 py-1.5 ${rowBg}`}
+                              title={plan.machine}
                             >
                               {plan.machine}
                             </TableCell>
                           )}
                           {visibleColumns.category && (
-                            <TableCell className="whitespace-nowrap px-3 py-2">
+                            <TableCell className="whitespace-nowrap px-2 py-1.5">
                               <Badge
                                 variant="outline"
-                                className={
+                                className={`text-[10px] px-1.5 py-0 ${
                                   category === 'large'
                                     ? 'border-amber-500 text-amber-700 bg-amber-50'
                                     : category === 'portable'
@@ -3451,7 +3479,7 @@ export function ProductionPlan() {
                                     : category === 'other'
                                     ? 'border-slate-400 text-slate-600 bg-slate-50'
                                     : 'border-sky-500 text-sky-700 bg-sky-50'
-                                }
+                                }`}
                               >
                                 {FEATURE_CATEGORY_LABELS[category]}
                               </Badge>
@@ -3459,7 +3487,7 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.project && (
                             <TableCell
-                              className="truncate min-w-[120px] max-w-[150px] whitespace-nowrap px-3 py-2"
+                              className="truncate min-w-[120px] max-w-[150px] whitespace-nowrap px-2 py-1.5"
                               title={plan.project}
                             >
                               {plan.project}
@@ -3467,7 +3495,7 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.drawingNo && (
                             <TableCell
-                              className="truncate whitespace-nowrap px-3 py-2"
+                              className="truncate whitespace-nowrap px-2 py-1.5"
                               title={plan.drawingNo}
                             >
                               {plan.drawingNo}
@@ -3475,71 +3503,71 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.description && (
                             <TableCell
-                              className="truncate min-w-[200px] max-w-[300px] whitespace-nowrap px-3 py-2"
+                              className="truncate min-w-[160px] max-w-[240px] whitespace-nowrap px-2 py-1.5"
                               title={plan.description}
                             >
                               {plan.description}
                             </TableCell>
                           )}
                           {visibleColumns.start && (
-                            <TableCell className="whitespace-nowrap px-3 py-2">
+                            <TableCell className="whitespace-nowrap px-2 py-1.5">
                               {formatDateVN(plan.startDate)}
                             </TableCell>
                           )}
                           {visibleColumns.finish && (
-                            <TableCell className="whitespace-nowrap px-3 py-2">
+                            <TableCell className="whitespace-nowrap px-2 py-1.5">
                               {formatDateVN(plan.finishDate)}
                             </TableCell>
                           )}
                           {visibleColumns.actualStart && (
-                            <TableCell className="whitespace-nowrap px-3 py-2">
+                            <TableCell className="whitespace-nowrap px-2 py-1.5">
                               {formatDateVN(plan.actualStart)}
                             </TableCell>
                           )}
                           {visibleColumns.actualFinish && (
-                            <TableCell className="whitespace-nowrap px-3 py-2">
+                            <TableCell className="whitespace-nowrap px-2 py-1.5">
                               {formatDateVN(plan.actualFinish)}
                             </TableCell>
                           )}
                           {visibleColumns.qty && (
-                            <TableCell className="text-right whitespace-nowrap px-3 py-2">
+                            <TableCell className="text-right whitespace-nowrap px-2 py-1.5">
                               {formatNumber(plan.qty)}
                             </TableCell>
                           )}
                           {visibleColumns.done && (
-                            <TableCell className="text-right whitespace-nowrap px-3 py-2">
+                            <TableCell className="text-right whitespace-nowrap px-2 py-1.5">
                               <InlineNumberInput
                                 value={plan.qtyCompleted}
                                 disabled={!canEditOrDelete || plan.autoProgress === true}
                                 onChange={(value) =>
                                   handleInlineUpdate(plan.id, { qtyCompleted: value })
                                 }
-                                className="h-7 w-16 text-right px-1.5 text-xs ml-auto"
+                                className="h-6 w-14 text-xs px-1 text-right ml-auto"
                               />
                             </TableCell>
                           )}
                           {visibleColumns.remaining && (
-                            <TableCell className="text-right whitespace-nowrap px-3 py-2">
+                            <TableCell className="text-right whitespace-nowrap px-2 py-1.5">
                               {formatNumber(plan.remaining)}
                             </TableCell>
                           )}
                           {visibleColumns.time && (
-                            <TableCell className="text-right whitespace-nowrap px-3 py-2">
+                            <TableCell className="text-right whitespace-nowrap px-2 py-1.5">
                               {plan.hours}
                             </TableCell>
                           )}
                           {visibleColumns.total && (
-                            <TableCell className="text-right whitespace-nowrap px-3 py-2">
+                            <TableCell className="text-right whitespace-nowrap px-2 py-1.5">
                               {plan.totalHours}
                             </TableCell>
                           )}
                           {visibleColumns.days && (
-                            <TableCell className="text-right whitespace-nowrap px-3 py-2">
+                            <TableCell className="text-right whitespace-nowrap px-2 py-1.5">
                               {derivePlanDaysExact(plan.totalHours, plan.shift)}
                             </TableCell>
                           )}
                           {visibleColumns.shift && (
-                            <TableCell className="whitespace-nowrap px-3 py-2">
+                            <TableCell className="whitespace-nowrap px-2 py-1.5">
                               <Select
                                 disabled={!canEditOrDelete}
                                 value={featureNormalizeShiftValue(plan.shift)}
@@ -3559,11 +3587,11 @@ export function ProductionPlan() {
                             </TableCell>
                           )}
                           {visibleColumns.progress && (
-                            <TableCell className="border-r whitespace-nowrap px-3 py-2">
+                            <TableCell className="border-r whitespace-nowrap px-2 py-1.5">
                               <div className="w-[85px]">
                                 <div className="w-full bg-slate-200 rounded overflow-hidden">
                                   <div
-                                    className="h-2.5 rounded transition-all"
+                                    className="h-2 rounded transition-all"
                                     style={{
                                       width: `${Math.min(100, Math.max(0, plan.progress))}%`,
                                       backgroundColor: isHold
@@ -3578,7 +3606,7 @@ export function ProductionPlan() {
                                     }}
                                   />
                                 </div>
-                                <div className="text-center text-xs mt-0.5 text-slate-600">
+                                <div className="text-center text-[10px] mt-0.5 text-slate-600">
                                   {Math.min(100, Math.max(0, plan.progress))}%
                                 </div>
                               </div>
@@ -3707,9 +3735,9 @@ export function ProductionPlan() {
           </Card>
         ) : (
           /* ================= MACHINE VIEW ================= */
-          <Card>
-            <CardContent className="p-0 overflow-auto max-h-[70vh]">
-              <Table>
+          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <CardContent className="min-h-0 flex-1 overflow-auto p-0">
+              <Table className="min-w-full" containerClassName="overflow-visible">
                 <TableHeader className="sticky top-0 bg-white z-20 shadow-sm">
                   <TableRow className="bg-slate-50">
                     <TableHead colSpan={4} className="text-xs font-bold text-slate-700">
@@ -3986,7 +4014,7 @@ export function ProductionPlan() {
         )}
 
         {/* LEGEND */}
-        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 px-1">
+        <div className="flex shrink-0 flex-wrap items-center gap-4 text-xs text-slate-600 px-1">
           <span className="font-semibold">Chú thích:</span>
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm bg-blue-500 inline-block" /> Đang chạy

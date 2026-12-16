@@ -409,3 +409,5 @@ body {
     margin-top: 0.5rem;
   }
 }
+
+/* (đã bỏ .hide-h-scrollbar: Table View dùng thanh cuộn ngang native để tự ghim ở đáy màn hình) */
