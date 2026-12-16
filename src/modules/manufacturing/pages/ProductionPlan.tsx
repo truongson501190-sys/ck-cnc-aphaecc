@@ -85,6 +85,7 @@ import type {
 } from '@/features/production-plan/domain/types';
 import {
   findDowntimeConflict,
+  findScheduleConflictFor,
   getScheduleConflicts,
   getTodayStr,
   isMachineUnavailable,
@@ -1646,12 +1647,17 @@ export function ProductionPlan() {
     let prevEnd = '';
 
     orderedJobs.forEach((job, index) => {
-      const isCompleted = job.status === 'completed';
+      // Job đã hoàn thành = `status === 'completed'` HOẶC đạt 100% tiến độ (progress >= 100).
+      // Cả hai đều là MỐC CỐ ĐỊNH → KHÔNG bao giờ bị dời ngày khi cascade.
+      const isCompleted = job.status === 'completed' || job.progress >= 100;
 
-      // Job đầu nhóm HOẶC job đã completed → giữ nguyên ngày, chỉ đổi vị trí dòng.
+      // Job đầu nhóm HOẶC job đã hoàn thành → giữ nguyên ngày, chỉ đổi vị trí dòng.
       if (index === 0 || isCompleted) {
-        if (isCompleted && index > 0) keptCompleted.push(job.jobNo);
-        prevEnd = maxEndDateRef(job) || prevEnd;
+        if (isCompleted) keptCompleted.push(job.jobNo);
+        // Mốc nối đuôi LUÔN lấy MAX: Job completed chèn giữa chuỗi có thể mang ngày SỚM hơn
+        // Job liền trước → không được để mốc bị lùi (sẽ tạo chồng lấn cho Job kế tiếp).
+        const jobEnd = maxEndDateRef(job);
+        if (jobEnd && jobEnd > prevEnd) prevEnd = jobEnd;
         return;
       }
 
@@ -1895,14 +1901,14 @@ export function ProductionPlan() {
       toast.error('Bạn không có quyền điều độ kế hoạch sản xuất');
       return;
     }
+    // Job CỐ ĐỊNH = đã hoàn thành (`completed`) HOẶC đạt 100% tiến độ → KHÔNG bao giờ bị dời
+    // ngày, nhưng VẪN phải nằm trong chuỗi để các Job phía sau nối đuôi đúng mốc
+    // (Start >= Finish cố định + 1 ngày công). Chỉ loại Job HOLD (không chiếm máy) khỏi chuỗi.
+    const isFixedJob = (job: ExtendedPlanEntry): boolean =>
+      job.status === 'completed' || job.progress >= 100;
+
     const machineJobs = plans
-      .filter(
-        (p) =>
-          p.machine === targetMachine &&
-          p.progress < 100 &&
-          p.status !== 'completed' &&
-          p.status !== 'hold'
-      )
+      .filter((p) => p.machine === targetMachine && p.status !== 'hold')
       .map((job, index) => ({ job, index }))
       .sort(
         (a, b) =>
@@ -1912,9 +1918,13 @@ export function ProductionPlan() {
       )
       .map(({ job }) => job);
 
-    if (machineJobs.length < 2) {
+    const openJobs = machineJobs.filter((job) => !isFixedJob(job));
+
+    // Cần >= 2 Job trên máy VÀ có Job đang mở. 1 Job cố định + 1 Job mở vẫn phải chạy để dời
+    // Job mở ra sau mốc cố định (tránh Start trùng ngày Finish của Job đã hoàn thành).
+    if (machineJobs.length < 2 || openJobs.length === 0) {
       toast.info(
-        `Máy ${machineLabel(targetMachine)} chỉ có ${machineJobs.length} Job đang mở, không cần xếp nối đuôi.`
+        `Máy ${machineLabel(targetMachine)} chỉ có ${openJobs.length} Job đang mở, không cần xếp nối đuôi.`
       );
       return;
     }
@@ -1923,6 +1933,13 @@ export function ProductionPlan() {
     const updatedMap = new Map<string, ExtendedPlanEntry>();
 
     machineJobs.forEach((job, idx) => {
+      // Job CỐ ĐỊNH (hoàn thành / 100%) → giữ nguyên ngày, chỉ cập nhật mốc nối đuôi cho Job sau.
+      if (isFixedJob(job)) {
+        const fixedEnd = maxEndDateRef(job);
+        if (fixedEnd && fixedEnd > cursorFinish) cursorFinish = fixedEnd;
+        return;
+      }
+
       const effHours = featureGetEffectiveHoursPerDay(job.shift);
       const remHours =
         job.qty > 0
@@ -2011,7 +2028,7 @@ export function ProductionPlan() {
     }
 
     toast.success(
-      `Đã xếp lịch nối đuôi ${machineJobs.length} Job trên máy ${machineLabel(targetMachine)}`
+      `Đã xếp lịch nối đuôi ${openJobs.length} Job trên máy ${machineLabel(targetMachine)}`
     );
   };
 
@@ -2148,34 +2165,28 @@ export function ProductionPlan() {
           )
         : null;
 
-    // Schedule: chỉ dựa trên ngày máy THỰC SỰ chạy (actualStart → actualFinish).
-    // Job chưa có actualStart (chưa chạy) → chưa chiếm máy → không tính trùng.
-    const start = formData.actualStart;
-    const end = formData.actualFinish || getTodayStr();
+    // Schedule: dùng CHUNG bộ kiểm tra với lúc lưu (getScheduleConflicts) → nay bao gồm cả
+    // Job CỐ ĐỊNH (completed/100%). Hai Job đang mở vẫn cho phép gối đầu chạm biên; nhưng Job
+    // cố định thì Start trùng ngày Finish của nó CŨNG bị coi là trùng lịch.
+    // Job sửa đang ở trạng thái cố định (completed/100%) → bản thân không cần cảnh báo.
     if (
       !formData.machine ||
-      !start ||
-      start > end ||
       formData.status === 'completed' ||
       formData.progress >= 100
     ) {
       return { schedule: null, downtime };
     }
+    const selfEntry = { ...formData, id: '__form__' } as ExtendedPlanEntry;
+    const conflict = findScheduleConflictFor(
+      selfEntry,
+      autoPlans.filter((p) => p.id !== selectedPlan?.id)
+    );
     return {
-      schedule:
-        // Dùng autoPlans (đã áp auto-progress) để cảnh báo khớp với trạng thái
-        // đang hiển thị trên bảng, tránh lệch plans thô vs autoPlans.
-        autoPlans.find(
-          (p) =>
-            p.id !== selectedPlan?.id &&
-            p.machine === formData.machine &&
-            // Job HOLD không chiếm máy → không tính là trùng lịch.
-            p.status !== 'hold' &&
-            p.progress < 100 &&
-            p.status !== 'completed' &&
-            p.actualStart &&
-            rangesOverlap(start, end, p.actualStart, p.actualFinish || getTodayStr())
-        ) || null,
+      schedule: conflict
+        ? conflict.first.id === selfEntry.id
+          ? conflict.second
+          : conflict.first
+        : null,
       downtime,
     };
   }, [
@@ -3911,7 +3922,8 @@ export function ProductionPlan() {
                               </span>
                               {canEditOrDelete && (
                                 <div className="flex items-center shrink-0">
-                                  {openJobs.length >= 2 && (
+                                  {machineJobs.length >= 2 &&
+                                    openJobs.some((j) => j.status !== 'hold') && (
                                     <Button
                                       size="icon"
                                       variant="ghost"
@@ -4361,9 +4373,16 @@ export function ProductionPlan() {
                 <span>
                   Không thể lưu do trùng lịch: Máy{' '}
                   <strong>{machineLabel(formConflicts.schedule.machine)}</strong>{' '}
-                  đang có Job <strong>{formConflicts.schedule.jobNo}</strong> (thực tế:{' '}
-                  {formConflicts.schedule.actualStart} →{' '}
-                  {formConflicts.schedule.actualFinish || 'đang chạy'}). Hãy đổi ngày thực tế hoặc
+                  đang có Job <strong>{formConflicts.schedule.jobNo}</strong>{' '}
+                  {(formConflicts.schedule.status === 'completed' ||
+                    formConflicts.schedule.progress >= 100) &&
+                    '(đã hoàn thành, giữ nguyên ngày) '}
+                  chiếm máy {formConflicts.schedule.actualStart || formConflicts.schedule.startDate}{' '}
+                  →{' '}
+                  {formConflicts.schedule.actualFinish ||
+                    formConflicts.schedule.finishDate ||
+                    'đang chạy'}
+                  . Job sau phải bắt đầu từ NGÀY KẾ TIẾP Finish của Job này — hãy đổi ngày hoặc
                   đánh dấu Job hoàn thành.
                 </span>
               </div>

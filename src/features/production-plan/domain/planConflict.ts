@@ -34,46 +34,98 @@ export function rangesOverlap(
 export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConflict[] {
   const today = getTodayStr();
 
-  // Ngày Start/Finish là DEADLINE dự án — ĐƯỢC PHÉP trùng nhau.
-  // Chỉ xét trùng lịch trên khoảng máy THỰC SỰ chạy: actualStart → (actualFinish || hôm nay).
-  // Job chưa có actualStart (chưa chạy) coi như chưa chiếm máy → bỏ qua, không tính trùng.
-  // Job đang HOLD KHÔNG chiếm máy → bỏ qua hoàn toàn khi kiểm tra trùng lịch.
+  // Job CỐ ĐỊNH = đã hoàn thành (`completed`) HOẶC đạt 100% tiến độ → LUÔN chiếm máy và
+  // KHÔNG bao giờ bị dời ngày. Job đang HOLD không chiếm máy → bỏ qua hoàn toàn.
+  const isFixed = (entry: ExtendedPlanEntry): boolean =>
+    entry.status === 'completed' || entry.progress >= 100;
+
+  const nonEmpty = (value?: string | null): string => (value ? value : '');
+  const maxStr = (a: string, b: string): string => (a > b ? a : b);
+  const minStr = (a: string, b: string): string => (a < b ? a : b);
+
   const occupancies = entries
-    .filter(
-      (entry) =>
-        entry.status !== 'hold' &&
-        entry.status !== 'completed' &&
-        entry.progress < 100 &&
-        entry.machine &&
-        entry.actualStart
-    )
-    .map((entry) => ({
-      entry,
-      start: entry.actualStart as string,
-      end: entry.actualFinish || today,
-    }))
-    .filter((item) => item.start <= item.end);
+    .filter((entry) => entry.status !== 'hold' && entry.machine)
+    .map((entry) => {
+      const fixed = isFixed(entry);
+      // Khoảng THỰC TẾ đã chạy (actualStart → actualFinish || hôm nay) — dùng khi so 2 Job đang mở.
+      const actualStart = nonEmpty(entry.actualStart);
+      const actualEnd = nonEmpty(entry.actualFinish) || (actualStart ? today : '');
+      // Khoảng THỰC THỂ (thực tế nếu có, ngược lại lấy kế hoạch) — dùng khi có Job cố định.
+      const anyStart = actualStart || nonEmpty(entry.startDate);
+      const anyEnd =
+        nonEmpty(entry.actualFinish) ||
+        nonEmpty(entry.finishDate) ||
+        actualStart ||
+        nonEmpty(entry.startDate);
+      return { entry, fixed, actualStart, actualEnd, anyStart, anyEnd };
+    });
 
   const conflicts: ScheduleConflict[] = [];
   for (let i = 0; i < occupancies.length; i += 1) {
     const first = occupancies[i];
     for (let j = i + 1; j < occupancies.length; j += 1) {
       const second = occupancies[j];
-      if (
-        first.entry.machine === second.entry.machine &&
-        rangesOverlap(first.start, first.end, second.start, second.end)
+      if (first.entry.machine !== second.entry.machine) continue;
+
+      let overlap = false;
+      let overlapStart = '';
+      let overlapEnd = '';
+
+      if (first.fixed || second.fixed) {
+        // Có ít nhất 1 Job cố định (completed/100%) → dùng khoảng thực thể và coi CHẠM NGÀY BIÊN
+        // (Start == Finish) CŨNG là trùng: Job sau KHÔNG được bắt đầu đúng ngày kết thúc của Job
+        // cố định (phải từ Finish + 1 ngày công).
+        if (
+          first.anyStart &&
+          first.anyEnd &&
+          second.anyStart &&
+          second.anyEnd &&
+          first.anyStart <= first.anyEnd &&
+          second.anyStart <= second.anyEnd &&
+          first.anyStart <= second.anyEnd &&
+          first.anyEnd >= second.anyStart
+        ) {
+          overlap = true;
+          overlapStart = maxStr(first.anyStart, second.anyStart);
+          overlapEnd = minStr(first.anyEnd, second.anyEnd);
+        }
+      } else if (
+        // Hai Job đang MỞ: giữ nguyên quy tắc cũ — gối đầu chạm ngày biên KHÔNG tính là trùng.
+        first.actualStart &&
+        second.actualStart &&
+        rangesOverlap(first.actualStart, first.actualEnd, second.actualStart, second.actualEnd)
       ) {
+        overlap = true;
+        overlapStart = maxStr(first.actualStart, second.actualStart);
+        overlapEnd = minStr(first.actualEnd, second.actualEnd);
+      }
+
+      if (overlap) {
         conflicts.push({
           key: [first.entry.id, second.entry.id].sort().join(':'),
           first: first.entry,
           second: second.entry,
-          overlapStart: first.start > second.start ? first.start : second.start,
-          overlapEnd: first.end < second.end ? first.end : second.end,
+          overlapStart,
+          overlapEnd,
         });
       }
     }
   }
   return conflicts;
+}
+
+/**
+ * Tìm xung đột lịch của MỘT Job so với danh sách còn lại (tiện cho Form cảnh báo real-time và
+ * chặn lưu 1 Job). Trả về xung đột đầu tiên liên quan tới `entry`, hoặc undefined.
+ */
+export function findScheduleConflictFor(
+  entry: ExtendedPlanEntry,
+  others: ExtendedPlanEntry[]
+): ScheduleConflict | undefined {
+  const list = [entry, ...others.filter((item) => item.id !== entry.id)];
+  return getScheduleConflicts(list).find(
+    (conflict) => conflict.first.id === entry.id || conflict.second.id === entry.id
+  );
 }
 
 export function normalizePlanQuantities<T extends ExtendedPlanEntry>(entry: T): T {
