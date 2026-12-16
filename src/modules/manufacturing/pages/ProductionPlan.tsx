@@ -42,7 +42,6 @@ import {
 } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { ProductionPlanEntry } from '@/types/manufacturing';
 
 import {
@@ -666,82 +665,6 @@ function maxEndDateRef(job: ExtendedPlanEntry): string {
 }
 
 /**
- * SELF-HEAL bất biến ngày của 1 Job (chỉ sửa khi VI PHẠM, không đảo ngược tuỳ tiện).
- * Áp dụng khi ĐỌC dữ liệu (chỉ ghi vào bộ nhớ, KHÔNG âm thầm ghi DB) và khi LƯU tay.
- *   1. Act Start > Act Finish → nếu có log (Qty Comp. > 0 hoặc đang chạy) thì tính lại
- *      Act Finish = Act Start + Days; nếu không có log thì xoá cả hai (để trống).
- *   2. Thiếu Plan Start/Finish → backfill từ Act (không mất dữ liệu kế hoạch); nếu chỉ có
- *      Start thì suy Finish = Start + Days.
- *   3. Plan Start > Plan Finish → tính lại Plan Finish = Plan Start + Days (không đảo ngược).
- *   4. Qty Comp. = 0 và không có log sản xuất → xoá Act Start/Act Finish (để trống).
- * Trả về { plan, fixes } để bên gọi ghi audit log.
- */
-function healPlanDates(
-  plan: ExtendedPlanEntry,
-  skipSunday: boolean
-): { plan: ExtendedPlanEntry; fixes: string[] } {
-  const fixes: string[] = [];
-  const next: ExtendedPlanEntry = { ...plan };
-  const planDays = (): number => {
-    const d = derivePlanDays(Number(next.totalHours) || 0, next.shift);
-    return d > 0 ? d : Number(next.days) || 0;
-  };
-  // "Có log sản xuất" = đã hoàn thành > 0 sản lượng. Job 0% (dù status gì) coi như CHƯA sản xuất
-  // → KHÔNG được có ngày Act (đồng bộ với gate hasProductionLog khi nhập liệu trong form).
-  const hasLog = (Number(next.qtyCompleted) || 0) > 0;
-
-  // (1) Act Start > Act Finish.
-  if (next.actualStart && next.actualFinish && next.actualStart > next.actualFinish) {
-    if (hasLog) {
-      const d = planDays();
-      const fixed =
-        d > 0 ? addWorkingDaysFromStart(next.actualStart, d, skipSunday) : next.actualStart;
-      fixes.push(`Act Finish ${next.actualFinish} → ${fixed}`);
-      next.actualFinish = fixed;
-    } else {
-      fixes.push('xoá Act (ngày ngược, chưa có log)');
-      next.actualStart = '';
-      next.actualFinish = '';
-    }
-  }
-
-  // (2) Backfill Plan Start/Finish từ Act khi thiếu.
-  if (!next.startDate && next.actualStart) {
-    next.startDate = next.actualStart;
-    fixes.push(`Plan Start ← Act Start (${next.startDate})`);
-  }
-  if (!next.finishDate) {
-    if (next.actualFinish) {
-      next.finishDate = next.actualFinish;
-      fixes.push(`Plan Finish ← Act Finish (${next.finishDate})`);
-    } else if (next.startDate) {
-      const d = planDays();
-      if (d > 0) {
-        next.finishDate = addWorkingDaysFromStart(next.startDate, d, skipSunday);
-        fixes.push(`Plan Finish ← Start + Days (${next.finishDate})`);
-      }
-    }
-  }
-
-  // (3) Plan Start > Plan Finish → Finish = Start + Days.
-  if (next.startDate && next.finishDate && next.startDate > next.finishDate) {
-    const d = planDays();
-    const fixed = d > 0 ? addWorkingDaysFromStart(next.startDate, d, skipSunday) : next.startDate;
-    fixes.push(`Plan Finish ${next.finishDate} → ${fixed}`);
-    next.finishDate = fixed;
-  }
-
-  // (4) Qty Comp. = 0 & không có log → xoá Act.
-  if (!hasLog && (next.actualStart || next.actualFinish)) {
-    fixes.push('xoá Act (0%, không log)');
-    next.actualStart = '';
-    next.actualFinish = '';
-  }
-
-  return { plan: next, fixes };
-}
-
-/**
  * Số NGÀY CÔNG bị mất trong lúc Job bị Hold = số ngày làm việc trong
  * [holdStart + 1, todayStr] (KHÔNG tính ngày bắt đầu Hold), bỏ Chủ nhật + downtime + ngày nghỉ.
  * Nhờ vậy: bật Hold rồi bỏ ngay trong cùng ngày → 0 (không cộng bù);
@@ -1255,17 +1178,6 @@ export function ProductionPlan() {
   const [monthSpan, setMonthSpan] = useState<number>(2);
   const [skipSunday, setSkipSunday] = useState<boolean>(true);
 
-  // Bảng chính và dải ngày (timeline) là 2 vùng cuộn RIÊNG: cuộn dọc vùng này thì vùng kia
-  // cuộn theo (đồng bộ scrollTop); cuộn ngang độc lập nhau (bảng chính đứng yên khi cuộn timeline).
-  const mainTableScrollRef = useRef<HTMLDivElement | null>(null);
-  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
-  const syncScrollTop = (
-    from: HTMLDivElement | null,
-    to: HTMLDivElement | null
-  ): void => {
-    if (from && to && to.scrollTop !== from.scrollTop) to.scrollTop = from.scrollTop;
-  };
-
   const [formData, setFormData] = useState<Omit<ExtendedPlanEntry, 'id'>>(emptyFormState);
 
   // Act. Finish là trường SUY DẪN (Act. Start + Days). Cờ này = true khi user đã tự gõ
@@ -1313,22 +1225,11 @@ export function ProductionPlan() {
         ]);
         if (cancelled) return;
 
-        // SELF-HEAL khi ĐỌC: chỉ ghi vào bộ nhớ (KHÔNG âm thầm ghi DB) — sửa các bất biến
-        // ngày bị vi phạm (Start>Finish, Act ngược, 0% còn Act, thiếu Plan) + ghi audit log.
-        const audit: { jobNo: string; fixes: string[] }[] = [];
-        const normalized = cloudPlans.map((item) => {
-          const base = {
-            ...normalizePlanQuantities(item),
-            machine: featureNormalizeMachineName(item.machine),
-            shift: featureNormalizeShiftValue(item.shift || ''),
-          };
-          const { plan, fixes } = healPlanDates(base, skipSunday);
-          if (fixes.length > 0) audit.push({ jobNo: plan.jobNo, fixes });
-          return plan;
-        });
-        if (audit.length > 0) {
-          console.info('[ProductionPlan] Self-heal dữ liệu khi tải (chưa ghi DB):', audit);
-        }
+        const normalized = cloudPlans.map((item) => ({
+          ...normalizePlanQuantities(item),
+          machine: featureNormalizeMachineName(item.machine),
+          shift: featureNormalizeShiftValue(item.shift || ''),
+        }));
         setPlans(normalized);
         setMachineDowntime(cloudDowntime);
       } catch (error) {
@@ -1347,10 +1248,7 @@ export function ProductionPlan() {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return false;
     }
-    // SELF-HEAL khi LƯU (lưu tay/cascade): chuẩn hoá lượng + sửa bất biến ngày trước khi ghi DB.
-    const normalizedNext = next.map(
-      (entry) => healPlanDates(normalizePlanQuantities(entry), skipSunday).plan
-    );
+    const normalizedNext = next.map((entry) => normalizePlanQuantities(entry));
     // Cascade do hệ thống (đẩy ↑/↓) bỏ qua kiểm tra trùng lịch: các job đã được dời nối đuôi tự
     // động, không phải user nhập tay lịch. Xung đột (nếu có) sẽ được cảnh báo sau khi lưu.
     if (!options?.skipConflictCheck) {
@@ -1738,29 +1636,17 @@ export function ProductionPlan() {
    */
   const buildMachineCascade = (
     currentPlans: ExtendedPlanEntry[],
-    orderedJobs: ExtendedPlanEntry[],
-    options?: { preserveActualDates?: boolean }
-  ): {
-    next: ExtendedPlanEntry[];
-    finishBeforeStart: string[];
-    keptCompleted: string[];
-    keptHold: string[];
-  } => {
+    orderedJobs: ExtendedPlanEntry[]
+  ): { next: ExtendedPlanEntry[]; finishBeforeStart: string[]; keptCompleted: string[] } => {
     const orderMap = new Map<string, number>();
     orderedJobs.forEach((job, index) => orderMap.set(job.id, index + 1));
 
     const dateMap = new Map<string, ExtendedPlanEntry>();
     const finishBeforeStart: string[] = [];
     const keptCompleted: string[] = [];
-    const keptHold: string[] = [];
     let prevEnd = '';
 
     orderedJobs.forEach((job, index) => {
-      // Job đang HOLD không chiếm máy → không dời ngày, không làm mốc nối đuôi.
-      if (job.status === 'hold') {
-        keptHold.push(job.jobNo);
-        return;
-      }
       // Job đã hoàn thành = `status === 'completed'` HOẶC đạt 100% tiến độ (progress >= 100).
       // Cả hai đều là MỐC CỐ ĐỊNH → KHÔNG bao giờ bị dời ngày khi cascade.
       const isCompleted = job.status === 'completed' || job.progress >= 100;
@@ -1794,32 +1680,30 @@ export function ProductionPlan() {
         return;
       }
 
-      // Days của Job (ưu tiên suy dẫn từ Total Time/shift) — dùng tính lại cả Plan Finish lẫn
-      // Act Finish khi dời Start.
-      const days =
-        derivePlanDays(Number(job.totalHours) || 0, job.shift) || Number(job.days) || 0;
-
-      // Khi DỜI Plan Start → PHẢI tính lại Plan Finish = Plan Start + Days (bỏ CN + downtime).
-      // Không để Start > Finish (kể cả khi Finish trước đó là giá trị nhập tay).
-      const newFinish = days > 0 ? addWorkingDaysFromStart(newStart, days, skipSunday) : newStart;
-
-      // Job đã có Act. Start → dời Act. Start và tính lại Act. Finish theo Days.
+      // Job đã có Act. Start → dời Act. Start và tính lại Act. Finish theo Days (ưu tiên derive).
       // Job chưa có Act. Start → giữ nguyên actualStart/actualFinish (rỗng) như cũ.
-      // Riêng luồng đẩy ↑/↓ (options.preserveActualDates) → KHÔNG dời Act. Start/Finish:
-      // ngày thực tế bắt đầu là dữ liệu lịch sử, không được đổi theo vị trí xếp lịch mới
-      // (tránh Act. Start bị dời sai lệch hoặc ngược với Act. Finish).
       let nextActualStart = job.actualStart;
       let nextActualFinish = job.actualFinish;
-      if (job.actualStart && !options?.preserveActualDates) {
+      if (job.actualStart) {
         nextActualStart = newStart;
-        nextActualFinish =
-          days > 0 ? addWorkingDaysFromStart(newStart, days, skipSunday) : newStart;
+        const days =
+          derivePlanDays(Number(job.totalHours) || 0, job.shift) || Number(job.days) || 0;
+        nextActualFinish = addWorkingDaysFromStart(newStart, days, skipSunday);
+      }
+
+      // Finish nhập tay 100% → KHÔNG tự sửa. Chỉ cảnh báo nếu Finish < Start mới.
+      if (job.finishDate && job.finishDate < newStart) {
+        finishBeforeStart.push(
+          `Job ${job.jobNo} (Finish ${format(parseISO(job.finishDate), 'dd/MM')} < Start ${format(
+            parseISO(newStart),
+            'dd/MM'
+          )})`
+        );
       }
 
       const updatedJob: ExtendedPlanEntry = {
         ...job,
         startDate: newStart,
-        finishDate: newFinish,
         actualStart: nextActualStart,
         actualFinish: nextActualFinish,
       };
@@ -1837,46 +1721,33 @@ export function ProductionPlan() {
         ...(rank !== undefined ? { sortOrder: rank } : {}),
       };
     });
-    return { next, finishBeforeStart, keptCompleted, keptHold };
+    return { next, finishBeforeStart, keptCompleted };
   };
 
   /**
-   * Bắn toast cảnh báo chung sau 1 lần cascade (Job completed/Hold giữ nguyên ngày / trùng lịch
-   * phát sinh). Trả về true nếu ĐÃ có cảnh báo (để bên gọi quyết định có hiện toast thành công).
+   * Bắn toast cảnh báo chung sau 1 lần cascade (Finish < Start mới / job completed bị giữ nguyên
+   * giữa chuỗi / trùng lịch phát sinh). Trả về true nếu ĐÃ có cảnh báo (để bên gọi quyết định
+   * có hiện toast thành công hay không).
    */
   const notifyCascadeResult = (
     label: string,
-    result: {
-      next: ExtendedPlanEntry[];
-      finishBeforeStart: string[];
-      keptCompleted: string[];
-      keptHold: string[];
-    },
+    result: { next: ExtendedPlanEntry[]; finishBeforeStart: string[]; keptCompleted: string[] },
     previousConflicts: Set<string>
   ): boolean => {
     let hasWarning = false;
     if (result.finishBeforeStart.length > 0) {
       hasWarning = true;
       toast.warning(
-        `Finish nhỏ hơn Start mới: ${result.finishBeforeStart.join('; ')} — vui lòng sửa Finish`
+        `Finish (nhập tay) nhỏ hơn Start mới: ${result.finishBeforeStart.join('; ')} — vui lòng sửa Finish tay`
       );
     }
-    // Danh sách đầy đủ Job giữ nguyên ngày — PHÂN BIỆT rõ Job HOÀN THÀNH (đã chạy xong, chiếm máy)
-    // và Job HOLD (đang tạm dừng, KHÔNG chiếm máy).
-    if (result.keptCompleted.length > 0 || result.keptHold.length > 0) {
+    if (result.keptCompleted.length > 0) {
       hasWarning = true;
-      const parts: string[] = [];
-      if (result.keptCompleted.length > 0) {
-        parts.push(
-          `${result.keptCompleted.length} Job HOÀN THÀNH (giữ nguyên ngày, đang chiếm máy): ${result.keptCompleted.join(', ')}`
-        );
-      }
-      if (result.keptHold.length > 0) {
-        parts.push(
-          `${result.keptHold.length} Job HOLD (không chiếm máy, giữ nguyên ngày): ${result.keptHold.join(', ')}`
-        );
-      }
-      toast.warning(`${parts.join(' — ')} — kiểm tra chồng lấn với các Job đã dời.`);
+      toast.warning(
+        `Job đã hoàn thành (giữ nguyên ngày, không dời): ${result.keptCompleted.join(
+          ', '
+        )} — kiểm tra chồng lấn với các job đã dời`
+      );
     }
     const introduced = getScheduleConflicts(result.next).find((c) => !previousConflicts.has(c.key));
     if (introduced) {
@@ -1890,8 +1761,6 @@ export function ProductionPlan() {
 
   /**
    * Đẩy ↑/↓: ghim sortOrder (1, 2, 3, ...) theo thứ tự mới rồi cascade lại NGÀY cả nhóm máy.
-   * Khi đẩy ↑/↓ GIỮ NGUYÊN Act. Start / Act. Finish (ngày thực tế đã chạy) — chỉ dời Plan và
-   * đổi thứ tự; tránh Act. Start bị dời sai lệch/ngược ngày theo vị trí mới.
    * Cascade là thao tác hệ thống → lưu với skipConflictCheck: true (cảnh báo sau khi lưu).
    */
   const applyMachineOrder = async (
@@ -1900,7 +1769,7 @@ export function ProductionPlan() {
   ): Promise<void> => {
     if (!canEditOrDelete) return;
     const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
-    const result = buildMachineCascade(plans, machineJobs, { preserveActualDates: true });
+    const result = buildMachineCascade(plans, machineJobs);
     if (!(await savePlans(result.next, { skipConflictCheck: true }))) return;
     const hasWarning = notifyCascadeResult(`đẩy thứ tự máy ${machine}`, result, previousConflicts);
     if (!hasWarning) {
@@ -2112,34 +1981,25 @@ export function ProductionPlan() {
         );
       }
 
-      // Khi DỜI Plan Start → PHẢI tính lại Plan Finish = Plan Start + Days (bỏ CN + downtime),
-      // KHÔNG giữ nguyên Finish nhập tay để tránh Start > Finish. Days ưu tiên suy dẫn từ
-      // Total Time/shift; nếu có downtime thì Finish bám lịch capacity thực tế của máy.
-      const finishResult = calculateFinishDateForPlan({
-        startDate: nextStart,
-        requiredHours:
-          requiredHours > 0
-            ? requiredHours
-            : daysNeeded > 0
-              ? daysNeeded * featureGetEffectiveHoursPerDay(job.shift)
-              : 0,
-        machine: targetMachine,
-        shiftValue: job.shift,
-        skipSunday,
-        downtime: machineDowntime,
-      });
-      // Fallback an toàn: nếu không suy được Finish (thiếu requiredHours) thì lấy Start + Days.
-      const nextFinish =
-        finishResult.finishDate ||
-        (daysNeeded > 0 ? addWorkingDaysFromStart(nextStart, daysNeeded, skipSunday) : nextStart);
+      // Finish nhập tay: Job đã có Finish → dùng chính nó để nối đuôi (không tự tính).
+      // Trống → tính tạm từ startDate + requiredHours và GHI vào finishDate.
+      let nextFinish = job.finishDate;
+      if (!nextFinish) {
+        const r = calculateFinishDateForPlan({
+          startDate: nextStart,
+          requiredHours,
+          machine: targetMachine,
+          shiftValue: job.shift,
+          skipSunday,
+          downtime: machineDowntime,
+        });
+        nextFinish = r.finishDate;
+      }
       cursorFinish = nextFinish;
       updatedMap.set(job.id, {
         ...job,
         startDate: nextStart,
         finishDate: nextFinish,
-        // Đồng bộ Act. Start/Finish khi dời Start (job đã có Act. Start).
-        actualStart: job.actualStart ? nextStart : job.actualStart,
-        actualFinish: job.actualStart ? nextFinish : job.actualFinish,
         days: daysNeeded,
       });
     });
@@ -2147,9 +2007,8 @@ export function ProductionPlan() {
     const nextAll = plans.map((p) => updatedMap.get(p.id) || p);
     if (!(await savePlans(nextAll))) return;
 
-    // Cascade nay TỰ tính lại Finish = Start + Days nên không còn để lọt Finish < Start.
-    // Vẫn giữ kiểm tra phòng vệ (dữ liệu dị thường) + luôn rà CHỒNG LẤN (gồm cả Job đã
-    // hoàn thành/fixed — KHÔNG tự ý dời Job completed, chỉ cảnh báo để người dùng xử lý).
+    // Q1 = B: Finish là trường nhập tay nên cascade không được sửa. Nếu Start mới
+    // vượt qua Finish người dùng đã nhập → cảnh báo để họ sửa tay.
     const warnings: string[] = [];
     updatedMap.forEach((updated) => {
       if (
@@ -2162,26 +2021,15 @@ export function ProductionPlan() {
     });
     if (warnings.length > 0) {
       toast.warning(
-        `Đã cascade, nhưng ${warnings.length} Job vẫn có Finish < Start: ` +
+        `Đã cascade, nhưng ${warnings.length} Job có Finish < Start mới: ` +
           warnings.join(', ') +
-          '. Vui lòng kiểm tra lại.'
+          '. Sửa Finish tay trước khi lưu.'
       );
     }
 
-    const machineNext = nextAll.filter((p) => p.machine === targetMachine);
-    const conflicts = getScheduleConflicts(machineNext);
-    if (conflicts.length > 0) {
-      const detail = conflicts
-        .map((c) => `${c.first.jobNo} ↔ ${c.second.jobNo}`)
-        .join('; ');
-      toast.warning(
-        `Cảnh báo chồng lấn trên máy ${machineLabel(targetMachine)} (gồm cả Job đã hoàn thành): ${detail}`
-      );
-    } else {
-      toast.success(
-        `Đã xếp lịch nối đuôi ${openJobs.length} Job trên máy ${machineLabel(targetMachine)}`
-      );
-    }
+    toast.success(
+      `Đã xếp lịch nối đuôi ${openJobs.length} Job trên máy ${machineLabel(targetMachine)}`
+    );
   };
 
   // Excel parser
@@ -2370,15 +2218,11 @@ export function ProductionPlan() {
         next.holdStartDate = getTodayStr();
       }
 
-      // Qty Comp. > 0 = ĐÃ CÓ log sản xuất. Job 0% thì TUYỆT ĐỐI không tự điền ngày thực tế
-      // (Act. Start/Act. Finish phải để trống) — tránh sinh Act ảo cho Job chưa chạy.
-      const hasProductionLog = (Number(next.qtyCompleted) || 0) > 0;
-
       // Q1=B / Q3=A: CHỈ với Job MỚI (chưa có selectedPlan) — chọn/đổi máy → gợi ý Act. Start
-      // = ngày kết thúc job cuối của máy + 1 (bỏ CN + downtime). Chỉ điền khi Job ĐÃ CÓ log
-      // sản xuất (Qty Comp. > 0), Act. Start đang trống hoặc đang là giá trị auto; giữ nguyên
-      // nếu user đã gõ tay. Khi Edit job đã có thì KHÔNG đụng tới Act. Start.
-      if ('machine' in patch && next.machine && !selectedPlan && hasProductionLog) {
+      // = ngày kết thúc job cuối của máy + 1 (bỏ CN + downtime). Chỉ điền khi Act. Start đang
+      // trống hoặc đang là giá trị auto; giữ nguyên nếu user đã gõ tay. Khi Edit job đã có thì
+      // KHÔNG đụng tới Act. Start.
+      if ('machine' in patch && next.machine && !selectedPlan) {
         const shouldFill = !next.actualStart || actualStartAutoRef.current;
         if (shouldFill) {
           const suggested = suggestActualStartForMachine(next.machine);
@@ -2434,20 +2278,9 @@ export function ProductionPlan() {
       if (
         actualFinishTriggered &&
         next.actualStart &&
-        hasProductionLog &&
         !actualFinishManualRef.current
       ) {
         actualFinish = addWorkingDaysFromStart(next.actualStart, days, skipSunday);
-      }
-
-      // Bất biến Act: KHÔNG có log sản xuất (Qty Comp. = 0) → để trống cả Act. Start/Act. Finish.
-      let actualStart = next.actualStart;
-      if (!hasProductionLog) {
-        actualStart = '';
-        actualFinish = '';
-      } else if (actualStart && actualFinish && actualStart > actualFinish) {
-        // Act. Start > Act. Finish (ngày ngược) → tính lại Act. Finish = Act. Start + Days.
-        actualFinish = addWorkingDaysFromStart(actualStart, days, skipSunday);
       }
 
       return {
@@ -2457,7 +2290,6 @@ export function ProductionPlan() {
         remaining,
         totalHours,
         days,
-        actualStart,
         actualFinish,
         progress,
       };
@@ -3060,9 +2892,7 @@ export function ProductionPlan() {
     (visibleColumns.shift ? 1 : 0) +
     (visibleColumns.progress ? 1 : 0) +
     1; // Action
-  // Dải ngày (timeline) nay là 1 bảng RIÊNG nằm trong khung cuộn ngang riêng → bảng chính chỉ
-  // còn các cột cố định. Vì vậy colSpan của bảng chính = số cột cố định (KHÔNG cộng timelineDays).
-  const totalColSpan = fixedVisibleCount;
+  const totalColSpan = fixedVisibleCount + (showTimeline ? timelineDays.length : 0);
 
   const allColumnsVisible = (Object.keys(visibleColumns) as PlanColumnKey[]).every(
     (k) => visibleColumns[k]
@@ -3348,19 +3178,12 @@ export function ProductionPlan() {
         {/* ================= TABLE VIEW ================= */}
         {viewMode === 'table' ? (
           <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <CardContent className="min-h-0 flex-1 overflow-hidden p-0">
-              <div className="flex h-full min-h-0">
-              {/* ===== BẢNG CHÍNH (các cột cố định; Action sticky right-0) ===== */}
-              <div
-                ref={mainTableScrollRef}
-                onScroll={(e) => syncScrollTop(e.currentTarget, timelineScrollRef.current)}
-                className="min-w-0 flex-1 overflow-auto"
-              >
+            <CardContent className="min-h-0 flex-1 overflow-auto p-0">
               <Table
                 className="min-w-full text-[12px] leading-tight [&_th]:h-auto [&_th]:px-1.5 [&_th]:py-1 [&_td]:px-1.5 [&_td]:py-1"
                 containerClassName="overflow-visible"
               >
-                <TableHeader className="sticky top-0 bg-white z-50 shadow-sm [&_tr]:h-7">
+                <TableHeader className="sticky top-0 bg-white z-50 shadow-sm">
                   <TableRow className="bg-slate-50">
                     <TableHead
                       colSpan={leaderColSpan}
@@ -3418,10 +3241,20 @@ export function ProductionPlan() {
                         % Complete
                       </TableHead>
                     )}
-                    <TableHead className="sticky right-0 z-40 bg-slate-50 w-[100px] min-w-[100px] border-l shadow-[-4px_0_6px_rgba(0,0,0,0.06)]" />
+                    {showTimeline &&
+                      monthGroups.map((mg) => (
+                        <TableHead
+                          key={mg.key}
+                          colSpan={mg.count}
+                          className="text-center text-[11px] font-bold text-slate-700 bg-slate-100 border-l py-1 whitespace-nowrap"
+                        >
+                          {mg.label}
+                        </TableHead>
+                      ))}
+                    <TableHead />
                   </TableRow>
                   <TableRow>
-                    <TableHead className="sticky left-0 bg-white z-40 w-10 min-w-[40px] max-w-[40px] text-center">
+                    <TableHead className="sticky left-0 bg-white z-30 w-10 text-center">
                       <input
                         type="checkbox"
                         className="w-4 h-4 cursor-pointer align-middle"
@@ -3430,16 +3263,12 @@ export function ProductionPlan() {
                       />
                     </TableHead>
                     {visibleColumns.op && (
-                      <TableHead className="sticky left-10 bg-white z-40 w-[34px] min-w-[34px] whitespace-nowrap px-1 py-1 text-[11.5px] text-center">
+                      <TableHead className="bg-white w-[34px] min-w-[34px] whitespace-nowrap px-1 py-1 text-[11.5px] text-center">
                         Op
                       </TableHead>
                     )}
                     {visibleColumns.jobNo && (
-                      <TableHead
-                        className={`sticky ${
-                          visibleColumns.op ? 'left-[76px]' : 'left-10'
-                        } bg-white z-40 w-[84px] min-w-[84px] max-w-[84px] whitespace-nowrap px-1.5 py-1 text-[11.5px]`}
-                      >
+                      <TableHead className="bg-white w-[84px] min-w-[84px] max-w-[84px] whitespace-nowrap px-1.5 py-1 text-[11.5px]">
                         Job No
                       </TableHead>
                     )}
@@ -3513,12 +3342,32 @@ export function ProductionPlan() {
                         % Complete
                       </TableHead>
                     )}
-                    <TableHead className="sticky right-0 z-40 bg-white w-[100px] min-w-[100px] text-center border-l whitespace-nowrap pl-1 pr-1.5 py-1 text-[11.5px] shadow-[-4px_0_6px_rgba(0,0,0,0.06)]">
+                    {showTimeline &&
+                      timelineDays.map((day) => {
+                        const dayStr = format(day, 'yyyy-MM-dd');
+                        const isToday = dayStr === todayStr;
+                        const isSunday = day.getDay() === 0;
+                        return (
+                          <TableHead
+                            key={dayStr}
+                            className={`text-center min-w-[20px] !px-0 text-[10px] ${
+                              isToday
+                                ? 'bg-red-100 text-red-700 font-bold border-x border-red-400'
+                                : isSunday
+                                ? 'bg-slate-100 text-slate-400'
+                                : ''
+                            }`}
+                          >
+                            <div className="w-[20px] shrink-0 mx-auto">{format(day, 'dd')}</div>
+                          </TableHead>
+                        );
+                      })}
+                    <TableHead className="sticky right-0 z-30 bg-white w-[100px] min-w-[100px] text-center border-l whitespace-nowrap pl-1 pr-1.5 py-1 text-[11.5px] shadow-[-4px_0_6px_rgba(0,0,0,0.06)]">
                       Action
                     </TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody className="[&_tr]:h-8">
+                <TableBody>
                   {filteredPlans.length === 0 ? (
                     <TableRow>
                       <TableCell
@@ -3579,23 +3428,17 @@ export function ProductionPlan() {
                                 </span>
                               </button>
                               {canEditOrDelete && jobs.some((job) => typeof job.sortOrder === 'number' && job.sortOrder > 0) && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="ghost"
-                                      className="h-6 w-6 p-0 shrink-0 text-slate-500 hover:text-slate-800"
-                                      aria-label={`Xếp lại máy ${machine} theo Act. Start`}
-                                      onClick={() => handleResetSortOrder(machine)}
-                                    >
-                                      <RotateCcw className="w-3.5 h-3.5" />
-                                    </Button>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top" className="max-w-[240px] text-xs">
-                                    Xoá thứ tự thủ công, xếp lại máy {machine} theo Act. Start
-                                  </TooltipContent>
-                                </Tooltip>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 w-6 p-0 shrink-0 text-slate-500 hover:text-slate-800"
+                                  title="Xoá thứ tự thủ công, xếp lại theo Act. Start"
+                                  aria-label={`Xếp lại máy ${machine} theo Act. Start`}
+                                  onClick={() => handleResetSortOrder(machine)}
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </Button>
                               )}
                             </div>
                           </TableCell>
@@ -3654,7 +3497,7 @@ export function ProductionPlan() {
                               : ''
                           }`}
                         >
-                          <TableCell className={`sticky left-0 z-30 text-center w-10 min-w-[40px] max-w-[40px] ${rowBg}`}>
+                          <TableCell className={`sticky left-0 z-30 text-center w-10 ${rowBg}`}>
                             <input
                               type="checkbox"
                               className="w-4 h-4 cursor-pointer align-middle"
@@ -3664,16 +3507,14 @@ export function ProductionPlan() {
                           </TableCell>
                           {visibleColumns.op && (
                             <TableCell
-                              className={`sticky left-10 z-30 w-[34px] min-w-[34px] whitespace-nowrap px-1 py-1 text-center font-semibold text-slate-600 ${rowBg}`}
+                              className={`w-[34px] min-w-[34px] whitespace-nowrap px-1 py-1 text-center font-semibold text-slate-600 ${rowBg}`}
                             >
                               {plan.operationNo ?? 1}
                             </TableCell>
                           )}
                           {visibleColumns.jobNo && (
                             <TableCell
-                              className={`sticky ${
-                                visibleColumns.op ? 'left-[76px]' : 'left-10'
-                              } z-30 font-semibold w-[84px] min-w-[84px] max-w-[84px] whitespace-nowrap px-1.5 py-1 ${rowBg}`}
+                              className={`font-semibold w-[84px] min-w-[84px] max-w-[84px] whitespace-nowrap px-1.5 py-1 ${rowBg}`}
                             >
                               <div className="flex flex-col gap-0.5" title={plan.jobNo}>
                                 <span className="truncate">{plan.jobNo}</span>
@@ -3853,7 +3694,59 @@ export function ProductionPlan() {
                               </div>
                             </TableCell>
                           )}
-                          <TableCell className={`sticky right-0 z-40 border-l whitespace-nowrap pl-1 pr-1.5 py-1 w-[100px] min-w-[100px] shadow-[-4px_0_6px_rgba(0,0,0,0.06)] ${rowBg}`}>
+                          {showTimeline && timelineDays.map((day) => {
+                            const dayStr = format(day, 'yyyy-MM-dd');
+                            const isToday = dayStr === todayStr;
+                            const isPlanActive =
+                              Boolean(plan.startDate) &&
+                              Boolean(plan.finishDate) &&
+                              dayStr >= plan.startDate &&
+                              dayStr <= plan.finishDate;
+                            const isActualActive =
+                              Boolean(plan.actualStart) &&
+                              Boolean(actualEndRef) &&
+                              dayStr >= (plan.actualStart || '') &&
+                              dayStr <= actualEndRef;
+                            return (
+                              <TableCell
+                                key={dayStr}
+                                title={`${plan.jobNo} | Plan: ${formatDateVN(plan.startDate)} → ${formatDateVN(plan.finishDate)}${
+                                  plan.actualStart ? ` | Actual: ${formatDateVN(plan.actualStart)}` : ''
+                                }`}
+                                className={`!p-0 border-r border-slate-100 ${
+                                  isToday ? 'border-l-2 border-l-red-500 bg-red-50/30' : ''
+                                }`}
+                              >
+                                <div className="relative flex w-[20px] shrink-0 flex-col justify-center gap-0.5 h-6 px-0.5 mx-auto">
+                                  {/* Thanh Kế hoạch (Plan): xanh dương nhạt, xám khi đã xong */}
+                                  <div
+                                    className={`h-2 w-full rounded-sm ${
+                                      isPlanActive
+                                        ? inHoldGroup
+                                          ? 'bg-purple-200'
+                                          : plan.progress >= 100
+                                          ? 'bg-slate-300'
+                                          : 'bg-blue-200'
+                                        : 'bg-transparent'
+                                    }`}
+                                  />
+                                  {/* Thanh Thực tế (Actual): xanh lá, đỏ nhạt khi trễ tiến độ */}
+                                  <div
+                                    className={`h-2 w-full rounded-sm ${
+                                      isActualActive
+                                        ? delayed
+                                          ? 'bg-red-400'
+                                          : inHoldGroup
+                                          ? 'bg-purple-400'
+                                          : 'bg-emerald-500'
+                                        : 'bg-transparent'
+                                    }`}
+                                  />
+                                </div>
+                              </TableCell>
+                            );
+                          })}
+                          <TableCell className={`sticky right-0 z-30 border-l whitespace-nowrap pl-1 pr-1.5 py-1 w-[100px] min-w-[100px] shadow-[-4px_0_6px_rgba(0,0,0,0.06)] ${rowBg}`}>
                             <div className="flex justify-center items-center gap-1">
                               {canEditOrDelete && (
                                 <>
@@ -3920,146 +3813,6 @@ export function ProductionPlan() {
                   )}
                 </TableBody>
               </Table>
-              </div>
-
-              {/* ===== PANEL TIMELINE (khung cuộn ngang RIÊNG, đồng bộ cuộn dọc với bảng chính) ===== */}
-              {showTimeline && (
-                <div
-                  ref={timelineScrollRef}
-                  onScroll={(e) => syncScrollTop(e.currentTarget, mainTableScrollRef.current)}
-                  className="w-[320px] min-w-[280px] max-w-[340px] shrink-0 overflow-auto border-l border-slate-200 bg-white"
-                >
-                  <table className="border-separate border-spacing-0 text-[12px] leading-tight">
-                    <thead className="sticky top-0 z-30 bg-white shadow-sm">
-                      <tr className="bg-slate-50">
-                        {monthGroups.map((mg) => (
-                          <th
-                            key={mg.key}
-                            colSpan={mg.count}
-                            className="h-7 whitespace-nowrap border-b border-l border-slate-200 bg-slate-50 px-0.5 text-center text-[11px] font-semibold text-slate-700"
-                          >
-                            {mg.label}
-                          </th>
-                        ))}
-                      </tr>
-                      <tr>
-                        {timelineDays.map((day) => {
-                          const dayStr = format(day, 'yyyy-MM-dd');
-                          const isToday = dayStr === todayStr;
-                          const isSunday = day.getDay() === 0;
-                          return (
-                            <th
-                              key={dayStr}
-                              className={`h-7 w-[20px] min-w-[20px] border-b border-r border-slate-200 px-0 text-center text-[10px] font-medium ${
-                                isToday
-                                  ? 'bg-red-100 font-bold text-red-700'
-                                  : isSunday
-                                  ? 'bg-slate-100 text-slate-400'
-                                  : 'text-slate-500'
-                              }`}
-                            >
-                              {format(day, 'dd')}
-                            </th>
-                          );
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredPlans.length === 0 ? (
-                        <tr className="h-8">
-                          <td
-                            colSpan={timelineDays.length}
-                            className="border-b border-slate-100 text-center text-[11px] text-slate-400"
-                          >
-                            &nbsp;
-                          </td>
-                        </tr>
-                      ) : (
-                        Array.from(groupedPlans.entries()).flatMap(([machine, jobs]) => {
-                          const expanded = expandedMachines.has(machine);
-                          // Dòng tiêu đề máy — đồng bộ chiều cao (h-8) và thứ tự với bảng chính.
-                          const machineRow = (
-                            <tr key={`tl-machine-${machine}`} className="h-8 bg-slate-100">
-                              <td
-                                colSpan={timelineDays.length}
-                                className="border-b border-slate-200 bg-slate-100 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-600"
-                              >
-                                {machine}
-                              </td>
-                            </tr>
-                          );
-                          if (!expanded) return [machineRow];
-                          const jobRows = jobs.map((plan) => {
-                            const delayed = isPlanDelayed(plan, todayStr);
-                            const isHold = plan.status === 'hold';
-                            const isMaintenance = isPlanInMaintenance(plan, machineDowntime);
-                            const inHoldGroup = isHold || isMaintenance;
-                            // Màu nền trạng thái đồng bộ với bảng chính (Hold > Trễ > thường).
-                            const rowBg = inHoldGroup
-                              ? 'bg-purple-50'
-                              : delayed
-                              ? 'bg-red-50'
-                              : 'bg-white';
-                            return (
-                              <tr key={`tl-${plan.id}`} className={`h-8 ${rowBg}`}>
-                                {timelineDays.map((day) => {
-                                  const dayStr = format(day, 'yyyy-MM-dd');
-                                  const isToday = dayStr === todayStr;
-                                  const isPlannedOnDay =
-                                    !!plan.startDate &&
-                                    !!plan.finishDate &&
-                                    dayStr >= plan.startDate &&
-                                    dayStr <= plan.finishDate;
-                                  const isActOnDay =
-                                    !!plan.actualStart &&
-                                    dayStr >= plan.actualStart &&
-                                    dayStr <= (plan.actualFinish || plan.actualStart);
-                                  const isDowntime = isMachineUnavailable(
-                                    machine,
-                                    dayStr,
-                                    machineDowntime
-                                  );
-                                  return (
-                                    <td
-                                      key={dayStr}
-                                      title={`${plan.jobNo} · ${dayStr}`}
-                                      className={`h-8 w-[20px] min-w-[20px] border-b border-r border-slate-100 p-0 ${
-                                        isToday ? 'bg-red-50/40' : ''
-                                      }`}
-                                    >
-                                      <div
-                                        className={`h-full w-full ${
-                                          isActOnDay
-                                            ? 'bg-emerald-500'
-                                            : isPlannedOnDay
-                                            ? isDowntime
-                                              ? 'bg-red-700'
-                                              : isHold
-                                              ? 'bg-purple-500'
-                                              : delayed
-                                              ? 'bg-red-500'
-                                              : plan.progress >= 100
-                                              ? 'bg-green-500'
-                                              : 'bg-blue-500'
-                                            : isDowntime
-                                            ? 'bg-red-100'
-                                            : ''
-                                        }`}
-                                      />
-                                    </td>
-                                  );
-                                })}
-                              </tr>
-                            );
-                          });
-                          return [machineRow, ...jobRows];
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              </div>
             </CardContent>
           </Card>
         ) : (
