@@ -28,9 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
@@ -109,6 +107,9 @@ import {
 } from '@/features/production-plan/domain/machineCatalog';
 import type { MachineMasterItem } from '@/features/production-plan/domain/machineCatalog';
 import { useMachineCatalog } from '@/features/production-plan/hooks/useMachineCatalog';
+import { useProjectCatalog } from '@/features/production-plan/hooks/useProjectCatalog';
+import { SuggestInput } from '@/features/production-plan/components/SuggestInput';
+import { MachineCombobox } from '@/features/production-plan/components/MachineCombobox';
 
 // ============================================================================
 // A. CALENDAR / CAPACITY MODULE (hợp nhất từ file mới)
@@ -540,6 +541,17 @@ function derivePlanDays(totalHours: number, shift: string): number {
 }
 
 /**
+ * Days HIỂN THỊ = số lẻ 1 chữ số (VD 3.3, 7.8) = totalHours / giờ hiệu dụng ca.
+ * CHỈ dùng để HIỂN THỊ trên bảng/dialog. Logic xếp lịch (Act. Finish, cascade, holdDays)
+ * vẫn dùng `derivePlanDays` (Math.ceil) để chọn ngày công hợp lệ.
+ */
+function derivePlanDaysExact(totalHours: number, shift: string): number {
+  const eff = featureGetEffectiveHoursPerDay(shift || '10h/2shift');
+  if (!(eff > 0)) return 0;
+  return Number(((Number(totalHours) || 0) / eff).toFixed(1));
+}
+
+/**
  * Act. Finish = Act. Start + (Days - 1) ngày làm việc.
  * Tính CẢ ngày Act. Start là ngày 1; bỏ Chủ nhật khi skipSunday = true.
  * Days lẻ (VD 2.5) được làm tròn LÊN để đủ ngày công.
@@ -561,6 +573,79 @@ function addWorkingDaysFromStart(
     remaining -= 1;
   }
   return format(cursor, 'yyyy-MM-dd');
+}
+
+/**
+ * Cộng tiếp `count` NGÀY CÔNG kể từ ngày kế tiếp `dateStr` (dateStr + 1).
+ * Chỉ đếm ngày máy có capacity > 0 (bỏ Chủ nhật theo calendar + downtime + ngày nghỉ override).
+ * count <= 0 → trả nguyên `dateStr`.
+ */
+function addWorkingDaysAfter(
+  dateStr: string,
+  count: number,
+  machine: string,
+  shiftValue: string,
+  skipSunday: boolean,
+  downtime: CalendarDowntime[]
+): string {
+  if (!dateStr) return dateStr;
+  const total = Math.max(0, Math.ceil(Number(count) || 0));
+  if (total <= 0) return dateStr;
+  const parsed = parseISO(dateStr);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  const calendar = getShiftCalendarCached(machine, shiftValue, skipSunday);
+  let cursor = addDays(parsed, 1);
+  let remaining = total;
+  for (let i = 0; i < 3660; i += 1) {
+    const d = format(cursor, 'yyyy-MM-dd');
+    if (getMachineDayCapacity({ machine, date: d, calendar, downtime }).totalHours > 0) {
+      remaining -= 1;
+      if (remaining <= 0) return d;
+    }
+    cursor = addDays(cursor, 1);
+  }
+  return format(cursor, 'yyyy-MM-dd');
+}
+
+/**
+ * Mốc kết thúc của 1 job = giá trị LỚN NHẤT (so chuỗi ISO yyyy-MM-dd) trong
+ * [actualFinish, finishDate, actualStart, startDate] — bỏ giá trị rỗng/không hợp lệ.
+ * Dùng làm mốc nối đuôi khi cascade lịch trong 1 nhóm máy.
+ */
+function maxEndDateRef(job: ExtendedPlanEntry): string {
+  const candidates = [job.actualFinish, job.finishDate, job.actualStart, job.startDate].filter(
+    (v): v is string => !!v && isValid(parseISO(v))
+  );
+  return candidates.reduce((max, v) => (v > max ? v : max), '');
+}
+
+/**
+ * Số NGÀY CÔNG bị mất trong lúc Job bị Hold = số ngày làm việc trong
+ * [holdStart + 1, todayStr] (KHÔNG tính ngày bắt đầu Hold), bỏ Chủ nhật + downtime + ngày nghỉ.
+ * Nhờ vậy: bật Hold rồi bỏ ngay trong cùng ngày → 0 (không cộng bù);
+ * Hold 15/12 → bỏ 18/12 → +3 ngày công.
+ * holdStart >= todayStr → 0.
+ */
+function countHoldWorkingDays(args: {
+  machine: string;
+  shiftValue: string;
+  holdStart: string;
+  todayStr: string;
+  skipSunday: boolean;
+  downtime: CalendarDowntime[];
+}): number {
+  const { machine, shiftValue, holdStart, todayStr, skipSunday, downtime } = args;
+  if (!holdStart || holdStart >= todayStr) return 0;
+  const firstCounted = addDays(parseISO(holdStart), 1);
+  if (!isValid(firstCounted)) return 0;
+  const calendar = getShiftCalendarCached(machine, shiftValue, skipSunday);
+  return countWorkingDaysInRange({
+    machine,
+    startDate: format(firstCounted, 'yyyy-MM-dd'),
+    endDate: todayStr,
+    calendar,
+    downtime,
+  });
 }
 
 function calculateFinishDateForPlan(args: {
@@ -703,6 +788,8 @@ const emptyFormState: Omit<ExtendedPlanEntry, 'id'> = {
   autoProgress: false,
   status: 'planned',
   note: '',
+  holdStartDate: null,
+  holdReason: '',
 };
 
 // ============================================================================
@@ -905,6 +992,76 @@ export function ProductionPlan() {
       fromPlans,
     ]);
   }, [dbMachineCatalog, plans]);
+
+  // Danh mục dự án (màn "Danh sách dự án hiện hành") — bảng `projects` cho combobox Job No / Project.
+  const projectCatalog = useProjectCatalog();
+
+  // Map tra cứu 2 chiều Mã Dự Án <-> Tên Dự Án (so khớp exact, trim, không phân biệt hoa/thường).
+  const projectNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    projectCatalog.forEach((item) => {
+      const key = item.code.trim().toLowerCase();
+      if (key && !map.has(key)) map.set(key, item.name);
+    });
+    return map;
+  }, [projectCatalog]);
+
+  const projectCodeByName = useMemo(() => {
+    const map = new Map<string, string>();
+    projectCatalog.forEach((item) => {
+      const key = item.name.trim().toLowerCase();
+      if (key && !map.has(key)) map.set(key, item.code);
+    });
+    return map;
+  }, [projectCatalog]);
+
+  const jobNoOptions = useMemo(
+    () => projectCatalog.filter((p) => p.code).map((p) => ({ label: p.code, value: p.code })),
+    [projectCatalog]
+  );
+  const projectOptions = useMemo(
+    () => projectCatalog.filter((p) => p.name).map((p) => ({ label: p.name, value: p.name })),
+    [projectCatalog]
+  );
+
+  // Cờ auto-fill 2 chiều giữa Job No (Mã Dự Án) và Project (Tên Dự Án): true = ô còn lại đang
+  // là giá trị hệ thống điền → được phép ghi đè; user sửa tay → false (không ghi đè nữa).
+  const jobNoAutoRef = useRef(false);
+  const projectAutoRef = useRef(false);
+
+  const handleJobNoChange = (value: string, fromList = false) => {
+    jobNoAutoRef.current = false;
+    setFormData((prev) => {
+      const next = { ...prev, jobNo: value };
+      const matchedName = projectNameByCode.get(value.trim().toLowerCase());
+      // Chọn từ dropdown → luôn điền Project. Gõ tay khớp EXACT 1 Mã Dự Án → chỉ điền khi
+      // Project đang trống hoặc đang là giá trị auto (tránh ghi đè giá trị user đã sửa tay).
+      if (matchedName && (fromList || !prev.project.trim() || projectAutoRef.current)) {
+        next.project = matchedName;
+        projectAutoRef.current = true;
+      }
+      return next;
+    });
+  };
+
+  const handleProjectChange = (value: string, fromList = false) => {
+    projectAutoRef.current = false;
+    setFormData((prev) => {
+      const next = { ...prev, project: value };
+      const matchedCode = projectCodeByName.get(value.trim().toLowerCase());
+      // Job No chỉ được tự điền khi đang trống; nếu là giá trị auto trước đó thì cho phép cập
+      // nhật lại (trừ khi user vừa chọn Project từ dropdown và Job No đã có giá trị thật).
+      const jobNoWritable = fromList
+        ? !prev.jobNo.trim()
+        : !prev.jobNo.trim() || jobNoAutoRef.current;
+      if (matchedCode && jobNoWritable) {
+        next.jobNo = matchedCode;
+        jobNoAutoRef.current = true;
+      }
+      return next;
+    });
+  };
+
   const [selectedPlan, setSelectedPlan] = useState<ExtendedPlanEntry | null>(null);
   const [transferSource, setTransferSource] = useState<ExtendedPlanEntry | null>(null);
   const [transferMachine, setTransferMachine] = useState('');
@@ -989,7 +1146,28 @@ export function ProductionPlan() {
   // khi đổi máy. User gõ tay → false (không ghi đè nữa). Xoá trắng → true (cho auto lại).
   const actualStartAutoRef = useRef(false);
 
-  const todayStr = useMemo(() => getTodayStr(), []);
+  // "Hôm nay" phải TƯƠI: nếu app mở xuyên ngày (qua đêm/tắt máy), giá trị cũ sẽ làm sai mọi
+  // phép tính theo ngày (Hold, delay, Act. Finish...). Vẫn giữ dạng state để các useMemo phụ
+  // thuộc tự tính lại, nhưng tự refresh theo focus / visibilitychange / mỗi 1 phút.
+  const [todayStr, setTodayStr] = useState(() => getTodayStr());
+  useEffect(() => {
+    const refresh = () =>
+      setTodayStr((prev) => {
+        const next = getTodayStr();
+        return prev === next ? prev : next;
+      });
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', refresh);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Load & persist
   useEffect(() => {
@@ -1017,57 +1195,67 @@ export function ProductionPlan() {
     return () => { cancelled = true; };
   }, []);
 
-  const savePlans = async (next: ExtendedPlanEntry[]): Promise<boolean> => {
+  const savePlans = async (
+    next: ExtendedPlanEntry[],
+    options?: { skipConflictCheck?: boolean }
+  ): Promise<boolean> => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return false;
     }
     const normalizedNext = next.map((entry) => normalizePlanQuantities(entry));
-    for (const entry of normalizedNext) {
-      const previous = plans.find((plan) => plan.id === entry.id);
-      const scheduleChanged =
-        !previous ||
-        previous.machine !== entry.machine ||
-        previous.startDate !== entry.startDate ||
-        previous.finishDate !== entry.finishDate;
-      if (
-        scheduleChanged &&
-        entry.status !== 'completed' &&
-        entry.progress < 100 &&
-        entry.startDate &&
-        entry.finishDate
-      ) {
-        const conflict = findDowntimeConflict(
-          entry.machine,
-          entry.startDate,
-          entry.finishDate,
-          machineDowntime
-        );
-        if (conflict) {
-          toast.error(
-            `Không thể xếp Job ${entry.jobNo}: máy ${machineLabel(entry.machine)} ngừng từ ` +
-              `${conflict.startDate} đến ${conflict.endDate}`
+    // Cascade do hệ thống (đẩy ↑/↓) bỏ qua kiểm tra trùng lịch: các job đã được dời nối đuôi tự
+    // động, không phải user nhập tay lịch. Xung đột (nếu có) sẽ được cảnh báo sau khi lưu.
+    if (!options?.skipConflictCheck) {
+      for (const entry of normalizedNext) {
+        const previous = plans.find((plan) => plan.id === entry.id);
+        const scheduleChanged =
+          !previous ||
+          previous.machine !== entry.machine ||
+          previous.startDate !== entry.startDate ||
+          previous.finishDate !== entry.finishDate;
+        if (
+          scheduleChanged &&
+          entry.status !== 'completed' &&
+          // Job đang HOLD không chiếm máy → bỏ qua kiểm tra trùng downtime.
+          entry.status !== 'hold' &&
+          entry.progress < 100 &&
+          entry.startDate &&
+          entry.finishDate
+        ) {
+          const conflict = findDowntimeConflict(
+            entry.machine,
+            entry.startDate,
+            entry.finishDate,
+            machineDowntime,
+            entry.status
           );
-          return false;
+          if (conflict) {
+            toast.error(
+              `Không thể xếp Job ${entry.jobNo}: máy ${machineLabel(entry.machine)} ngừng từ ` +
+                `${conflict.startDate} đến ${conflict.endDate}`
+            );
+            return false;
+          }
         }
       }
-    }
-    const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
-    const introduced = getScheduleConflicts(normalizedNext).find(
-      (c) => !previousConflicts.has(c.key)
-    );
-    if (introduced) {
-      const overlapDay =
-        introduced.overlapStart === introduced.overlapEnd
-          ? `trùng ngày ${introduced.overlapStart}`
-          : `trùng từ ${introduced.overlapStart} đến ${introduced.overlapEnd}`;
-      toast.error(
-        `Lỗi trùng lịch: Job ${introduced.first.jobNo} (BV: ${introduced.first.drawingNo || 'N/A'}) ` +
-          `và Job ${introduced.second.jobNo} (BV: ${introduced.second.drawingNo || 'N/A'}) ` +
-          `đều chạy trên máy ${machineLabel(introduced.first.machine)} — ${overlapDay}. ` +
-          `Vui lòng đổi ngày hoặc đổi máy.`
+      const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
+      const introduced = getScheduleConflicts(normalizedNext).find(
+        (c) => !previousConflicts.has(c.key)
       );
-      return false;
+      if (introduced) {
+        const overlapDay =
+          introduced.overlapStart === introduced.overlapEnd
+            ? `trùng ngày ${introduced.overlapStart}`
+            : `trùng từ ${introduced.overlapStart} đến ${introduced.overlapEnd}`;
+        toast.error(
+          `Lỗi trùng lịch: Job ${introduced.first.jobNo} (BV: ${introduced.first.drawingNo || 'N/A'}) ` +
+            `và Job ${introduced.second.jobNo} (BV: ${introduced.second.drawingNo || 'N/A'}) ` +
+            `đều chạy trên máy ${machineLabel(introduced.first.machine)} — ${overlapDay}. ` +
+            `Vui lòng đổi ngày hoặc đổi máy.`
+        );
+        return false;
+      }
     }
     try {
       await saveProductionPlans(normalizedNext);
@@ -1260,10 +1448,20 @@ export function ProductionPlan() {
     return machineCatalog.filter((m) => m.category === activeCategoryTab);
   }, [activeCategoryTab, machineCatalog]);
 
-  const projectList = useMemo(
-    () => Array.from(new Set(categoryPlans.map((x) => x.project).filter(Boolean))),
-    [categoryPlans]
-  );
+  const projectList = useMemo(() => {
+    // Gộp Tên Dự Án từ master data + các project đang có trong plans để bộ lọc không bị thiếu.
+    const fromPlans = categoryPlans.map((x) => x.project).filter(Boolean);
+    const fromCatalog = projectCatalog.map((p) => p.name).filter(Boolean);
+    const seen = new Set<string>();
+    const result: string[] = [];
+    [...fromPlans, ...fromCatalog].forEach((name) => {
+      const key = name.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      result.push(name);
+    });
+    return result;
+  }, [categoryPlans, projectCatalog]);
 
   const filteredPlans = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -1361,19 +1559,194 @@ export function ProductionPlan() {
   };
 
   /**
-   * Ghi thứ tự hiển thị của 1 nhóm máy thành sortOrder tường minh (1, 2, 3, ...).
-   * Dùng chung cho đẩy lên/xuống: nhóm chưa ghim thứ tự cũng được "ghim" theo thứ tự hiện tại
-   * rồi mới đổi chỗ, đảm bảo các lần đẩy sau luôn tôn trọng thứ tự thủ công.
-   * Lưu ý: bắt đầu từ 1 (không dùng 0) để phân biệt với giá trị 0/null cũ trong DB.
+   * Cascade NGÀY cho 1 nhóm máy theo thứ tự `orderedJobs` (thứ tự hiển thị mới):
+   * - Job đầu nhóm: GIỮ NGUYÊN ngày (làm mốc nối đuôi cho job kế tiếp).
+   * - Job kế tiếp (CHƯA completed, kể cả đã có actualStart): dời startDate = ngày làm việc kế
+   *   tiếp sau mốc kết thúc của job liền trước. Nếu job đã có actualStart → dời luôn
+   *   actualStart = startDate mới và tính lại actualFinish = addWorkingDaysFromStart(startMới,
+   *   Days). Job chưa có actualStart → giữ actualStart/actualFinish rỗng như cũ.
+   * - Job `completed`: GIỮ NGUYÊN toàn bộ ngày, chỉ đổi vị trí dòng.
+   * - `finishDate` (nhập tay) KHÔNG bao giờ bị sửa; nếu Finish < Start mới → đưa vào cảnh báo.
+   * Hàm THUẦN: nhận danh sách gốc, trả danh sách mới (sortOrder + ngày) — KHÔNG tự lưu/toast.
    */
-  const applyMachineOrder = async (machineJobs: ExtendedPlanEntry[]): Promise<void> => {
-    if (!canEditOrDelete) return;
+  const buildMachineCascade = (
+    currentPlans: ExtendedPlanEntry[],
+    orderedJobs: ExtendedPlanEntry[]
+  ): { next: ExtendedPlanEntry[]; finishBeforeStart: string[]; keptCompleted: string[] } => {
     const orderMap = new Map<string, number>();
-    machineJobs.forEach((job, index) => orderMap.set(job.id, index + 1));
-    const next = plans.map((plan) =>
-      orderMap.has(plan.id) ? { ...plan, sortOrder: orderMap.get(plan.id)! } : plan
+    orderedJobs.forEach((job, index) => orderMap.set(job.id, index + 1));
+
+    const dateMap = new Map<string, ExtendedPlanEntry>();
+    const finishBeforeStart: string[] = [];
+    const keptCompleted: string[] = [];
+    let prevEnd = '';
+
+    orderedJobs.forEach((job, index) => {
+      const isCompleted = job.status === 'completed';
+
+      // Job đầu nhóm HOẶC job đã completed → giữ nguyên ngày, chỉ đổi vị trí dòng.
+      if (index === 0 || isCompleted) {
+        if (isCompleted && index > 0) keptCompleted.push(job.jobNo);
+        prevEnd = maxEndDateRef(job) || prevEnd;
+        return;
+      }
+
+      // Job liền trước chưa có mốc ngày nào → giữ nguyên, lấy mốc từ chính job hiện tại.
+      if (!prevEnd) {
+        prevEnd = maxEndDateRef(job) || prevEnd;
+        return;
+      }
+
+      // Dời Start nối đuôi job liền trước (bỏ CN + downtime của máy).
+      const newStart = findFirstAvailableAfter(
+        prevEnd,
+        job.machine,
+        job.shift,
+        skipSunday,
+        machineDowntime
+      );
+      if (!newStart) {
+        prevEnd = maxEndDateRef(job) || prevEnd;
+        return;
+      }
+
+      // Job đã có Act. Start → dời Act. Start và tính lại Act. Finish theo Days (ưu tiên derive).
+      // Job chưa có Act. Start → giữ nguyên actualStart/actualFinish (rỗng) như cũ.
+      let nextActualStart = job.actualStart;
+      let nextActualFinish = job.actualFinish;
+      if (job.actualStart) {
+        nextActualStart = newStart;
+        const days =
+          derivePlanDays(Number(job.totalHours) || 0, job.shift) || Number(job.days) || 0;
+        nextActualFinish = addWorkingDaysFromStart(newStart, days, skipSunday);
+      }
+
+      // Finish nhập tay 100% → KHÔNG tự sửa. Chỉ cảnh báo nếu Finish < Start mới.
+      if (job.finishDate && job.finishDate < newStart) {
+        finishBeforeStart.push(
+          `Job ${job.jobNo} (Finish ${format(parseISO(job.finishDate), 'dd/MM')} < Start ${format(
+            parseISO(newStart),
+            'dd/MM'
+          )})`
+        );
+      }
+
+      const updatedJob: ExtendedPlanEntry = {
+        ...job,
+        startDate: newStart,
+        actualStart: nextActualStart,
+        actualFinish: nextActualFinish,
+      };
+      dateMap.set(job.id, updatedJob);
+      prevEnd = maxEndDateRef(updatedJob) || prevEnd;
+    });
+
+    const next = currentPlans.map((plan) => {
+      const rank = orderMap.get(plan.id);
+      const dated = dateMap.get(plan.id);
+      if (rank === undefined && !dated) return plan;
+      return {
+        ...plan,
+        ...(dated ?? {}),
+        ...(rank !== undefined ? { sortOrder: rank } : {}),
+      };
+    });
+    return { next, finishBeforeStart, keptCompleted };
+  };
+
+  /**
+   * Bắn toast cảnh báo chung sau 1 lần cascade (Finish < Start mới / job completed bị giữ nguyên
+   * giữa chuỗi / trùng lịch phát sinh). Trả về true nếu ĐÃ có cảnh báo (để bên gọi quyết định
+   * có hiện toast thành công hay không).
+   */
+  const notifyCascadeResult = (
+    label: string,
+    result: { next: ExtendedPlanEntry[]; finishBeforeStart: string[]; keptCompleted: string[] },
+    previousConflicts: Set<string>
+  ): boolean => {
+    let hasWarning = false;
+    if (result.finishBeforeStart.length > 0) {
+      hasWarning = true;
+      toast.warning(
+        `Finish (nhập tay) nhỏ hơn Start mới: ${result.finishBeforeStart.join('; ')} — vui lòng sửa Finish tay`
+      );
+    }
+    if (result.keptCompleted.length > 0) {
+      hasWarning = true;
+      toast.warning(
+        `Job đã hoàn thành (giữ nguyên ngày, không dời): ${result.keptCompleted.join(
+          ', '
+        )} — kiểm tra chồng lấn với các job đã dời`
+      );
+    }
+    const introduced = getScheduleConflicts(result.next).find((c) => !previousConflicts.has(c.key));
+    if (introduced) {
+      hasWarning = true;
+      toast.warning(
+        `Sau khi ${label}: Job ${introduced.first.jobNo} và Job ${introduced.second.jobNo} bị trùng lịch — vui lòng kiểm tra lại`
+      );
+    }
+    return hasWarning;
+  };
+
+  /**
+   * Đẩy ↑/↓: ghim sortOrder (1, 2, 3, ...) theo thứ tự mới rồi cascade lại NGÀY cả nhóm máy.
+   * Cascade là thao tác hệ thống → lưu với skipConflictCheck: true (cảnh báo sau khi lưu).
+   */
+  const applyMachineOrder = async (
+    machine: string,
+    machineJobs: ExtendedPlanEntry[]
+  ): Promise<void> => {
+    if (!canEditOrDelete) return;
+    const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
+    const result = buildMachineCascade(plans, machineJobs);
+    if (!(await savePlans(result.next, { skipConflictCheck: true }))) return;
+    const hasWarning = notifyCascadeResult(`đẩy thứ tự máy ${machine}`, result, previousConflicts);
+    if (!hasWarning) {
+      toast.success(`Đã đổi thứ tự và nối lại lịch cho máy ${machine}`);
+    }
+  };
+
+  /**
+   * Xếp thứ tự nhóm máy khi BỎ HOLD: đặt Job vừa bỏ Hold vào ĐÚNG vị trí — NGAY SAU các Job đã
+   * CHẠY trong khoảng Hold (có Act. Start <= hôm nay và mốc kết thúc >= mốc Hold), và TRƯỚC các
+   * Job còn lại. Nếu không có Job nào chạy trong khoảng Hold → giữ nguyên vị trí cũ của Job.
+   * Thứ tự tương đối của các Job khác được giữ: theo sortOrder nếu nhóm đã ghim, ngược lại theo Act. Start.
+   */
+  const orderMachineJobsForUnhold = (
+    list: ExtendedPlanEntry[],
+    machine: string,
+    holdJobId: string,
+    holdStart: string,
+    todayIso: string
+  ): ExtendedPlanEntry[] => {
+    const jobs = list.filter((plan) => plan.machine === machine);
+    const rankOf = (job: ExtendedPlanEntry): number | null =>
+      typeof job.sortOrder === 'number' && job.sortOrder > 0 ? job.sortOrder : null;
+    const fullyManual = jobs.length > 0 && jobs.every((job) => rankOf(job) !== null);
+    const ordered = [...jobs].sort(
+      fullyManual
+        ? (a, b) => (rankOf(a)! - rankOf(b)!) || compareByActualStart(a, b)
+        : compareByActualStart
     );
-    await savePlans(next);
+    const originalIndex = ordered.findIndex((job) => job.id === holdJobId);
+    if (originalIndex < 0) return ordered;
+
+    const holdJob = ordered[originalIndex];
+    const others = ordered.filter((job) => job.id !== holdJobId);
+
+    let lastRanIndex = -1;
+    if (holdStart) {
+      others.forEach((job, idx) => {
+        const end = maxEndDateRef(job);
+        const ranDuringHold =
+          !!job.actualStart && !!end && end >= holdStart && job.actualStart <= todayIso;
+        if (ranDuringHold) lastRanIndex = idx;
+      });
+    }
+    const insertAt = lastRanIndex >= 0 ? lastRanIndex + 1 : Math.min(originalIndex, others.length);
+    others.splice(insertAt, 0, holdJob);
+    return others;
   };
 
   const handleMoveUp = async (plan: ExtendedPlanEntry) => {
@@ -1382,7 +1755,7 @@ export function ProductionPlan() {
     if (index <= 0) return;
     const ordered = [...group];
     [ordered[index - 1], ordered[index]] = [ordered[index], ordered[index - 1]];
-    await applyMachineOrder(ordered);
+    await applyMachineOrder(plan.machine, ordered);
   };
 
   const handleMoveDown = async (plan: ExtendedPlanEntry) => {
@@ -1391,7 +1764,7 @@ export function ProductionPlan() {
     if (index < 0 || index >= group.length - 1) return;
     const ordered = [...group];
     [ordered[index], ordered[index + 1]] = [ordered[index + 1], ordered[index]];
-    await applyMachineOrder(ordered);
+    await applyMachineOrder(plan.machine, ordered);
   };
 
   const handleResetSortOrder = async (machine: string) => {
@@ -1694,6 +2067,11 @@ export function ProductionPlan() {
 
   // Conflict warnings trong Dialog
   const formConflicts = useMemo(() => {
+    // Job đang HOLD không chiếm máy → không có cảnh báo trùng lịch/downtime.
+    if (formData.status === 'hold') {
+      return { schedule: null, downtime: null };
+    }
+
     // Downtime: máy đang ngừng — xét theo khoảng Kế hoạch (deadline dự án).
     const downtime =
       formData.machine && formData.startDate && formData.finishDate
@@ -1701,7 +2079,8 @@ export function ProductionPlan() {
             formData.machine,
             formData.startDate,
             formData.finishDate,
-            machineDowntime
+            machineDowntime,
+            formData.status
           )
         : null;
 
@@ -1726,6 +2105,8 @@ export function ProductionPlan() {
           (p) =>
             p.id !== selectedPlan?.id &&
             p.machine === formData.machine &&
+            // Job HOLD không chiếm máy → không tính là trùng lịch.
+            p.status !== 'hold' &&
             p.progress < 100 &&
             p.status !== 'completed' &&
             p.actualStart &&
@@ -1753,6 +2134,14 @@ export function ProductionPlan() {
     //   - actualFinish: suy dẫn từ Act. Start + Days (actualFinishManualRef).
     setFormData((prev) => {
       const next = { ...prev, ...patch };
+
+      // Hold: BẬT Hold → ghi mốc bắt đầu = hôm nay (nếu chưa có). KHÔNG xoá mốc khi bỏ Hold ở
+      // đây — giữ lại để handleSaveSubmit còn đọc được mốc mà tính holdDays. Mốc chỉ được
+      // chốt/xoá DUY NHẤT ở handleSaveSubmit (sau khi đã tính holdDays + cộng Act. Finish).
+      // Dùng getTodayStr() TƯƠI: mốc này là nguồn cho phép đếm cộng bù về sau nên phải đúng ngày.
+      if (next.status === 'hold' && !next.holdStartDate) {
+        next.holdStartDate = getTodayStr();
+      }
 
       // Q1=B / Q3=A: CHỈ với Job MỚI (chưa có selectedPlan) — chọn/đổi máy → gợi ý Act. Start
       // = ngày kết thúc job cuối của máy + 1 (bỏ CN + downtime). Chỉ điền khi Act. Start đang
@@ -1981,6 +2370,9 @@ export function ProductionPlan() {
     // đổi máy. Trống thì để false (chọn máy lần đầu sẽ tự điền).
     const defaultStart = defaultMachine ? suggestActualStartForMachine(defaultMachine) : '';
     actualStartAutoRef.current = Boolean(defaultStart);
+    // Job mới: chưa có auto-fill Job No / Project.
+    jobNoAutoRef.current = false;
+    projectAutoRef.current = false;
     setFormData({
       ...emptyFormState,
       machine: defaultMachine,
@@ -1998,6 +2390,9 @@ export function ProductionPlan() {
     actualFinishManualRef.current = false;
     // Q3=A: Edit job đã có → Act. Start là dữ liệu thật, KHÔNG auto-fill khi đổi máy.
     actualStartAutoRef.current = false;
+    // Job đang sửa: Job No / Project là dữ liệu thật → không coi là auto.
+    jobNoAutoRef.current = false;
+    projectAutoRef.current = false;
     const normalizedShift = featureNormalizeShiftValue(plan.shift);
     setFormData({
       ...plan,
@@ -2209,25 +2604,124 @@ export function ProductionPlan() {
         ? selectedPlan.machine
         : formData.machine;
 
+    // ---- BỎ Hold → cộng bù thời gian Hold vào Act. Finish ----
+    // Kích hoạt khi Job TRƯỚC ĐÓ đang hold (selectedPlan.status === 'hold') và giờ chuyển sang
+    // trạng thái khác. Thời gian Hold = số ngày công đã trôi qua trong lúc hold (bỏ CN + downtime).
+    // Lấy "hôm nay" TƯƠI ngay tại thời điểm Lưu — không dùng state (có thể cũ nếu app mở qua đêm).
+    const saveTodayStr = getTodayStr();
+    let holdAdjustedFinish = formData.actualFinish;
+    let holdAdjustedNote = formData.note;
+    let holdAdjustedStartDate: string | null = formData.holdStartDate ?? null;
+    const unHold = selectedPlan?.status === 'hold' && formData.status !== 'hold';
+    // Đọc mốc Hold: ưu tiên selectedPlan (giá trị gốc trong DB), fallback formData.
+    // Khai báo ở ngoài để dùng lại cho bước cascade nối đuôi phía sau.
+    const unHoldHoldStart = selectedPlan?.holdStartDate || formData.holdStartDate || '';
+    if (unHold) {
+      const holdStart = unHoldHoldStart;
+      if (!holdStart) {
+        // Không có mốc Hold → không thể tính cộng bù. Báo rõ thay vì "im lặng không làm gì".
+        toast.warning(
+          'Job đang Hold nhưng thiếu ngày bắt đầu Hold (hold_start_date trống) — không cộng bù ngày công.'
+        );
+      } else {
+        const holdDays = countHoldWorkingDays({
+          machine: machineValue,
+          shiftValue: formData.shift,
+          holdStart,
+          todayStr: saveTodayStr,
+          skipSunday,
+          downtime: machineDowntime,
+        });
+        if (holdDays > 0) {
+          // Ưu tiên Act. Finish hiện tại; trống → Act. Start + Days; trống cả hai → hôm nay.
+          const baseFinish =
+            formData.actualFinish ||
+            (formData.actualStart
+              ? addWorkingDaysFromStart(formData.actualStart, formData.days, skipSunday)
+              : '') ||
+            saveTodayStr;
+          holdAdjustedFinish = addWorkingDaysAfter(
+            baseFinish,
+            holdDays,
+            machineValue,
+            formData.shift,
+            skipSunday,
+            machineDowntime
+          );
+        } else {
+          // Bỏ Hold ngay trong ngày (hoặc mốc Hold ở tương lai) → chưa mất ngày công nào.
+          toast.info('Bỏ Hold: chưa có ngày công nào trôi qua kể từ mốc Hold — không cộng bù.');
+        }
+        // Ghi log lên Note khi BỎ Hold (kể cả +0 nc). Kèm Lý do Hold đã nhập (nếu có) để lưu
+        // vết; holdReason vẫn được GIỮ trong entry (không xoá) để mở lại Edit thấy lý do cũ.
+        const holdReasonText = (formData.holdReason || '').trim();
+        holdAdjustedNote = `${formData.note || ''} | [Hold ${formatDateVN(holdStart)} → ${formatDateVN(
+          saveTodayStr
+        )} (+${holdDays} nc)${holdReasonText ? `: ${holdReasonText}` : ''}]`;
+      }
+    }
+
+    // Đây là nơi DUY NHẤT chốt mốc Hold:
+    //   - Job đang Hold → giữ mốc (nếu trống thì lấy hôm nay).
+    //   - Job KHÔNG Hold (bỏ Hold, hoặc chưa từng Hold) → xoá mốc.
+    if (formData.status === 'hold') {
+      if (!holdAdjustedStartDate) holdAdjustedStartDate = saveTodayStr;
+    } else {
+      holdAdjustedStartDate = null;
+    }
+
     const entry = normalizePlanQuantities({
       ...formData,
       machine: machineValue,
+      actualFinish: holdAdjustedFinish,
+      note: holdAdjustedNote,
+      holdStartDate: holdAdjustedStartDate,
       id: selectedPlan?.id ?? buildLocalId('plan'),
       status: computedStatus,
     });
     const candidate = selectedPlan
       ? plans.map((p) => (p.id === selectedPlan.id ? entry : p))
       : [...assignSortOrderForNewEntries(plans, [entry]), ...plans];
-    // Chỉ kiểm tra trùng lịch khi user có đụng tới trường LỊCH/MÁY. Sửa qty/qtyCompleted/
-    // hours/setupHours/shift/note/autoProgress thì không thể sinh ra trùng lịch mới → bỏ qua
-    // check, cho lưu luôn.
+
+    // ---- BỎ HOLD → cascade lại lịch CẢ NHÓM MÁY để các Job phía sau nối đuôi ----
+    // Job vừa bỏ Hold đã có Act. Finish mới (cộng bù thời gian Hold). Đặt nó về ĐÚNG vị trí —
+    // NGAY SAU các Job đã chạy trong khoảng Hold (VD Job chạy thay đã completed) — rồi cascade
+    // lại ngày cả nhóm: Job phía sau tự dời nối đuôi, Job `completed` giữ nguyên ngày.
+    // Lưu nguyên lô với skipConflictCheck: true (cascade hệ thống, cảnh báo sau khi lưu).
+    if (unHold) {
+      const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
+      const ordered = orderMachineJobsForUnhold(
+        candidate,
+        machineValue,
+        entry.id,
+        unHoldHoldStart,
+        saveTodayStr
+      );
+      const result = buildMachineCascade(candidate, ordered);
+      if (!(await savePlans(result.next, { skipConflictCheck: true }))) return;
+      const hasWarning = notifyCascadeResult(
+        `bỏ Hold Job ${entry.jobNo}`,
+        result,
+        previousConflicts
+      );
+      if (!hasWarning) {
+        toast.success('Đã bỏ Hold và dời lịch các Job phía sau');
+      }
+      setIsDialogOpen(false);
+      return;
+    }
+
+    // Chỉ kiểm tra trùng lịch khi user có đụng tới trường LỊCH/MÁY hoặc THAY ĐỔI trạng thái Hold
+    // (bỏ Hold → Job bắt đầu chiếm máy trở lại → phải kiểm tra). Sửa qty/qtyCompleted/
+    // hours/setupHours/shift/note/autoProgress thì không thể sinh ra trùng lịch mới → bỏ qua check.
     const scheduleTouched =
       !selectedPlan ||
       selectedPlan.machine !== entry.machine ||
       (selectedPlan.startDate || '') !== (entry.startDate || '') ||
       (selectedPlan.finishDate || '') !== (entry.finishDate || '') ||
       (selectedPlan.actualStart || '') !== (entry.actualStart || '') ||
-      (selectedPlan.actualFinish || '') !== (entry.actualFinish || '');
+      (selectedPlan.actualFinish || '') !== (entry.actualFinish || '') ||
+      (selectedPlan.status === 'hold') !== (entry.status === 'hold');
     if (scheduleTouched) {
       const conflict = getScheduleConflicts(candidate).find(
         (c) => c.first.id === entry.id || c.second.id === entry.id
@@ -2250,16 +2744,6 @@ export function ProductionPlan() {
     toast.success(selectedPlan ? 'Đã cập nhật kế hoạch' : 'Đã thêm Job mới');
     setIsDialogOpen(false);
   };
-
-  const groupedCatalog = useMemo(
-    () => ({
-      large: machineCatalog.filter((m) => m.category === 'large'),
-      small: machineCatalog.filter((m) => m.category === 'small'),
-      portable: machineCatalog.filter((m) => m.category === 'portable'),
-      other: machineCatalog.filter((m) => m.category === 'other'),
-    }),
-    [machineCatalog]
-  );
 
   const spanStartStr = format(timelineDays[0], 'yyyy-MM-dd');
   const spanEndStr = format(timelineDays[timelineDays.length - 1], 'yyyy-MM-dd');
@@ -2305,6 +2789,19 @@ export function ProductionPlan() {
     const d = parseISO(dateStr);
     return isValid(d) ? format(d, 'dd/MM/yyyy') : dateStr;
   };
+  // Số ngày công đã trôi qua trong lúc Hold (CHỈ ĐỂ HIỂN THỊ cạnh checkbox Hold trong dialog).
+  // Cùng công thức với holdDaysLost trên bảng: đếm [holdStart + 1, hôm nay], bỏ CN + downtime.
+  const formHoldDays =
+    formData.status === 'hold' && formData.holdStartDate
+      ? countHoldWorkingDays({
+          machine: formData.machine,
+          shiftValue: formData.shift,
+          holdStart: formData.holdStartDate,
+          todayStr,
+          skipSunday,
+          downtime: machineDowntime,
+        })
+      : 0;
   // Hiển thị số gọn: bỏ phần thập phân thừa (.00), giữ tối đa 2 chữ số khi có phần lẻ.
   const formatNumber = (val?: number) => {
     const n = Number(val);
@@ -2725,7 +3222,12 @@ export function ProductionPlan() {
                       <TableHead className="text-right whitespace-nowrap px-3 py-2">Total(h)</TableHead>
                     )}
                     {visibleColumns.days && (
-                      <TableHead className="text-right whitespace-nowrap px-3 py-2">Days</TableHead>
+                      <TableHead
+                        className="text-right whitespace-nowrap px-3 py-2"
+                        title="Số ngày công thực tế = Total(h) ÷ giờ/ca. Xếp lịch làm tròn lên ngày công kế tiếp."
+                      >
+                        Days
+                      </TableHead>
                     )}
                     {visibleColumns.shift && (
                       <TableHead className="min-w-[135px] whitespace-nowrap px-3 py-2">Shift</TableHead>
@@ -2855,6 +3357,18 @@ export function ProductionPlan() {
                       const { quantity: transferableQty } = getTransferQuantity(plan);
                       const delayed = isPlanDelayed(plan, todayStr);
                       const isHold = plan.status === 'hold';
+                      // Số ngày công đã trôi qua trong lúc Hold (tính đến hôm nay, chỉ hiển thị dự kiến).
+                      const holdDaysLost =
+                        isHold && plan.holdStartDate
+                          ? countHoldWorkingDays({
+                              machine: plan.machine,
+                              shiftValue: plan.shift,
+                              holdStart: plan.holdStartDate,
+                              todayStr,
+                              skipSunday,
+                              downtime: machineDowntime,
+                            })
+                          : 0;
                       const category = featureGetMachineCategory(plan.machine);
                       const rowBg = delayed
                         ? 'bg-red-50'
@@ -2896,8 +3410,23 @@ export function ProductionPlan() {
                               <div className="flex items-center gap-1 truncate">
                                 <span className="truncate">{plan.jobNo}</span>
                                 {isHold && (
-                                  <Badge className="bg-purple-600 text-white text-[10px] px-1 py-0">
-                                    HOLD
+                                  <Badge
+                                    className="bg-purple-600 text-white text-[10px] px-1 py-0"
+                                    title={
+                                      plan.holdStartDate
+                                        ? `Hold từ ${formatDateVN(plan.holdStartDate)}${
+                                            holdDaysLost > 0
+                                              ? `, đã mất ${holdDaysLost} ngày công (tính đến hôm nay, bỏ CN)`
+                                              : ''
+                                          }`
+                                        : 'Đang Hold'
+                                    }
+                                  >
+                                    {plan.holdStartDate
+                                      ? `HOLD · ${format(parseISO(plan.holdStartDate), 'dd/MM')}${
+                                          holdDaysLost > 0 ? ` (+${holdDaysLost} nc)` : ''
+                                        }`
+                                      : 'HOLD'}
                                   </Badge>
                                 )}
                               </div>
@@ -3006,7 +3535,7 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.days && (
                             <TableCell className="text-right whitespace-nowrap px-3 py-2">
-                              {plan.days}
+                              {derivePlanDaysExact(plan.totalHours, plan.shift)}
                             </TableCell>
                           )}
                           {visibleColumns.shift && (
@@ -3678,22 +4207,15 @@ export function ProductionPlan() {
 
                 <div>
                   <Label>Máy cho Op {(transferSource.operationNo ?? 1) + 1} *</Label>
-                  <Select
+                  <MachineCombobox
                     value={transferMachine}
-                    onValueChange={setTransferMachine}
+                    onChange={setTransferMachine}
+                    // Loại trừ máy hiện tại của Op nguồn khỏi danh sách chọn.
+                    machines={machineCatalog.filter((m) => m.name !== transferSource.machine)}
+                    // Op N+1 đã tồn tại → khóa máy (chỉ hiển thị máy hiện tại, không cho đổi).
                     disabled={Boolean(getNextOperation(transferSource))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Chọn máy gia công..." />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-80">
-                      {machineCatalog.map((machine) => (
-                        <SelectItem key={machine.name} value={machine.name}>
-                          {machine.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    placeholder="Chọn máy gia công..."
+                  />
                   <p className="mt-1 text-xs text-slate-500">
                     Op mới sẽ được tạo với Time và Total Time bằng 0. Mở Edit để nhập thời gian gia công.
                     {getNextOperation(transferSource)
@@ -3772,67 +4294,34 @@ export function ProductionPlan() {
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                   <div>
                     <Label>Job No *</Label>
-                    <Input
+                    <SuggestInput
                       required
                       value={formData.jobNo}
-                      onChange={(e) => setFormData({ ...formData, jobNo: e.target.value })}
+                      onValueChange={handleJobNoChange}
+                      options={jobNoOptions}
+                      placeholder="Chọn hoặc nhập Mã Dự Án..."
                     />
                   </div>
                   <div>
                     <Label>Project</Label>
-                    <Input
+                    <SuggestInput
                       value={formData.project}
-                      onChange={(e) => setFormData({ ...formData, project: e.target.value })}
+                      onValueChange={handleProjectChange}
+                      options={projectOptions}
+                      placeholder="Chọn hoặc nhập Tên Dự Án..."
                     />
                   </div>
                   <div className="md:col-span-2">
                     <Label>Machine (Phân nhóm thiết bị) *</Label>
-                    <Select
+                    <MachineCombobox
+                      required
                       value={formData.machine}
-                      onValueChange={(val) =>
-                        // Việc gợi ý Act. Start do updateFormCalculations tự lo (chỉ với Job
-                        // mới, khi Act. Start trống hoặc đang là auto).
-                        updateFormCalculations({ machine: val })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Chọn máy gia công..." />
-                      </SelectTrigger>
-                      <SelectContent className="max-h-80">
-                        <SelectGroup>
-                          <SelectLabel className="text-amber-700 font-bold bg-amber-50">
-                            — NHÓM MÁY LỚN / HẠNG NẶNG ({groupedCatalog.large.length}) —
-                          </SelectLabel>
-                          {groupedCatalog.large.map((m) => (
-                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                          ))}
-                        </SelectGroup>
-                        <SelectGroup>
-                          <SelectLabel className="text-sky-700 font-bold bg-sky-50 mt-1">
-                            — NHÓM MÁY NHỎ & TRUNG BÌNH ({groupedCatalog.small.length}) —
-                          </SelectLabel>
-                          {groupedCatalog.small.map((m) => (
-                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                          ))}
-                        </SelectGroup>
-                        <SelectGroup>
-                          <SelectLabel className="text-purple-700 font-bold bg-purple-50 mt-1">
-                            — NHÓM MÁY DI ĐỘNG / TẠI CHỖ ({groupedCatalog.portable.length}) —
-                          </SelectLabel>
-                          {groupedCatalog.portable.map((m) => (
-                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                          ))}
-                        </SelectGroup>
-                        <SelectGroup>
-                          <SelectLabel className="text-slate-600 font-bold bg-slate-50 mt-1">
-                            — NHÓM MÁY KHÁC ({groupedCatalog.other.length}) —
-                          </SelectLabel>
-                          {groupedCatalog.other.map((m) => (
-                            <SelectItem key={m.name} value={m.name}>{m.name}</SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                      // Việc gợi ý Act. Start do updateFormCalculations tự lo (chỉ với Job
+                      // mới, khi Act. Start trống hoặc đang là auto).
+                      onChange={(val) => updateFormCalculations({ machine: val })}
+                      machines={machineCatalog}
+                      placeholder="Chọn hoặc nhập tên máy..."
+                    />
                   </div>
                   <div className="md:col-span-2">
                     <Label>Drawing No</Label>
@@ -3852,20 +4341,39 @@ export function ProductionPlan() {
                       }
                     />
                   </div>
-                  <div className="flex items-center gap-2 pt-5">
-                    <Checkbox
-                      id="plan-hold"
-                      checked={formData.status === 'hold'}
-                      onCheckedChange={(checked) =>
-                        setFormData({
-                          ...formData,
-                          status: checked === true ? 'hold' : 'planned',
-                        })
-                      }
-                    />
-                    <Label htmlFor="plan-hold" className="cursor-pointer">
-                      Tạm dừng (Hold)
-                    </Label>
+                  <div className="md:col-span-2 flex flex-wrap items-center gap-3 pt-5">
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Checkbox
+                        id="plan-hold"
+                        checked={formData.status === 'hold'}
+                        onCheckedChange={(checked) =>
+                          // Đi qua updateFormCalculations để ghi/xoá mốc holdStartDate tự động.
+                          updateFormCalculations({
+                            status: checked === true ? 'hold' : 'planned',
+                          })
+                        }
+                      />
+                      <Label htmlFor="plan-hold" className="cursor-pointer whitespace-nowrap">
+                        Tạm dừng (Hold)
+                      </Label>
+                    </div>
+                    {/* Số ngày công đã bị Hold (READ-ONLY) — cùng công thức holdDaysLost trên bảng. */}
+                    {formData.status === 'hold' && formData.holdStartDate && (
+                      <span
+                        className="shrink-0 whitespace-nowrap rounded border border-purple-200 bg-purple-50 px-2 py-1 text-xs font-medium text-purple-700"
+                        title="Số ngày công đã trôi qua kể từ mốc Hold (bỏ Chủ nhật + ngày máy dừng)"
+                      >
+                        Đã Hold: {formHoldDays} ngày công
+                      </span>
+                    )}
+                    {formData.status === 'hold' && formData.holdStartDate && (
+                      <Badge
+                        className="bg-purple-600 text-white text-[10px] px-1.5 py-0.5 shrink-0 whitespace-nowrap"
+                        title={`Hold từ ${formatDateVN(formData.holdStartDate)}`}
+                      >
+                        Hold từ {formatDateVN(formData.holdStartDate)}
+                      </Badge>
+                    )}
                   </div>
                 </div>
               </fieldset>

@@ -37,9 +37,11 @@ export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConf
   // Ngày Start/Finish là DEADLINE dự án — ĐƯỢC PHÉP trùng nhau.
   // Chỉ xét trùng lịch trên khoảng máy THỰC SỰ chạy: actualStart → (actualFinish || hôm nay).
   // Job chưa có actualStart (chưa chạy) coi như chưa chiếm máy → bỏ qua, không tính trùng.
+  // Job đang HOLD KHÔNG chiếm máy → bỏ qua hoàn toàn khi kiểm tra trùng lịch.
   const occupancies = entries
     .filter(
       (entry) =>
+        entry.status !== 'hold' &&
         entry.status !== 'completed' &&
         entry.progress < 100 &&
         entry.machine &&
@@ -106,8 +108,11 @@ export function findDowntimeConflict(
   machine: string,
   startDate: string,
   finishDate: string,
-  downtime: MachineDowntime[]
+  downtime: MachineDowntime[],
+  status?: ExtendedPlanEntry['status']
 ): MachineDowntime | undefined {
+  // Job đang HOLD không chiếm máy → không xét trùng cả lịch dừng máy.
+  if (status === 'hold') return undefined;
   return downtime.find(
     (item) =>
       item.machine === machine &&

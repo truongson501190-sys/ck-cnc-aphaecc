@@ -37,6 +37,12 @@ export interface ProductionPlanEntry {
   /** Thứ tự thủ công trong nhóm máy (null/undefined = auto-sort theo Act. Start). */
   sortOrder?: number | null;
 
+  /** Ngày bắt đầu Hold (yyyy-MM-dd). null/undefined = không đang Hold. */
+  holdStartDate?: string | null;
+
+  /** Lý do Hold (lưu trong raw_data, GIỮ LẠI cả khi đã bỏ Hold để mở lại Edit vẫn thấy). */
+  holdReason?: string | null;
+
   status:
     | 'planned'
     | 'running'
