@@ -2890,19 +2890,19 @@ export function ProductionPlan() {
   return (
     // Layout full-height trong vùng <main> (main là flex-1 trong h-screen): cột flex cao 100%,
     // khối bảng co giãn chiếm hết phần còn lại → thanh cuộn ngang native của bảng nằm sát đáy vùng nhìn.
-    <div className="flex h-full min-h-0 flex-col bg-slate-100 p-3">
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
+    <div className="flex h-full min-h-0 flex-col bg-slate-100 px-3 py-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-1.5">
         {/* KHỐI TRÊN (Header + Tabs + KPI + Filter): nén gọn để nhường chỗ cho bảng, tự cuộn nếu quá cao. */}
-        <div className="flex max-h-[32vh] shrink-0 flex-col gap-2 overflow-y-auto pr-1">
+        <div className="flex max-h-[32vh] shrink-0 flex-col gap-1.5 overflow-y-auto pr-1">
         {/* HEADER */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => navigate('/')}>
               <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
             </Button>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">Production Plan Pro</h1>
-              <p className="text-[11px] text-slate-500">
+              <h1 className="text-lg font-bold leading-tight text-slate-900">Production Plan Pro</h1>
+              <p className="text-[10px] leading-tight text-slate-500">
                 Điều độ kế hoạch sản xuất, Tải công suất & Xếp lịch tự động ({machineCatalog.length} thiết bị)
               </p>
             </div>
@@ -2965,7 +2965,7 @@ export function ProductionPlan() {
             setSelectedIds([]);
           }}
         >
-          <TabsList className="bg-white border h-9 p-1">
+          <TabsList className="bg-white border h-8 p-0.5">
             <TabsTrigger value="all" className="px-3 text-xs" title="Số máy thuộc nhóm">Tất cả ({categoryCounts.all} máy)</TabsTrigger>
             <TabsTrigger value="large" className="px-3 text-xs" title="Số máy thuộc nhóm">Máy Lớn ({categoryCounts.large} máy)</TabsTrigger>
             <TabsTrigger value="small" className="px-3 text-xs" title="Số máy thuộc nhóm">Máy Nhỏ ({categoryCounts.small} máy)</TabsTrigger>
@@ -2975,64 +2975,52 @@ export function ProductionPlan() {
         </Tabs>
 
         {/* KPI CARDS */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-2">
-          <Card><CardContent className="p-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Tổng Job</span>
-              <span className="text-lg font-bold text-slate-900">{kpiStats.total}</span>
-            </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-1.5">
+          <Card><CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+            <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Tổng Job</span>
+            <span className="shrink-0 text-lg font-bold text-slate-900">{kpiStats.total}</span>
           </CardContent></Card>
-          <Card><CardContent className="p-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Đang chạy</span>
-              <span className="text-lg font-bold text-blue-600">{kpiStats.running}</span>
-            </div>
+          <Card><CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+            <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Đang chạy</span>
+            <span className="shrink-0 text-lg font-bold text-blue-600">{kpiStats.running}</span>
           </CardContent></Card>
-          <Card><CardContent className="p-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Hoàn thành</span>
-              <span className="text-lg font-bold text-green-600">{kpiStats.completed}</span>
-            </div>
+          <Card><CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+            <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Hoàn thành</span>
+            <span className="shrink-0 text-lg font-bold text-green-600">{kpiStats.completed}</span>
           </CardContent></Card>
-          <Card><CardContent className="p-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium text-slate-500">Trễ tiến độ</span>
-              <span className="text-lg font-bold text-red-600">{kpiStats.delay}</span>
-            </div>
+          <Card><CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+            <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Trễ tiến độ</span>
+            <span className="shrink-0 text-lg font-bold text-red-600">{kpiStats.delay}</span>
           </CardContent></Card>
           <Card title="Job đang tạm dừng (Hold) hoặc máy đang bảo trì/ngừng trong khoảng Kế hoạch (Start → Finish)">
-            <CardContent className="p-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] font-medium text-slate-500">Tạm dừng / Bảo trì</span>
-                <span className="text-lg font-bold text-purple-600">{kpiStats.hold}</span>
-              </div>
+            <CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+              <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Tạm dừng / Bảo trì</span>
+              <span className="shrink-0 text-lg font-bold text-purple-600">{kpiStats.hold}</span>
             </CardContent>
           </Card>
           <Card title="Job chưa bắt đầu chạy (chưa có tiến độ) — thuộc kế hoạch">
-            <CardContent className="p-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] font-medium text-slate-500">Chưa chạy</span>
-                <span className="text-lg font-bold text-slate-500">{kpiStats.planned}</span>
-              </div>
+            <CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+              <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Chưa chạy</span>
+              <span className="shrink-0 text-lg font-bold text-slate-500">{kpiStats.planned}</span>
             </CardContent>
           </Card>
           <Card title="Tổng giờ máy chạy (hoàn thành) = tổng giờ thực tế (Time h) của các Job đã đạt 100% tiến độ (đã chạy xong). KHÔNG phải tổng giờ kế hoạch. (X/Y) = số máy đang có việc / tổng số máy.">
-            <CardContent className="p-2">
-              <div className="text-[11px] font-medium text-slate-500">Tổng giờ máy chạy (hoàn thành)</div>
-              <div className="mt-0.5 text-base font-bold text-slate-800">
+            <CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
+              <span className="min-w-0 truncate text-[11px] font-medium text-slate-500">Tổng giờ máy chạy</span>
+              <span className="shrink-0 text-base font-bold text-slate-800">
                 {kpiStats.completedHours}h{' '}
                 <span className="text-[10px] font-normal text-slate-500">
                   ({kpiStats.activeMachines}/{availableMachinesForTab.length})
                 </span>
-              </div>
+              </span>
             </CardContent>
           </Card>
         </div>
 
         {/* FILTER BAR */}
         <Card>
-          <CardContent className="p-3">
-            <div className="flex flex-wrap items-center gap-1 pb-0.5">
+          <CardContent className="px-3 py-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Input
                 className="h-8 w-full text-xs md:w-[160px]"
                 placeholder="Tìm Job No, Dự án, Bản vẽ..."
