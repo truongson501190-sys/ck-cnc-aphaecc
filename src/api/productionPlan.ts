@@ -37,6 +37,8 @@ function rowToPlan(row: any): ExtendedPlanEntry | null {
     description: raw.description || row.part_name || '',
     startDate: raw.startDate || row.plan_date || '',
     finishDate: raw.finishDate || '',
+    actualStart: raw.actualStart ?? row.actual_start ?? '',
+    actualFinish: raw.actualFinish ?? row.actual_finish ?? '',
     qty: Number(raw.qty ?? row.planned_qty ?? 0),
     qtyCompleted: Number(raw.qtyCompleted ?? row.actual_qty ?? 0),
     remaining: Number(raw.remaining ?? (Number(raw.qty ?? row.planned_qty ?? 0) - Number(raw.qtyCompleted ?? row.actual_qty ?? 0))),
