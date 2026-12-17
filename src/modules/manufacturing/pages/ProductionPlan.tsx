@@ -3727,7 +3727,7 @@ export function ProductionPlan() {
                       </TableHead>
                     )}
                     {visibleColumns.jobNo && (
-                      <TableHead className="bg-white w-[84px] min-w-[84px] max-w-[84px] whitespace-nowrap px-1.5 py-1 text-[11.5px]">
+                      <TableHead className="bg-white w-[150px] min-w-[150px] max-w-[150px] whitespace-nowrap px-1.5 py-1 text-[11.5px]">
                         Job No
                       </TableHead>
                     )}
@@ -3985,13 +3985,13 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.jobNo && (
                             <TableCell
-                              className={`font-semibold w-[84px] min-w-[84px] max-w-[84px] whitespace-nowrap px-1.5 py-1 ${rowBg}`}
+                              className={`w-[150px] min-w-[150px] max-w-[150px] whitespace-nowrap px-1.5 py-1 ${rowBg}`}
                             >
-                              <div className="flex flex-col gap-0.5" title={plan.jobNo}>
-                                <span className="truncate">{plan.jobNo}</span>
+                              <div className="flex items-center gap-1.5 whitespace-nowrap overflow-hidden" title={plan.jobNo}>
+                                <span className="truncate font-semibold max-w-[72px]">{plan.jobNo}</span>
                                 {isHold && (
                                   <Badge
-                                    className="self-start bg-purple-600 text-white text-[10px] leading-none px-1.5 py-0.5"
+                                    className="shrink-0 rounded-full border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-700"
                                     title={
                                       plan.holdStartDate
                                         ? `Hold từ ${formatDateVN(plan.holdStartDate)}${
@@ -4003,28 +4003,28 @@ export function ProductionPlan() {
                                     }
                                   >
                                     {plan.holdStartDate
-                                      ? `HOLD · ${format(parseISO(plan.holdStartDate), 'dd/MM')}${
-                                          holdDaysLost > 0 ? ` (+${holdDaysLost} nc)` : ''
-                                        }`
+                                    ? 'Hold'
                                       : 'HOLD'}
                                   </Badge>
                                 )}
                                 {isRunningActual && (
-                                  <Badge className="self-start bg-sky-600 text-white text-[10px] leading-none px-1.5 py-0.5">
+                                  <Badge className="shrink-0 rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
                                     ĐANG CHẠY
                                   </Badge>
                                 )}
                                 {isFutureScheduled && (
-                                  <Badge className="self-start bg-slate-500 text-white text-[10px] leading-none px-1.5 py-0.5">
+                                  <span className="shrink-0 text-[10px] font-normal text-slate-400">
                                     ĐÃ XẾP LỊCH
+                                  </span>
+                                )}
+                                {delayed && !isHold && (
+                                  <Badge className="shrink-0 rounded-full border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-600">
+                                  Trễ
                                   </Badge>
                                 )}
-                                {Number(plan.totalHours) <= 0 && (
-                                  <Badge
-                                    className="self-start bg-amber-500 text-white text-[10px] leading-none px-1.5 py-0.5"
-                                    title="Total Time = 0h; kiểm tra giờ máy và tránh mặc định Actual 1 ngày"
-                                  >
-                                    0h
+                                {plan.status === 'completed' && (
+                                  <Badge className="shrink-0 rounded-full border border-green-200 bg-green-50 px-1.5 py-0.5 text-[10px] font-medium text-green-700">
+                                  Hoàn thành
                                   </Badge>
                                 )}
                               </div>
@@ -4124,12 +4124,32 @@ export function ProductionPlan() {
                           )}
                           {visibleColumns.time && (
                             <TableCell className="text-center whitespace-nowrap px-1 py-1 w-[52px] min-w-[52px]">
-                              {plan.hours}
+                              {(Number(plan.hours) || 0) <= 0 &&
+                              (Number(plan.setupHours) || 0) <= 0 ? (
+                                <span
+                                  className="text-amber-600 font-semibold"
+                                  title="Chưa có thời gian gia công (Time/pc và Setup = 0)"
+                                >
+                                  0h
+                                </span>
+                              ) : (
+                                plan.hours
+                              )}
                             </TableCell>
                           )}
                           {visibleColumns.total && (
                             <TableCell className="text-center whitespace-nowrap px-1 py-1 w-[52px] min-w-[52px]">
-                              {plan.totalHours}
+                              {(Number(plan.totalHours) || 0) <= 0 ? (
+                                <span
+                                  className="inline-flex items-center gap-0.5 text-amber-600 font-semibold"
+                                  title="Chưa có thời gian gia công (Total Time = 0)"
+                                >
+                                  <AlertTriangle className="h-3 w-3" />
+                                  0h
+                                </span>
+                              ) : (
+                                plan.totalHours
+                              )}
                             </TableCell>
                           )}
                           {visibleColumns.days && (
