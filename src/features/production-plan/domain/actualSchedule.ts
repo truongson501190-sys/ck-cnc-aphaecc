@@ -1,6 +1,136 @@
 import { differenceInCalendarDays, isValid, parseISO } from 'date-fns';
 import type { ExtendedPlanEntry } from './types';
 
+export function normalizeMachineKey(machine: string): string {
+  return (machine || '').trim().toLowerCase();
+}
+
+export function getOrderedMachineJobs(
+  jobs: ExtendedPlanEntry[],
+  machine: string
+): ExtendedPlanEntry[] {
+  const machineKey = normalizeMachineKey(machine);
+  return jobs
+    .filter((job) => normalizeMachineKey(job.machine) === machineKey)
+    .sort((a, b) => {
+      const aRank =
+        typeof a.sortOrder === 'number' && a.sortOrder > 0
+          ? a.sortOrder
+          : Number.MAX_SAFE_INTEGER;
+      const bRank =
+        typeof b.sortOrder === 'number' && b.sortOrder > 0
+          ? b.sortOrder
+          : Number.MAX_SAFE_INTEGER;
+      if (aRank !== bRank) return aRank - bRank;
+      const aStart = a.actualStart || '9999-12-31';
+      const bStart = b.actualStart || '9999-12-31';
+      if (aStart !== bStart) return aStart.localeCompare(bStart);
+      const aFinish = a.actualFinish || '9999-12-31';
+      const bFinish = b.actualFinish || '9999-12-31';
+      if (aFinish !== bFinish) return aFinish.localeCompare(bFinish);
+      return (a.id || '').localeCompare(b.id || '');
+    });
+}
+
+export function findPreviousActiveActualFinish(
+  jobs: ExtendedPlanEntry[],
+  currentId: string,
+  machine: string
+): { job: ExtendedPlanEntry; actualFinish: string } | { job: ExtendedPlanEntry; actualFinish: '' } | null {
+  const ordered = getOrderedMachineJobs(jobs, machine);
+  const currentIndex = ordered.findIndex((job) => job.id === currentId);
+  if (currentIndex <= 0) return null;
+
+  for (let index = currentIndex - 1; index >= 0; index -= 1) {
+    const job = ordered[index];
+    if (job.status === 'hold') continue;
+    if (!job.actualFinish || !isValid(parseISO(job.actualFinish))) {
+      return { job, actualFinish: '' };
+    }
+    return { job, actualFinish: job.actualFinish };
+  }
+  return null;
+}
+
+export function getActualDurationCalendarDays(
+  actualStart: string,
+  actualFinish: string
+): number | null {
+  if (!actualStart || !actualFinish) return null;
+  const start = parseISO(actualStart);
+  const finish = parseISO(actualFinish);
+  if (!isValid(start) || !isValid(finish) || finish < start) return null;
+  return differenceInCalendarDays(finish, start);
+}
+
+export function mergeActualCascadePreview<T extends ExtendedPlanEntry>(
+  plans: T[],
+  preview: Map<string, { actualStart: string; actualFinish: string }>
+): T[] {
+  return plans.map((plan) => {
+    const dates = preview.get(plan.id);
+    return dates
+      ? ({
+          ...plan,
+          actualStart: dates.actualStart,
+          actualFinish: dates.actualFinish,
+        } as T)
+      : plan;
+  });
+}
+
+export function getTailAttachState(args: {
+  selectedPlan: boolean;
+  tailAnchor: { actualFinish: string } | null;
+  autoProgress: boolean;
+  manualActualState: boolean;
+}):
+  | { enabled: true; reason: '' }
+  | { enabled: false; reason: string } {
+  if (!args.selectedPlan) {
+    return { enabled: false, reason: 'Chức năng chỉ dùng khi sửa một Job đã có' };
+  }
+  if (!args.tailAnchor) {
+    return { enabled: false, reason: 'Không có Job hợp lệ phía trên cùng máy' };
+  }
+  if (!args.tailAnchor.actualFinish) {
+    return { enabled: false, reason: 'Job trên chưa có Act. Finish' };
+  }
+  if (args.autoProgress && !args.manualActualState) {
+    return { enabled: false, reason: 'Job đã ở trạng thái Đã gắn chuỗi' };
+  }
+  return { enabled: true, reason: '' };
+}
+
+export function isActualChainLinked(
+  jobs: ExtendedPlanEntry[],
+  currentId: string,
+  machine: string,
+  skipSunday: boolean,
+  findValidStart?: (date: string) => string
+): boolean {
+  const ordered = getOrderedMachineJobs(jobs, machine);
+  const currentIndex = ordered.findIndex((job) => job.id === currentId);
+  if (currentIndex <= 0) return true;
+  const current = ordered[currentIndex];
+  if (!current.actualStart || !current.actualFinish) return false;
+
+  for (let index = currentIndex - 1; index >= 0; index -= 1) {
+    const previous = ordered[index];
+    if (previous.status === 'hold') continue;
+    if (!previous.actualFinish || !isValid(parseISO(previous.actualFinish))) {
+      return false;
+    }
+    const expectedStart = findValidStart
+      ? findValidStart(previous.actualFinish)
+      : previous.actualFinish;
+    if (current.actualStart !== expectedStart) return false;
+    if (skipSunday && parseISO(current.actualStart).getDay() === 0) return false;
+    return current.actualFinish >= current.actualStart;
+  }
+  return true;
+}
+
 export type ActualScheduleDate = {
   actualStart: string;
   actualFinish: string;
@@ -41,7 +171,8 @@ export type AutoProgressScheduleCallbacks = {
 
 export function cascadeAutoProgressActualDates(
   jobs: ExtendedPlanEntry[],
-  callbacks: AutoProgressScheduleCallbacks
+  callbacks: AutoProgressScheduleCallbacks,
+  manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>
 ): Map<string, ActualScheduleDate> {
   const validDate = (date: string | null | undefined): date is string =>
     Boolean(date && isValid(parseISO(date)));
@@ -70,16 +201,22 @@ export function cascadeAutoProgressActualDates(
     }
 
     if (job.autoProgress) {
-      let actualStart = previousActualFinish
-        ? callbacks.findFirstAvailableOnOrAfter(previousActualFinish, job)
-        : hasStart
-        ? job.actualStart!
-        : hasFinish
-        ? callbacks.startFromFinish(job.actualFinish!, job, callbacks.getWorkingDays(job))
-        : callbacks.getInitialStart(job);
+      const override = manualOverrides?.get(job.id);
+      let actualStart = override?.actualStart
+        ? override.actualStart
+        : previousActualFinish
+          ? callbacks.findFirstAvailableOnOrAfter(previousActualFinish, job)
+          : hasStart
+          ? job.actualStart!
+          : hasFinish
+          ? callbacks.startFromFinish(job.actualFinish!, job, callbacks.getWorkingDays(job))
+          : callbacks.getInitialStart(job);
+      actualStart = callbacks.findFirstAvailableOnOrAfter(actualStart, job);
       if (!validDate(actualStart)) return;
 
-      let actualFinish = callbacks.finishFromStart(actualStart, job);
+      let actualFinish = override?.actualFinish
+        ? override.actualFinish
+        : callbacks.finishFromStart(actualStart, job);
       if (
         previousActualStart === previousActualFinish &&
         actualStart === previousActualFinish &&
@@ -109,7 +246,8 @@ export function cascadeAutoProgressActualDates(
 
 export function cascadeActualScheduleDates(
   jobs: ExtendedPlanEntry[],
-  callbacks: ActualScheduleCallbacks
+  callbacks: ActualScheduleCallbacks,
+  manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>
 ): Map<string, ActualScheduleDate> {
   const validDate = (date: string | null | undefined): date is string =>
     Boolean(date && isValid(parseISO(date)));
@@ -134,57 +272,65 @@ export function cascadeActualScheduleDates(
   };
 
   const dates = new Map<string, ActualScheduleDate>();
-  const firstActualIndex = jobs.findIndex(
-    (job) => validDate(job.actualStart) || validDate(job.actualFinish)
-  );
-  if (firstActualIndex < 0) return dates;
-
   let previousActualFinish = '';
-  let firstDatedProcessed = false;
   for (let index = 0; index < jobs.length; index += 1) {
     const job = jobs[index];
     if (job.status === 'hold') continue;
-    if (!validDate(job.actualStart) && !validDate(job.actualFinish)) continue;
 
     const fixed =
       job.status === 'completed' ||
       (Number(job.qty) > 0 && Number(job.qtyCompleted) >= Number(job.qty));
-    const duration = durationFor(job);
-    let actualStart = validDate(job.actualStart) ? job.actualStart : '';
-    let actualFinish =
-      validDate(job.actualFinish) ? job.actualFinish : '';
-
     if (fixed) {
-      if (!actualFinish && actualStart) {
-        actualFinish = callbacks.finishFromStart(actualStart, job, duration);
+      if (
+        validDate(job.actualStart) &&
+        validDate(job.actualFinish) &&
+        job.actualFinish >= job.actualStart
+      ) {
+        dates.set(job.id, {
+          actualStart: job.actualStart,
+          actualFinish: job.actualFinish,
+        });
+        previousActualFinish = job.actualFinish;
       }
-      if (actualStart && actualFinish && actualFinish >= actualStart) {
-        dates.set(job.id, { actualStart, actualFinish });
-        previousActualFinish = actualFinish;
-      }
-      firstDatedProcessed = true;
       continue;
     }
 
-    if (!firstDatedProcessed && previousActualFinish === '') {
-      if (!actualStart && actualFinish) {
-        actualStart = callbacks.startFromFinish(actualFinish, job, duration.workingDays);
-      } else if (!actualStart) {
-        continue;
+    const duration = durationFor(job);
+    let actualStart = validDate(job.actualStart) ? job.actualStart : '';
+    let actualFinish = validDate(job.actualFinish) ? job.actualFinish : '';
+
+    const override = manualOverrides?.get(job.id);
+    if (override?.actualStart) actualStart = override.actualStart;
+    if (override?.actualFinish) actualFinish = override.actualFinish;
+    if (override?.actualStart && !override.actualFinish) {
+      actualFinish = callbacks.finishFromStart(actualStart, job, duration);
+    }
+
+    if (!previousActualFinish) {
+      if (!actualStart) continue;
+      if (!actualFinish || actualFinish < actualStart) {
+        actualFinish = callbacks.finishFromStart(actualStart, job, duration);
       }
-      actualFinish =
-        actualFinish && actualFinish >= actualStart
-          ? actualFinish
-          : callbacks.finishFromStart(actualStart, job, duration);
-      firstDatedProcessed = true;
-    } else if (previousActualFinish) {
+    } else if (!override?.actualStart && !override?.actualFinish) {
       actualStart = callbacks.findFirstAvailableAfter(previousActualFinish, job);
       actualFinish = callbacks.finishFromStart(actualStart, job, duration);
-    } else {
-      continue;
+    } else if (override?.actualStart) {
+      actualFinish =
+        override.actualFinish
+          ? override.actualFinish
+          : callbacks.finishFromStart(actualStart, job, duration);
     }
 
     if (actualStart && actualFinish && actualFinish >= actualStart) {
+      if (
+        actualStart === actualFinish &&
+        previousActualFinish &&
+        previousActualFinish === actualStart
+      ) {
+        const nextStart = callbacks.findFirstAvailableAfter(previousActualFinish, job);
+        actualStart = nextStart;
+        actualFinish = callbacks.finishFromStart(actualStart, job, duration);
+      }
       dates.set(job.id, { actualStart, actualFinish });
       previousActualFinish = actualFinish;
     }

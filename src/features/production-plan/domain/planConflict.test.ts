@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findDowntimeConflict, getScheduleConflicts, rangesOverlap } from './planConflict.ts';
+import {
+  findDowntimeConflict,
+  getProductionPlanImportKey,
+  getScheduleConflicts,
+  getRunningPlanStatus,
+  isPlanDelayed,
+  rangesOverlap,
+} from './planConflict.ts';
 import type { ExtendedPlanEntry, MachineDowntime } from './types.ts';
 
 function makePlan(
@@ -112,4 +119,69 @@ test('schedule conflicts use Actual dates rather than Plan dates', () => {
     ]).length,
     1
   );
+});
+
+test('same id is excluded from self conflict and normalized machine matching works', () => {
+  const same = {
+    ...makePlan('AL-5776-A', '2026-12-30', '2026-12-31'),
+    drawingNo: '19374537-DAD',
+  };
+  const differentRecord = {
+    ...makePlan('AL-5776-B', '2026-12-30', '2026-12-31'),
+    drawingNo: '19374443-DAD',
+  };
+  const duplicateSelf = { ...same };
+
+  assert.deepEqual(getScheduleConflicts([duplicateSelf, same]), []);
+  assert.equal(getScheduleConflicts([same, differentRecord]).length, 1);
+
+  const normalizedMachine = {
+    ...differentRecord,
+    machine: '  máy phay cnc hision GNU  ',
+  };
+  const originalMachine = {
+    ...same,
+    machine: 'Máy Phay CNC Hision GNU',
+  };
+  assert.equal(getScheduleConflicts([originalMachine, normalizedMachine]).length, 1);
+});
+
+test('Excel import dedupe key includes Job No, Drawing No and Operation', () => {
+  const first = makePlan('plan-1', '2026-12-10', '2026-12-12');
+  first.jobNo = 'AL-5776';
+  first.drawingNo = '19374537-DAD';
+  first.operationNo = 1;
+
+  const duplicate = {
+    ...first,
+    id: 'plan-2',
+  };
+  duplicate.jobNo = '  al-5776  ';
+  duplicate.drawingNo = ' 19374537-DAD ';
+
+  assert.equal(
+    getProductionPlanImportKey(first),
+    getProductionPlanImportKey(duplicate)
+  );
+});
+
+test('future Actual Start with zero progress is planned, not running', () => {
+  const future = {
+    ...makePlan('AL-future', '2026-12-10', '2026-12-12'),
+    actualStart: '2027-01-01',
+    actualFinish: '2027-01-01',
+    status: 'running' as const,
+    progress: 0,
+  };
+  assert.equal(getRunningPlanStatus(future, '2026-12-17'), 'planned');
+});
+
+test('progress greater than zero remains running even if Plan Finish is past', () => {
+  const running = {
+    ...makePlan('AL-running', '2026-12-10', '2026-12-12'),
+    progress: 33,
+    status: 'running' as const,
+  };
+  assert.equal(getRunningPlanStatus(running, '2026-12-17'), 'running');
+  assert.equal(isPlanDelayed(running, '2026-12-17'), true);
 });

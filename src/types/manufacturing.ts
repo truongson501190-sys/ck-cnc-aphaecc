@@ -34,6 +34,10 @@ export interface ProductionPlanEntry {
   /** Tự động tính tiến độ (qtyCompleted/progress) theo thời gian. */
   autoProgress?: boolean;
 
+  /** Người dùng nhập tay Act. Start/Finish; không cho autoProgress/cascade ghi đè sau reload. */
+  manualActualStart?: boolean;
+  manualActualFinish?: boolean;
+
   /** Thứ tự thủ công trong nhóm máy (null/undefined = auto-sort theo Act. Start). */
   sortOrder?: number | null;
 

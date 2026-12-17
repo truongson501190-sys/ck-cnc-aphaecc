@@ -6,6 +6,13 @@ import type {
   CalendarDowntime,
 } from './types';
 
+export function getProductionPlanImportKey(
+  entry: ExtendedPlanEntry
+): string {
+  const normalized = (value: string) => (value || '').trim().toLowerCase();
+  return `${normalized(entry.jobNo)}|${normalized(entry.drawingNo)}|${entry.operationNo ?? 1}`;
+}
+
 /**
  * Bỏ tiền tố "Máy " khỏi tên máy để thông báo không bị lặp ("Máy Máy CNC FB160HC"
  * → "Máy CNC FB160HC"). Dùng khi ghép vào câu đã có sẵn chữ "Máy/máy".
@@ -34,6 +41,7 @@ export function rangesOverlap(
 
 export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConflict[] {
   const today = getTodayStr();
+  const machineKey = (machine: string) => (machine || '').trim().toLowerCase();
 
   const maxStr = (a: string, b: string): string => (a > b ? a : b);
   const minStr = (a: string, b: string): string => (a < b ? a : b);
@@ -56,7 +64,8 @@ export function getScheduleConflicts(entries: ExtendedPlanEntry[]): ScheduleConf
     const first = occupancies[i];
     for (let j = i + 1; j < occupancies.length; j += 1) {
       const second = occupancies[j];
-      if (first.entry.machine !== second.entry.machine) continue;
+      if (first.entry.id === second.entry.id) continue;
+      if (machineKey(first.entry.machine) !== machineKey(second.entry.machine)) continue;
 
       let overlap = false;
       let overlapStart = '';
@@ -133,9 +142,11 @@ export function findDowntimeConflict(
 ): MachineDowntime | undefined {
   // Job đang HOLD không chiếm máy → không xét trùng cả lịch dừng máy.
   if (status === 'hold') return undefined;
+  const machineKey = (value: string) => (value || '').trim().toLowerCase();
+  const targetKey = machineKey(machine);
   return downtime.find(
     (item) =>
-      item.machine === machine &&
+      machineKey(item.machine) === targetKey &&
       rangesOverlap(startDate, finishDate, item.startDate, item.endDate)
   );
 }
@@ -170,4 +181,16 @@ export function isPlanDelayed(
     return false;
   }
   return todayStr > plan.finishDate;
+}
+
+export function getRunningPlanStatus(
+  plan: ExtendedPlanEntry,
+  todayStr: string
+): 'completed' | 'hold' | 'running' | 'planned' {
+  if (plan.status === 'hold') return 'hold';
+  if (plan.status === 'completed' || plan.progress >= 100) return 'completed';
+  if (plan.actualStart && plan.actualStart > todayStr) return 'planned';
+  if (Number(plan.progress) > 0) return 'running';
+  // progress=0 không phải đang chạy, ngay cả khi status DB còn là 'running'.
+  return 'planned';
 }

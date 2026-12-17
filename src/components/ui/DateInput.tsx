@@ -94,7 +94,11 @@ export function DateInput({ value, onChange, className, ...props }: DateInputPro
           <CalendarIcon className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         </div>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      <PopoverContent
+        className="z-[70] w-auto max-w-[calc(100vw-24px)] p-0"
+        align="start"
+        sideOffset={8}
+      >
         <Calendar
           mode="single"
           selected={selectedDate}
