@@ -114,6 +114,7 @@ import {
   getEffectiveHoursPerDay as featureGetEffectiveHoursPerDay,
   getMachineCategory as featureGetMachineCategory,
   mergeMachineCatalogSources,
+  normalizeLookupKey as normalizeMachineKey,
   normalizeMachineName as featureNormalizeMachineName,
   normalizeShiftValue as featureNormalizeShiftValue,
 } from '@/features/production-plan/domain/machineCatalog';
@@ -1018,8 +1019,10 @@ export function ProductionPlan() {
   const [plans, setPlans] = useState<ExtendedPlanEntry[]>([]);
   const [machineDowntime, setMachineDowntime] = useState<MachineDowntime[]>([]);
 
-  // Danh sách máy cho MỌI dropdown/filter = gộp 3 nguồn (DB > fallback > tên máy đang có trong plans),
-  // dedup theo key chuẩn hóa. Đảm bảo giá trị đang chọn luôn có SelectItem khớp (không highlight nhầm).
+  // Danh sách máy cho MỌI dropdown/filter:
+  // - DB active > names thực tế trong plans khi DB đã sẵn sàng.
+  // - Nếu DB rỗng, chỉ dùng fallback hardcode.
+  // Merge/dedup bằng normalizeMachineKey để giữ tên canonical của nguồn ưu tiên.
   const machineCatalog = useMemo<MachineMasterItem[]>(() => {
     const fromPlans: MachineMasterItem[] = Array.from(
       new Set(
@@ -1028,11 +1031,10 @@ export function ProductionPlan() {
           .filter((name): name is string => Boolean(name && name.trim()))
       )
     ).map((name) => ({ name, category: featureGetMachineCategory(name) }));
-    return mergeMachineCatalogSources([
-      dbMachineCatalog,
-      FEATURE_MACHINE_CATALOG,
-      fromPlans,
-    ]);
+    if (dbMachineCatalog.length > 0) {
+      return mergeMachineCatalogSources([dbMachineCatalog, fromPlans]);
+    }
+    return mergeMachineCatalogSources([FEATURE_MACHINE_CATALOG, fromPlans]);
   }, [dbMachineCatalog, plans]);
 
   // Danh mục dự án (màn "Danh sách dự án hiện hành") — bảng `projects` cho combobox Job No / Project.
@@ -1763,7 +1765,9 @@ export function ProductionPlan() {
         plan.machine.toLowerCase().includes(term);
 
       const projectMatch = projectFilter === 'all' || plan.project === projectFilter;
-      const machineMatch = machineFilter === 'all' || plan.machine === machineFilter;
+      const machineMatch =
+        machineFilter === 'all' ||
+        normalizeMachineKey(plan.machine) === normalizeMachineKey(machineFilter);
 
       // Dùng CHUNG hàm phân loại với KPI card → bộ lọc khớp đúng số trên card.
       const displayStatus = getPlanDisplayStatus(plan, todayStr, machineDowntime);
@@ -4374,9 +4378,16 @@ export function ProductionPlan() {
                 </TableHeader>
                 <TableBody>
                   {availableMachinesForTab
-                    .filter((m) => machineFilter === 'all' || m.name === machineFilter)
+                    .filter(
+                      (m) =>
+                        machineFilter === 'all' ||
+                        normalizeMachineKey(m.name) === normalizeMachineKey(machineFilter)
+                    )
                     .map((machine) => {
-                      const machineJobs = plans.filter((p) => p.machine === machine.name);
+                      const machineJobs = plans.filter(
+                        (p) =>
+                          normalizeMachineKey(p.machine) === normalizeMachineKey(machine.name)
+                      );
                       const openJobs = machineJobs.filter(
                         (p) => p.progress < 100 && p.status !== 'completed'
                       );

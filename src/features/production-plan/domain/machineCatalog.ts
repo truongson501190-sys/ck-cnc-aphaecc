@@ -91,7 +91,7 @@ const canonicalLookupKeys = new Set<string>();
 // Các key bị nhiều máy giành nhau (alias trùng, không phải canonical) → KHÔNG remap để tránh đổi nhầm máy.
 const ambiguousLookupKeys = new Set<string>();
 
-function normalizeLookupKey(value: string): string {
+export function normalizeLookupKey(value: string): string {
   return (value || '').trim().toLowerCase();
 }
 
