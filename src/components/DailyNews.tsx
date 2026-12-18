@@ -82,7 +82,7 @@ export function DailyNews() {
   };
 
   return (
-    <Card className="flex h-full min-h-0 w-full flex-col rounded-xl border-l-4 border-red-500 bg-white/40 shadow-sm backdrop-blur-sm dark:bg-gray-800/40">
+    <Card className="flex h-full min-h-0 w-full flex-col rounded-xl border-l-4 border-red-500 bg-white/75 shadow-sm backdrop-blur-sm dark:bg-gray-800/75">
       <CardHeader className="shrink-0 border-b bg-gradient-to-r from-red-50/40 to-orange-50/40 px-3 py-2">
         <CardTitle className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-sm font-bold text-red-700">

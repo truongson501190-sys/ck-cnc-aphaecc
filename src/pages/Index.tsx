@@ -236,7 +236,7 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
   const IconComponent = group.icon;
 
   return (
-    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white/50 shadow-sm dark:border-slate-700 dark:bg-gray-800/50">
+    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white/60 shadow-sm dark:border-slate-700 dark:bg-gray-800/60">
       <div className={`border-b ${group.borderLight} dark:border-gray-700 px-4 py-2.5`}>
         <div className={`flex items-center gap-2 ${group.textLight} ${group.textDark} text-base font-semibold`}>
           <div className={`p-1 rounded-lg ${group.bgLight} dark:bg-gray-700/50`}>
@@ -563,7 +563,7 @@ export default function Index() {
       <div className="flex h-full min-h-0 w-full flex-col px-1 pt-1 pb-1">
 
         {/* ===== HEADER ===== */}
-        <header className="mb-2 flex h-12 shrink-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/40 px-4 text-slate-800 shadow-sm backdrop-blur-sm whitespace-nowrap dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-100">
+        <header className="mb-2 flex h-12 shrink-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/60 px-4 text-slate-800 shadow-sm backdrop-blur-sm whitespace-nowrap dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-100">
           <div className="flex min-w-0 items-center gap-2">
             <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
               <SheetTrigger asChild>
@@ -715,7 +715,7 @@ export default function Index() {
         <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
             {bookmarkedFeatures.length > 0 && (
-              <div id="bookmarks-section" className="shrink-0 rounded-xl border border-slate-200 bg-white/40 p-2 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
+              <div id="bookmarks-section" className="shrink-0 rounded-xl border border-slate-200 bg-white/60 p-2 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/60">
                 <div className="flex items-center justify-between">
                   <Button
                     variant="ghost"
@@ -805,7 +805,7 @@ export default function Index() {
             style={{ width: homeInfoWidth }}
             className="hidden min-h-0 shrink-0 flex-col gap-2 lg:flex"
           >
-            <Card className="shrink-0 border-slate-200 bg-white/40 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
+            <Card className="shrink-0 border-slate-200 bg-white/70 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/70">
               <CardContent className="px-3 py-2 text-center">
                 <time className="block text-4xl font-light tracking-tight text-slate-800 dark:text-slate-100">
                   {formattedTime}
@@ -820,7 +820,7 @@ export default function Index() {
               <DailyNews />
             </div>
 
-            <Card className="shrink-0 border-slate-200 bg-white/40 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
+            <Card className="shrink-0 border-slate-200 bg-white/70 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/70">
               <CardContent className="space-y-1 p-3 text-xs">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-slate-700 dark:text-slate-200">Tổng ứng dụng</span>
