@@ -7,18 +7,8 @@ interface NewsItem {
   title: string;
   link: string;
   pubDate: string;
-  description?: string;
   thumbnail?: string | null;
 }
-
-const mockNews: NewsItem[] = [
-  {
-    title: 'Đang tải dữ liệu tin tức mới nhất...',
-    link: '#',
-    pubDate: new Date().toISOString(),
-    description: 'Vui lòng đợi trong giây lát...',
-  }
-];
 
 export function DailyNews() {
   const [news, setNews] = useState<NewsItem[]>([]);
@@ -38,19 +28,6 @@ export function DailyNews() {
     }
   };
 
-  // Helper function to clean HTML and get plain text (no regex)
-  const cleanHtmlText = (html: string): string => {
-    if (!html) return '';
-    try {
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(html, 'text/html');
-      const text = doc.body.textContent || '';
-      return text.substring(0, 90);
-    } catch {
-      return '';
-    }
-  };
-
   useEffect(() => {
     const fetchNews = async () => {
       try {
@@ -67,14 +44,10 @@ export function DailyNews() {
                             extractImageFromHtml(item.content) || 
                             null;
             
-            // Clean description using DOMParser instead of regex
-            const cleanDescription = cleanHtmlText(item.description);
-            
             return {
               title: item.title,
               link: item.link,
               pubDate: item.pubDate,
-              description: cleanDescription,
               thumbnail: thumbnail,
             };
           });
@@ -85,7 +58,6 @@ export function DailyNews() {
       } catch (err) {
         console.error('Lỗi:', err);
         setError('Không thể tải tin tức');
-        setNews(mockNews);
       } finally {
         setLoading(false);
       }
@@ -98,10 +70,11 @@ export function DailyNews() {
     try {
       const date = new Date(dateString);
       const now = new Date();
-      const diffTime = Math.abs(now.getTime() - date.getTime());
-      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      
-      if (diffDays <= 1) return 'Hôm nay';
+      const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
+      if (diffDays < 1) {
+        return date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      }
+      if (diffDays === 1) return 'Hôm qua';
       return `${date.getDate()}/${date.getMonth() + 1}`;
     } catch {
       return '';
@@ -109,20 +82,20 @@ export function DailyNews() {
   };
 
   return (
-    <Card className="shadow-sm border-l-4 border-red-500 rounded-xl h-full flex flex-col w-full max-w-sm ml-auto mr-0 self-end justify-self-end">
-      <CardHeader className="py-2.5 px-3 border-b bg-gradient-to-r from-red-50 to-orange-50 flex-shrink-0">
+    <Card className="flex h-full min-h-0 w-full flex-col rounded-xl border-l-4 border-red-500 bg-white/40 shadow-sm backdrop-blur-sm dark:bg-gray-800/40">
+      <CardHeader className="shrink-0 border-b bg-gradient-to-r from-red-50/40 to-orange-50/40 px-3 py-2">
         <CardTitle className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-red-700 text-sm font-bold">
+          <div className="flex items-center gap-1.5 text-sm font-bold text-red-700">
             <Newspaper className="w-4 h-4" />
-            <span>Tin nóng VNExpress</span>
+            <span>🔥 Tin nóng / Tin tức</span>
           </div>
-          <span className="text-xs text-red-600 bg-red-100 px-1.5 py-0.5 rounded-full font-semibold shrink-0">
-            🔥 Mới
+          <span className="shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-600">
+            Mới
           </span>
         </CardTitle>
       </CardHeader>
       
-      <CardContent className="pt-2 pb-2 px-3 flex-1 overflow-y-auto custom-scrollbar">
+      <CardContent className="min-h-0 flex-1 overflow-y-auto px-3 py-2 custom-scrollbar">
         {loading && (
           <div className="flex justify-center py-8">
             <Loader2 className="animate-spin text-red-500 w-5 h-5" />
@@ -136,17 +109,17 @@ export function DailyNews() {
         )}
         
         {!loading && !error && (
-          <div className="space-y-2.5">
+          <div className="space-y-1">
             {news.map((item) => (
               <a
                 key={item.link}
                 href={item.link}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="block group border-b border-slate-100 pb-2.5 last:border-0 hover:bg-slate-50 rounded-lg transition-all p-1.5 -mx-1.5"
+                className="group -mx-1 block rounded-lg border-b border-slate-100 p-1 pb-1.5 transition-all hover:bg-slate-50 last:border-0"
               >
-                <div className="flex gap-2.5">
-                  <div className="w-14 h-14 flex-shrink-0 rounded-lg overflow-hidden bg-slate-100 border border-slate-100 flex items-center justify-center">
+                <div className="flex gap-2">
+                  <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-100 bg-slate-100">
                     {item.thumbnail ? (
                       <img
                         src={item.thumbnail}
@@ -155,21 +128,18 @@ export function DailyNews() {
                         onError={(e) => { e.currentTarget.style.display = 'none'; }}
                       />
                     ) : (
-                      <Newspaper className="w-5 h-5 text-red-400" />
+                      <Newspaper className="h-4 w-4 text-red-400" />
                     )}
                   </div>
                   
                   <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-bold text-slate-900 group-hover:text-red-700 transition-colors leading-snug line-clamp-2">
+                    <h3 className="line-clamp-2 text-xs font-semibold leading-snug text-slate-900 transition-colors group-hover:text-red-700">
                       {item.title}
                     </h3>
-                    <p className="text-xs text-slate-700 mt-1 line-clamp-2">
-                      {item.description}
-                    </p>
-                    <div className="flex items-center gap-1.5 mt-1 text-xs text-slate-600">
-                      <Calendar className="w-3 h-3" />
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
+                      <Calendar className="h-3 w-3" />
                       <span>{formatDate(item.pubDate)}</span>
-                      <ExternalLink className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity ml-auto text-slate-500" />
+                      <ExternalLink className="ml-auto h-3 w-3 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100" />
                     </div>
                   </div>
                 </div>

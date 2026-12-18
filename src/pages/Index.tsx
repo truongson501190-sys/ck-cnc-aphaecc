@@ -1,24 +1,49 @@
 // src/pages/Index.tsx
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DailyNews } from '@/components/DailyNews';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
-  Package,
+  Activity,
+  ArrowRightLeft,
+  BarChart2,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  Cpu,
+  Database,
+  DollarSign,
+  Drill,
+  Droplets,
+  FileWarning,
+  FileText,
+  FolderTree,
+  Gauge,
   Factory,
+  HardDrive,
+  Hourglass,
   LayoutDashboard,
   Layers,
+  ListChecks,
+  MapPin,
+  Microscope,
+  NotebookPen,
+  Package,
+  PackageOpen,
   Settings,
+  ShieldCheck,
   Menu,
   X,
   Search,
   Star,
-  Clock,
   ChevronUp,
   ChevronDown,
   Moon,
   Sun,
+  Users,
+  Wrench,
+  type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermission } from '@/hooks/usePermission';
@@ -132,6 +157,50 @@ const FEATURE_GROUPS = {
   },
 };
 
+const FEATURE_ICONS: Record<string, LucideIcon> = {
+  ke_hoach_san_xuat: ClipboardList,
+  nhat_ky_gia_cong: NotebookPen,
+  nhat_ky_qc: ClipboardCheck,
+  nhat_ky_bao_tri: Wrench,
+  theo_doi_tien_do: Activity,
+  nhap_kho: Package,
+  xuat_kho: PackageOpen,
+  chuyen_kho: ArrowRightLeft,
+  xuat_dau: Droplets,
+  kiem_ke_kho: ListChecks,
+  ton_kho: HardDrive,
+  gia_tri_ton_kho: DollarSign,
+  the_kho: ClipboardList,
+  lich_su_giao_dich: Clock,
+  dashboard_tong_hop: LayoutDashboard,
+  bao_cao_kho: Package,
+  bao_cao_gia_cong: Drill,
+  bao_cao_qc: Microscope,
+  bao_cao_bao_tri: Wrench,
+  hieu_suat_may: Gauge,
+  cho_duyet: Hourglass,
+  chung_loai: FolderTree,
+  kho: MapPin,
+  may_moc: Cpu,
+  du_an: ClipboardList,
+  quan_ly_nguoi_dung: Users,
+  phan_quyen: ShieldCheck,
+  audit_log: FileText,
+  backup_restore: Database,
+  cai_dat_he_thong: Settings,
+};
+
+const FEATURE_ICON_COLORS: Record<string, string> = {
+  orange: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-200',
+  green: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200',
+  indigo: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200',
+  yellow: 'bg-yellow-100 text-amber-900 dark:bg-yellow-900/40 dark:text-yellow-200',
+  gray: 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-gray-100',
+};
+
+const MIN_HOME_INFO_WIDTH = 240;
+const MAX_HOME_INFO_WIDTH = 440;
+
 const BookmarkButton = React.memo(({ feature, isBookmarked, onToggle }: any) => {
   return (
     <TooltipProvider>
@@ -167,64 +236,46 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
   const IconComponent = group.icon;
 
   return (
-    <Card className={`
-      app-glass-card border-0 shadow-md hover:shadow-xl transition-all duration-300 rounded-xl overflow-hidden
-      hover:scale-[1.01] hover:-translate-y-0.5
-    `}>
-      <div className={`
-        app-glass-card-header
-        py-3 sm:py-4 px-4 sm:px-6
-        border-b ${group.borderLight} dark:border-gray-700
-      `}>
-        <div className={`flex items-center gap-2 ${group.textLight} ${group.textDark} text-sm sm:text-base font-semibold`}>
-          <div className={`p-1.5 rounded-lg ${group.bgLight} dark:bg-gray-700/50`}>
-            <IconComponent size={18} className="sm:w-5 sm:h-5" />
+    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white/40 shadow-sm dark:border-slate-700 dark:bg-gray-800/40">
+      <div className={`border-b ${group.borderLight} dark:border-gray-700 px-4 py-2.5`}>
+        <div className={`flex items-center gap-2 ${group.textLight} ${group.textDark} text-base font-semibold`}>
+          <div className={`p-1 rounded-lg ${group.bgLight} dark:bg-gray-700/50`}>
+            <IconComponent size={18} />
           </div>
           <span className="truncate">{group.label}</span>
-          <span className={`
-            ml-auto text-[10px] sm:text-xs px-2 py-0.5 h-5 rounded-full
-            ${group.bgLight} dark:bg-gray-700 
-            ${group.textLight} ${group.textDark}
-            border-0
-          `}>
+          <span className={`ml-auto rounded-full px-2 py-0.5 text-xs ${group.bgLight} ${group.textLight} ${group.textDark}`}>
             {features.length}
           </span>
         </div>
       </div>
-      <div className="p-3 sm:p-4 bg-white dark:bg-gray-800">
-        <div className="grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
+      <div className="bg-transparent p-2">
+        <div className="flex flex-wrap items-start justify-start gap-x-2 gap-y-1.5">
           {features.map((feature: any) => {
             const isBookmarked = bookmarks.includes(feature.key);
+            const FeatureIcon = FEATURE_ICONS[feature.key] ?? IconComponent;
             return (
-              <div key={feature.key} className="relative group">
+              <div key={feature.key} className="relative w-[104px] min-w-0">
                 <Button
-                  className={`
-                    ${group.buttonBg} ${group.buttonHover}
-                    text-white text-xs sm:text-sm font-semibold
-                    h-auto min-h-[40px] sm:min-h-[44px]
-                    py-2 sm:py-2.5
-                    px-3 sm:px-4
-                    whitespace-normal text-left
-                    shadow-sm hover:shadow-lg
-                    w-full relative
-                    active:scale-[0.97]
-                    touch-manipulation
-                    pr-7
-                    rounded-lg
-                    transition-all duration-200
-                    hover:brightness-110
-                  `}
+                  variant="ghost"
+                  className="h-auto min-h-[88px] w-full flex-col gap-1 px-1 py-1 text-center whitespace-normal hover:bg-slate-100 dark:hover:bg-gray-700"
                   onClick={() => navigate(feature.route)}
                 >
-                  <span className="block truncate leading-tight">
+                  <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FEATURE_ICON_COLORS[group.color] ?? 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-gray-100'}`}>
+                    <FeatureIcon size={22} strokeWidth={1.75} />
+                  </span>
+                  <span className="line-clamp-2 text-[15px] font-medium leading-tight text-slate-700 dark:text-gray-200">
                     {feature.label}
                   </span>
                 </Button>
-                <BookmarkButton
-                  feature={feature}
-                  isBookmarked={isBookmarked}
-                  onToggle={toggleBookmark}
-                />
+                <div className="pointer-events-none absolute left-1/2 top-1 h-11 w-11 -translate-x-1/2">
+                  <div className="pointer-events-auto relative h-full w-full">
+                    <BookmarkButton
+                      feature={feature}
+                      isBookmarked={isBookmarked}
+                      onToggle={toggleBookmark}
+                    />
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -323,6 +374,8 @@ export default function Index() {
   const { toast } = useToast();
 
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [homeInfoWidth, setHomeInfoWidth] = useState(280);
+  const homeColumnResizeStart = useRef<{ pointerX: number; width: number } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -375,6 +428,32 @@ export default function Index() {
       return next;
     });
   }, [toast]);
+
+  const handleHomeColumnResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    homeColumnResizeStart.current = { pointerX: event.clientX, width: homeInfoWidth };
+  };
+
+  const handleHomeColumnResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!homeColumnResizeStart.current) return;
+    const width = homeColumnResizeStart.current.width - (event.clientX - homeColumnResizeStart.current.pointerX);
+    setHomeInfoWidth(Math.min(MAX_HOME_INFO_WIDTH, Math.max(MIN_HOME_INFO_WIDTH, width)));
+  };
+
+  const handleHomeColumnResizeEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    homeColumnResizeStart.current = null;
+  };
+
+  const handleHomeColumnResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const adjustment = event.key === 'ArrowLeft' ? 16 : -16;
+    setHomeInfoWidth((width) => Math.min(MAX_HOME_INFO_WIDTH, Math.max(MIN_HOME_INFO_WIDTH, width + adjustment)));
+  };
 
   useEffect(() => {
     localStorage.setItem('erp_bookmarks', JSON.stringify(bookmarks));
@@ -436,13 +515,23 @@ export default function Index() {
   }, [filteredGroups, searchTerm]);
 
   const formattedDate = currentTime.toLocaleDateString('vi-VN', {
-    weekday: 'long',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
   });
 
-  const formattedTime = currentTime.toLocaleTimeString('vi-VN');
+  const formattedTime = currentTime.toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const dayPeriodLabel = currentTime.getHours() < 12
+    ? 'SÁNG'
+    : currentTime.getHours() < 18
+      ? 'CHIỀU'
+      : 'TỐI';
+  const weekdayLabel = currentTime.getDay() === 0
+    ? 'CHỦ NHẬT'
+    : `THỨ ${currentTime.getDay() + 1}`;
 
   const getGreeting = useCallback(() => {
     const hour = currentTime.getHours();
@@ -470,16 +559,16 @@ export default function Index() {
   }
 
   return (
-    <div className="min-h-screen bg-transparent transition-colors duration-300">
-      <div className="px-3 sm:px-4 md:px-6 py-2 sm:py-3 md:py-4 max-w-7xl mx-auto">
+    <div className="h-full min-h-0 overflow-hidden bg-transparent transition-colors duration-300">
+      <div className="flex h-full min-h-0 w-full flex-col px-1 pt-1 pb-1">
 
         {/* ===== HEADER ===== */}
-        <header className="app-glass-panel flex items-center justify-between gap-2 mb-3 sm:mb-4 md:mb-6 p-3 sm:p-4 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
-          <div className="flex items-center gap-2 sm:gap-3">
+        <header className="mb-2 flex h-12 shrink-0 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white/40 px-4 text-slate-800 shadow-sm backdrop-blur-sm whitespace-nowrap dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-100">
+          <div className="flex min-w-0 items-center gap-2">
             <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
               <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" className="lg:hidden h-9 w-9 hover:bg-blue-50 dark:hover:bg-blue-900/30">
-                  <Menu size={20} className="text-blue-600 dark:text-blue-400" />
+                <Button variant="ghost" size="icon" className="lg:hidden h-8 w-8 shrink-0 text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
+                  <Menu size={20} />
                 </Button>
               </SheetTrigger>
               <SheetContent side="left" className="w-[280px] sm:w-[350px] overflow-y-auto">
@@ -488,7 +577,7 @@ export default function Index() {
                     <div className="w-6 h-6 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-lg flex items-center justify-center text-white text-xs font-bold">
                       E
                     </div>
-                    <span>ERP/WMS Xưởng CK-CNC</span>
+                    <span>CK-CNC Management</span>
                   </SheetTitle>
                 </SheetHeader>
                 <div className="py-4">
@@ -527,72 +616,68 @@ export default function Index() {
               </SheetContent>
             </Sheet>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 rounded-xl flex items-center justify-center text-white font-bold text-sm sm:text-base shadow-lg shadow-blue-500/25 hover:scale-105 transition-transform duration-200">
-                <span className="hidden xs:inline">ERP</span>
-                <span className="xs:hidden">E</span>
-              </div>
-              <div>
-                <h1 className="text-lg sm:text-xl md:text-2xl lg:text-3xl font-bold bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
-                  ERP/WMS Xưởng CK-CNC
-                </h1>
-                <p className="text-xs text-gray-500 dark:text-gray-400 hidden sm:block">
-                  Quản lý sản xuất & kho
-                </p>
-              </div>
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
+              E
             </div>
+            <h1 className="shrink-0 text-lg font-bold text-slate-900 dark:text-white" title="Hệ thống quản lý sản xuất & kho">
+              CK-CNC Management
+            </h1>
+            <span className="shrink-0 text-slate-300 dark:text-slate-600">·</span>
+            <span className="truncate text-base text-slate-600 dark:text-slate-300">
+              {greeting.text}, {userDisplayName}!
+            </span>
           </div>
 
-          <div className="hidden md:flex flex-1 max-w-md mx-4">
-            <div className="relative w-full group">
-              <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 group-focus-within:text-blue-500 transition-colors">
-                <Search size={18} />
+          <div className="hidden md:flex shrink-0 items-center gap-2">
+            <div className="relative h-8 w-48">
+              <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400">
+                <Search size={14} />
               </div>
               <Input
                 placeholder="🔍 Tìm kiếm ứng dụng..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-10 h-10 bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                className="h-8 w-48 rounded-lg border-slate-200 bg-slate-50 pl-8 pr-8 text-xs text-slate-800 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               />
               {searchTerm && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 p-0 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full p-0 text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
                   onClick={() => setSearchTerm('')}
                 >
-                  <X size={16} className="text-gray-400" />
+                  <X size={16} />
                 </Button>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden h-9 w-9 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-full"
+              className="md:hidden h-8 w-8 rounded-full text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               onClick={() => setIsSearchOpen(true)}
             >
-              <Search size={18} className="text-blue-600 dark:text-blue-400" />
+              <Search size={18} />
             </Button>
 
             <Button
               variant="ghost"
               size="icon"
-              className="h-9 w-9 hover:bg-yellow-50 dark:hover:bg-gray-700 rounded-full relative transition-all duration-200"
+              className="h-8 w-8 shrink-0 rounded-full text-slate-600 transition-all duration-200 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
               onClick={toggleTheme}
               aria-label={isDarkMode ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
             >
               {isDarkMode ? (
                 <Sun 
                   size={20} 
-                  className="text-yellow-500 transition-all duration-500 hover:scale-110 hover:rotate-90" 
+                  className="text-amber-500 transition-all duration-500 hover:scale-110 hover:rotate-90"
                 />
               ) : (
                 <Moon 
                   size={20} 
-                  className="text-indigo-500 transition-all duration-500 hover:scale-110 hover:-rotate-90" 
+                  className="text-slate-600 transition-all duration-500 hover:scale-110 hover:-rotate-90 dark:text-slate-200"
                 />
               )}
             </Button>
@@ -601,39 +686,20 @@ export default function Index() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="relative h-9 w-9 hover:bg-yellow-50 dark:hover:bg-yellow-900/30 rounded-full"
+                className="relative h-8 w-8 rounded-full text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                 onClick={() => {
                   const el = document.getElementById('bookmarks-section');
                   if (el) el.scrollIntoView({ behavior: 'smooth' });
                 }}
               >
-                <Star size={18} className="text-yellow-500 fill-yellow-500/20" />
-                <span className="absolute -top-0.5 -right-0.5 bg-gradient-to-r from-yellow-400 to-yellow-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center shadow-lg">
+                <Star size={18} className="fill-yellow-500/20 text-yellow-500" />
+                <span className="absolute -top-0.5 -right-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-yellow-500 text-[10px] font-bold text-white shadow-lg">
                   {bookmarkedFeatures.length}
                 </span>
               </Button>
             )}
           </div>
         </header>
-
-        {/* ===== WELCOME BANNER ===== */}
-        <div className="mb-4 md:mb-6 p-4 sm:p-6 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 rounded-2xl shadow-lg shadow-blue-500/25 text-white">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-                <span>{greeting.icon}</span>
-                {greeting.text}, {userDisplayName.split(' ').pop() || userDisplayName}! 👋
-              </h2>
-              <p className="text-blue-100 text-sm mt-1 hidden sm:block">
-                Hôm nay là {formattedDate}. Chúc bạn một ngày làm việc hiệu quả! 🚀
-              </p>
-            </div>
-            <div className="flex items-center gap-3 bg-white/20 backdrop-blur-sm px-4 py-2 rounded-xl">
-              <Clock size={20} className="text-blue-200" />
-              <span className="font-mono font-bold text-lg">{formattedTime}</span>
-            </div>
-          </div>
-        </div>
 
         {/* ===== SEARCH MODAL ===== */}
         <SearchModal
@@ -645,108 +711,136 @@ export default function Index() {
           features={allFeatures}
         />
 
-        {/* ===== BOOKMARKS SECTION ===== */}
-        {bookmarkedFeatures.length > 0 && (
-          <div id="bookmarks-section" className="app-glass-panel mb-3 sm:mb-4 p-3 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
-            <div className="flex items-center justify-between">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-yellow-600 dark:hover:text-yellow-400 hover:bg-yellow-50 dark:hover:bg-yellow-900/30 rounded-lg px-3"
-                onClick={() => setShowBookmarks(!showBookmarks)}
-              >
-                <Star size={16} className="text-yellow-500 mr-2 fill-yellow-500/20" />
-                <span>Bookmarks ({bookmarkedFeatures.length})</span>
-                {showBookmarks ? <ChevronUp size={16} className="ml-2" /> : <ChevronDown size={16} className="ml-2" />}
-              </Button>
-            </div>
-            {showBookmarks && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-2 mt-2 scrollbar-thin">
-                {bookmarkedFeatures.map((f: any) => (
-                  <Button
-                    key={f.key}
-                    variant="outline"
-                    size="sm"
-                    className="text-xs h-8 px-3 whitespace-nowrap flex-shrink-0 border-gray-200 dark:border-gray-600 hover:border-yellow-400 hover:bg-yellow-50 dark:hover:bg-yellow-900/30 rounded-lg transition-all duration-200"
-                    onClick={() => navigate(f.route)}
-                  >
-                    <Star size={12} className="text-yellow-500 mr-1.5 fill-yellow-500/20" />
-                    {f.label}
-                  </Button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* ===== MAIN CONTENT ===== */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 md:gap-6">
-          <div className="lg:col-span-8 space-y-3 sm:space-y-4 md:space-y-5">
-            {hasNoResults ? (
-              <div className="text-center py-8 sm:py-12">
-                <div className="text-4xl sm:text-5xl mb-3">🔍</div>
-                <h3 className="text-base sm:text-lg font-semibold text-gray-600 dark:text-gray-400">
-                  Không tìm thấy ứng dụng
-                </h3>
-                <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">
-                  Không có ứng dụng nào phù hợp với từ khóa "{searchTerm}"
-                </p>
-                <Button
-                  variant="outline"
-                  className="mt-3 text-sm"
-                  onClick={() => setSearchTerm('')}
-                >
-                  Xóa tìm kiếm
-                </Button>
+        <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+            {bookmarkedFeatures.length > 0 && (
+              <div id="bookmarks-section" className="shrink-0 rounded-xl border border-slate-200 bg-white/40 p-2 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
+                <div className="flex items-center justify-between">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 px-2 text-xs font-medium text-slate-700 hover:bg-yellow-50 hover:text-yellow-600 dark:text-gray-300 dark:hover:bg-yellow-900/30 dark:hover:text-yellow-400"
+                    onClick={() => setShowBookmarks(!showBookmarks)}
+                  >
+                    <Star size={14} className="mr-1.5 fill-yellow-500/20 text-yellow-500" />
+                    <span>Bookmarks ({bookmarkedFeatures.length})</span>
+                    {showBookmarks ? <ChevronUp size={14} className="ml-1" /> : <ChevronDown size={14} className="ml-1" />}
+                  </Button>
+                </div>
+                {showBookmarks && (
+                  <div className="mt-1 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
+                    {bookmarkedFeatures.map((f: any) => (
+                      <Button
+                        key={f.key}
+                        variant="outline"
+                        size="sm"
+                        className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+                        onClick={() => navigate(f.route)}
+                      >
+                        <Star size={11} className="mr-1 fill-yellow-500/20 text-yellow-500" />
+                        {f.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </div>
-            ) : (
-              filteredGroups.map(([key, group]: [string, any]) => {
-                const visibleFeatures = filterFeatures(
-                  group.features.filter((f: any) => hasPermission(f.key))
-                );
-                if (visibleFeatures.length === 0) return null;
-
-                return (
-                  <ModuleCard
-                    key={key}
-                    group={group}
-                    features={visibleFeatures}
-                    navigate={navigate}
-                    toggleBookmark={toggleBookmark}
-                    bookmarks={bookmarks}
-                  />
-                );
-              })
             )}
+
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+              {hasNoResults ? (
+                <div className="text-center py-8 sm:py-12">
+                  <div className="text-4xl sm:text-5xl mb-3">🔍</div>
+                  <h3 className="text-base sm:text-lg font-semibold text-gray-600 dark:text-gray-400">
+                    Không tìm thấy ứng dụng
+                  </h3>
+                  <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">
+                    Không có ứng dụng nào phù hợp với từ khóa "{searchTerm}"
+                  </p>
+                  <Button variant="outline" className="mt-3 text-sm" onClick={() => setSearchTerm('')}>
+                    Xóa tìm kiếm
+                  </Button>
+                </div>
+              ) : (
+                filteredGroups.map(([key, group]: [string, any]) => {
+                  const visibleFeatures = filterFeatures(
+                    group.features.filter((f: any) => hasPermission(f.key))
+                  );
+                  if (visibleFeatures.length === 0) return null;
+
+                  return (
+                    <ModuleCard
+                      key={key}
+                      group={group}
+                      features={visibleFeatures}
+                      navigate={navigate}
+                      toggleBookmark={toggleBookmark}
+                      bookmarks={bookmarks}
+                    />
+                  );
+                })
+              )}
+            </div>
           </div>
 
-          <div className="hidden lg:block lg:col-span-4">
-            <div className="sticky top-4 md:top-6 space-y-4">
+          <div
+            role="separator"
+            aria-label="Kéo để đổi độ rộng cột thông tin"
+            aria-orientation="vertical"
+            aria-valuemin={MIN_HOME_INFO_WIDTH}
+            aria-valuemax={MAX_HOME_INFO_WIDTH}
+            aria-valuenow={homeInfoWidth}
+            tabIndex={0}
+            onPointerDown={handleHomeColumnResizeStart}
+            onPointerMove={handleHomeColumnResize}
+            onPointerUp={handleHomeColumnResizeEnd}
+            onPointerCancel={handleHomeColumnResizeEnd}
+            onKeyDown={handleHomeColumnResizeKeyDown}
+            className="group hidden w-2 shrink-0 touch-none cursor-col-resize items-center justify-center lg:flex"
+          >
+            <span className="h-full w-px bg-transparent transition-colors group-hover:bg-blue-400 group-focus:bg-blue-500" />
+          </div>
+
+          <div
+            style={{ width: homeInfoWidth }}
+            className="hidden min-h-0 shrink-0 flex-col gap-2 lg:flex"
+          >
+            <Card className="shrink-0 border-slate-200 bg-white/40 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
+              <CardContent className="px-3 py-2 text-center">
+                <time className="block text-4xl font-light tracking-tight text-slate-800 dark:text-slate-100">
+                  {formattedTime}
+                </time>
+                <div className="text-sm font-medium uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                  {dayPeriodLabel} {weekdayLabel}, {formattedDate}
+                </div>
+              </CardContent>
+            </Card>
+
+            <div className="min-h-0 flex-1">
               <DailyNews />
-              <Card className="shadow-sm">
-                <CardContent className="p-4">
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-500">Tổng ứng dụng</span>
-                      <span className="font-semibold">
-                        {allFeatures.filter((f: any) => hasPermission(f.key)).length}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-500">Đã bookmark</span>
-                      <span className="font-semibold text-yellow-500">{bookmarkedFeatures.length}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="text-gray-500">Đang online</span>
-                      <span className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-                        <span className="font-semibold">1</span>
-                      </span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
             </div>
+
+            <Card className="shrink-0 border-slate-200 bg-white/40 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
+              <CardContent className="space-y-1 p-3 text-xs">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600 dark:text-slate-300">Tổng ứng dụng</span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {allFeatures.filter((f: any) => hasPermission(f.key)).length}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600 dark:text-slate-300">Đã bookmark</span>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{bookmarkedFeatures.length}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-600 dark:text-slate-300">Đang online</span>
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
+                    1
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </div>
 
@@ -783,23 +877,21 @@ export default function Index() {
           </TooltipProvider>
         </div>
 
-        {/* ===== FOOTER ===== */}
-        <footer className="app-page-header mt-6 sm:mt-8 md:mt-10">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-200">
-            <div className="flex flex-wrap items-center gap-1">
-              <span>© {new Date().getFullYear()}</span>
-              <span>ERP/WMS Xưởng CK-CNC</span>
-              <span>- Hệ thống quản lý sản xuất và kho </span>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="font-medium">{greeting.icon} {greeting.text}</span>
-              <span className="flex items-center gap-1">
-                <Clock size={12} />
-                {formattedTime}
-              </span>
-            </div>
+        <footer className="mt-1 flex min-h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white/85 px-3 py-1.5 text-xs text-slate-900 shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/85 dark:text-slate-100">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 font-medium tabular-nums text-slate-700 dark:text-slate-300">
+              © {new Date().getFullYear()}
+            </span>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600" />
+            <span className="truncate font-semibold tracking-wide text-slate-900 dark:text-white">
+              CK-CNC Management
+            </span>
           </div>
+          <span className="hidden shrink-0 text-right text-slate-700 dark:text-slate-300 sm:inline">
+            Hệ thống quản lý sản xuất và kho
+          </span>
         </footer>
+
       </div>
     </div>
   );

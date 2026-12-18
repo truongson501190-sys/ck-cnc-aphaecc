@@ -1,5 +1,5 @@
 // src/components/Sidebar.tsx
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { 
   ChevronDown, 
@@ -36,7 +36,14 @@ import { Button } from '@/components/ui/button';
 interface SidebarProps {
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
+  width?: number;
+  onWidthChange?: (width: number) => void;
+  onResizeStateChange?: (isResizing: boolean) => void;
 }
+
+export const MIN_SIDEBAR_WIDTH = 240;
+export const MAX_SIDEBAR_WIDTH = 480;
+export const DEFAULT_SIDEBAR_WIDTH = 288;
 
 // ============================================================
 // CẤU HÌNH MODULES VỚI MÀU SẮC
@@ -275,9 +282,8 @@ const SidebarHeader: React.FC<SidebarHeaderProps> = ({
           </div>
           <div>
             <h1 className="text-base font-bold bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-clip-text text-transparent">
-              Xưởng CK-CNC
+              CK-CNC Management
             </h1>
-            <p className="text-[10px] text-gray-500 dark:text-gray-400">Quản lý sản xuất & kho </p>
           </div>
         </div>
         
@@ -1014,21 +1020,83 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
 // ============================================================
 interface SidebarDesktopProps extends SidebarContentProps {
   isOpen: boolean;
+  width: number;
+  onWidthChange?: (width: number) => void;
+  onResizeStateChange?: (isResizing: boolean) => void;
 }
 
-const SidebarDesktop: React.FC<SidebarDesktopProps> = ({ isOpen, ...props }) => (
-  <nav 
-    className={cn(
-      "app-glass-panel hidden md:flex h-full w-64 flex-col select-none",
-      "border-r border-gray-200 dark:border-gray-800 shadow-lg",
-      "transition-transform duration-300 ease-in-out fixed top-0 left-0 z-40",
-      isOpen ? 'translate-x-0' : '-translate-x-full'
-    )}
-    aria-label="Sidebar navigation"
-  >
-    <SidebarContent {...props} />
-  </nav>
-);
+const SidebarDesktop: React.FC<SidebarDesktopProps> = ({
+  isOpen,
+  width,
+  onWidthChange,
+  onResizeStateChange,
+  ...props
+}) => {
+  const resizeStart = useRef<{ pointerX: number; width: number } | null>(null);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!onWidthChange) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    resizeStart.current = { pointerX: event.clientX, width };
+    onResizeStateChange?.(true);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeStart.current || !onWidthChange) return;
+    const nextWidth = resizeStart.current.width + event.clientX - resizeStart.current.pointerX;
+    onWidthChange(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, nextWidth)));
+  };
+
+  const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    resizeStart.current = null;
+    onResizeStateChange?.(false);
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onWidthChange || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    event.preventDefault();
+    const adjustment = event.key === 'ArrowRight' ? 16 : -16;
+    onWidthChange(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width + adjustment)));
+  };
+
+  return (
+    <nav
+      style={{ width }}
+      className={cn(
+        "fixed top-0 left-0 z-40 hidden h-full select-none flex-col bg-white/80 backdrop-blur-sm dark:bg-gray-900/80 md:flex",
+        "border-r border-gray-200 shadow-lg dark:border-gray-800",
+        "transition-transform duration-300 ease-in-out",
+        isOpen ? 'translate-x-0' : '-translate-x-full'
+      )}
+      aria-label="Sidebar navigation"
+    >
+      <SidebarContent {...props} />
+      {onWidthChange && (
+        <div
+          role="separator"
+          aria-label="Kéo để đổi độ rộng Sidebar"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_SIDEBAR_WIDTH}
+          aria-valuemax={MAX_SIDEBAR_WIDTH}
+          aria-valuenow={width}
+          tabIndex={0}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+          onKeyDown={handleKeyDown}
+          className="group absolute inset-y-0 -right-1 z-50 hidden w-2 touch-none cursor-col-resize md:block"
+        >
+          <span className="absolute inset-y-0 left-1/2 w-px bg-transparent transition-colors group-hover:bg-blue-400 group-focus:bg-blue-500" />
+        </div>
+      )}
+    </nav>
+  );
+};
 
 // ============================================================
 // COMPONENT CON: SidebarMobile
@@ -1049,7 +1117,7 @@ const SidebarMobile: React.FC<SidebarMobileProps> = ({ isOpen, setIsOpen, ...pro
         aria-label="Đóng sidebar"
       />
       <dialog 
-        className="app-glass-panel fixed top-0 left-0 z-50 h-full w-[85vw] max-w-sm border-r border-gray-200 dark:border-gray-800 shadow-2xl md:hidden animate-in slide-in-from-left duration-300 m-0 p-0"
+        className="fixed top-0 left-0 z-50 m-0 h-full w-[85vw] max-w-sm animate-in slide-in-from-left border-r border-gray-200 bg-white/80 p-0 shadow-2xl backdrop-blur-sm duration-300 dark:border-gray-800 dark:bg-gray-900/80 md:hidden"
         open
         aria-label="Mobile sidebar"
       >
@@ -1074,9 +1142,10 @@ const SidebarMobile: React.FC<SidebarMobileProps> = ({ isOpen, setIsOpen, ...pro
 interface SidebarToggleProps {
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
+  width: number;
 }
 
-const SidebarToggle: React.FC<SidebarToggleProps> = ({ isOpen, setIsOpen }) => (
+const SidebarToggle: React.FC<SidebarToggleProps> = ({ isOpen, setIsOpen, width }) => (
   <>
     <Button
       onClick={() => setIsOpen(true)}
@@ -1092,9 +1161,9 @@ const SidebarToggle: React.FC<SidebarToggleProps> = ({ isOpen, setIsOpen }) => (
       className={cn(
         "hidden md:flex fixed top-4 z-50 p-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-sm",
         "text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-gray-50 dark:hover:bg-gray-700",
-        "transition-all duration-300 ease-in-out",
-        isOpen ? 'left-[238px]' : 'left-4'
+        "transition-all duration-300 ease-in-out"
       )}
+      style={isOpen ? { left: `${width - 18}px` } : { left: '1rem' }}
       aria-label={isOpen ? 'Đóng sidebar' : 'Mở sidebar'}
     >
       {isOpen ? <ChevronLeft className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -1105,14 +1174,23 @@ const SidebarToggle: React.FC<SidebarToggleProps> = ({ isOpen, setIsOpen }) => (
 // ============================================================
 // MAIN SIDEBAR COMPONENT
 // ============================================================
-export function Sidebar({ isOpen, setIsOpen }: Readonly<SidebarProps>) {
+export function Sidebar({
+  isOpen,
+  setIsOpen,
+  width = DEFAULT_SIDEBAR_WIDTH,
+  onWidthChange,
+  onResizeStateChange,
+}: Readonly<SidebarProps>) {
   const state = useSidebarState();
 
   return (
     <>
-      <SidebarToggle isOpen={isOpen} setIsOpen={setIsOpen} />
+      <SidebarToggle isOpen={isOpen} setIsOpen={setIsOpen} width={width} />
       <SidebarDesktop 
         isOpen={isOpen}
+        width={width}
+        onWidthChange={onWidthChange}
+        onResizeStateChange={onResizeStateChange}
         user={state.user}
         navigationItems={state.navigationItems}
         openGroup={state.openGroup}

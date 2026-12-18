@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Sidebar } from '@/components/Sidebar';
+import {
+  DEFAULT_SIDEBAR_WIDTH,
+  MAX_SIDEBAR_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+  Sidebar,
+} from '@/components/Sidebar';
 import { MobileSidebar } from '@/components/MobileSidebar';
 import { useAuth } from '@/contexts/AuthContext';
 import { WarehouseTransaction } from '@/types/inventory';
@@ -23,7 +28,12 @@ export function TonKho() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [warehouseTransactions, setWarehouseTransactions] = useState<WarehouseTransaction[]>([]);
+
+  const handleSidebarWidthChange = (width: number) => {
+    setSidebarWidth(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width)));
+  };
 
   useEffect(() => {
     try {
@@ -148,8 +158,13 @@ export function TonKho() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-50 flex">
-      <div className="hidden md:block">
-        <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
+      <div className="hidden flex-shrink-0 md:block" style={{ width: isSidebarOpen ? sidebarWidth : 0 }}>
+        <Sidebar
+          isOpen={isSidebarOpen}
+          setIsOpen={setIsSidebarOpen}
+          width={sidebarWidth}
+          onWidthChange={handleSidebarWidthChange}
+        />
       </div>
       <div className="md:hidden">
         <MobileSidebar />
