@@ -30,6 +30,29 @@ interface EmployeeLoginResponse {
   };
 }
 
+interface OnlineUserPresence {
+  msnv: string;
+  fullName: string;
+}
+
+interface OnlineUserPresenceRow {
+  msnv: string;
+  full_name: string;
+}
+
+type OnlinePresenceStatus = 'connecting' | 'connected' | 'unavailable' | 'error';
+
+function isOnlineUserPresence(value: unknown): value is OnlineUserPresenceRow {
+  if (!value || typeof value !== 'object') return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.msnv === 'string' && typeof row.full_name === 'string';
+}
+
+function mapOnlineUserPresence(value: unknown): OnlineUserPresence | null {
+  if (!isOnlineUserPresence(value)) return null;
+  return { msnv: value.msnv, fullName: value.full_name };
+}
+
 function clearStoredSession(): void {
   localStorage.removeItem('sessionUser');
   sessionStorage.removeItem('sessionUser');
@@ -65,6 +88,8 @@ function mapEmployeeToUser(emp: AuthEmployee, permissions: UserPermissions): Use
 // ================= CONTEXT =================
 interface AuthContextType {
   user: User | null;
+  onlineUsers: OnlineUserPresence[];
+  onlinePresenceStatus: OnlinePresenceStatus;
   accessToken: string | null;
   isAuthenticated: boolean;
   isAdmin: boolean;
@@ -87,6 +112,9 @@ interface AuthProviderProps {
 
 export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
+  const [onlineUsers, setOnlineUsers] = useState<OnlineUserPresence[]>([]);
+  const [onlinePresenceStatus, setOnlinePresenceStatus] =
+    useState<OnlinePresenceStatus>('unavailable');
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -153,6 +181,94 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     };
     init();
   }, [loadPermissions]);
+
+  useEffect(() => {
+    if (!supabase || !user?.msnv) {
+      setOnlineUsers([]);
+      setOnlinePresenceStatus('unavailable');
+      return;
+    }
+
+    let disposed = false;
+    let refreshing = false;
+    let authUserId: string | null = null;
+    setOnlineUsers([]);
+    setOnlinePresenceStatus('connecting');
+
+    const refreshOnlineUsers = async () => {
+      if (disposed || refreshing) return;
+      refreshing = true;
+      try {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!sessionData.session?.user.id) {
+          throw new Error('Không tìm thấy phiên Supabase đang đăng nhập.');
+        }
+        authUserId = sessionData.session.user.id;
+
+        const { error: heartbeatError } = await supabase.rpc(
+          'touch_app_online_presence',
+          {
+            p_msnv: user.msnv,
+            p_full_name: user.fullName || user.ho_ten,
+          }
+        );
+        if (heartbeatError) throw heartbeatError;
+
+        const { data, error: listError } = await supabase.rpc('list_app_online_presence');
+        if (listError) throw listError;
+
+        const usersByMsnv = new Map<string, OnlineUserPresence>();
+        if (Array.isArray(data)) {
+          data.forEach((row: unknown) => {
+            const onlineUser = mapOnlineUserPresence(row);
+            if (onlineUser) usersByMsnv.set(onlineUser.msnv, onlineUser);
+          });
+        }
+
+        if (!disposed) {
+          setOnlineUsers(
+            Array.from(usersByMsnv.values()).sort((a, b) =>
+              a.fullName.localeCompare(b.fullName, 'vi')
+            )
+          );
+          setOnlinePresenceStatus('connected');
+        }
+      } catch (error) {
+        console.error('Không thể cập nhật danh sách người online:', error);
+        if (!disposed) {
+          setOnlineUsers([]);
+          setOnlinePresenceStatus('error');
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    void refreshOnlineUsers();
+    const heartbeatInterval = setInterval(() => {
+      void refreshOnlineUsers();
+    }, 30_000);
+
+    return () => {
+      disposed = true;
+      clearInterval(heartbeatInterval);
+      if (authUserId) {
+        void supabase
+          .from('app_online_presence')
+          .delete()
+          .eq('auth_user_id', authUserId)
+          .then((result: { error: unknown }) => {
+            if (result.error) {
+              console.error('Không thể xóa trạng thái online:', result.error);
+            }
+          })
+          .catch((error: unknown) => {
+            console.error('Không thể xóa trạng thái online:', error);
+          });
+      }
+    };
+  }, [user?.msnv, user?.fullName, user?.ho_ten]);
 
   // ===== LOGIN =====
   const login = useCallback(
@@ -276,6 +392,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const value: AuthContextType = {
     user,
+    onlineUsers,
+    onlinePresenceStatus,
     accessToken,
     isAuthenticated: !!user,
     isAdmin: isSuperAdmin(user),

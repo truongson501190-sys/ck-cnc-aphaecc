@@ -368,7 +368,7 @@ const SearchModal = React.memo(({
 SearchModal.displayName = 'SearchModal';
 
 export default function Index() {
-  const { user, getUserDisplayName } = useAuth();
+  const { user, onlineUsers, onlinePresenceStatus, getUserDisplayName } = useAuth();
   const { canView } = usePermission();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -835,9 +835,43 @@ export default function Index() {
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-slate-700 dark:text-slate-200">Đang online</span>
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
-                    1
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        onlinePresenceStatus === 'connected'
+                          ? 'animate-pulse bg-green-500'
+                          : 'bg-slate-400'
+                      }`}
+                    />
+                    {onlinePresenceStatus === 'connected' ? onlineUsers.length : '—'}
                   </span>
+                </div>
+                <div className="max-h-12 overflow-y-auto pt-1">
+                  {onlinePresenceStatus === 'connected' ? (
+                    onlineUsers.length > 0 ? (
+                      <div className="flex flex-wrap gap-1">
+                        {onlineUsers.map((onlineUser) => (
+                          <span
+                            key={onlineUser.msnv}
+                            className="rounded-full bg-green-50 px-1.5 py-0.5 text-[10px] font-medium text-green-800 dark:bg-green-900/40 dark:text-green-200"
+                          >
+                            {onlineUser.fullName}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Chưa có ai online
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {onlinePresenceStatus === 'connecting'
+                        ? 'Đang kết nối...'
+                        : onlinePresenceStatus === 'error'
+                        ? 'Không lấy được trạng thái online'
+                        : 'Trạng thái online không khả dụng'}
+                    </span>
+                  )}
                 </div>
               </CardContent>
             </Card>
