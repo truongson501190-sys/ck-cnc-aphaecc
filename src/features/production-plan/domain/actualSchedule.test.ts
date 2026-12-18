@@ -68,8 +68,7 @@ const autoProgressCallbacks = {
   getInitialStart: () => '2026-12-17',
   getWorkingDays: (job: ExtendedPlanEntry) => job.days,
   findFirstAvailableOnOrAfter: (date: string) => date,
-  findFirstAvailableAfter: (date: string) =>
-    format(addDays(parseISO(date), 1), 'yyyy-MM-dd'),
+  findFirstAvailableAfter: (date: string) => date,
   startFromFinish: (finish: string, _job: ExtendedPlanEntry, days: number) =>
     format(addDays(parseISO(finish), -(Math.max(1, days) - 1)), 'yyyy-MM-dd'),
   finishFromStart: (start: string, job: ExtendedPlanEntry) =>
@@ -484,7 +483,7 @@ test('undated jobs after an anchor are filled and chained without breaking the A
 test('zero-day and one-day durations cascade without reversing dates', () => {
   const jobs = [
     makeJob('AL-anchor', '2026-12-09', '2026-12-09'),
-    makeJob('AL-zero', '2026-12-10', '', 0),
+    { ...makeJob('AL-zero', '2026-12-10', '', 0), totalHours: 0 },
     makeJob('AL-one', '2026-12-11', '2026-12-11', 1),
   ];
 
@@ -495,8 +494,36 @@ test('zero-day and one-day durations cascade without reversing dates', () => {
     actualFinish: '2026-12-09',
   });
   assert.deepEqual(dates.get('AL-one'), {
-    actualStart: '2026-12-09',
-    actualFinish: '2026-12-09',
+    actualStart: '2026-12-10',
+    actualFinish: '2026-12-10',
+  });
+});
+
+test('one-day machine jobs do not overlap at the same finish date', () => {
+  const jobs = [
+    makeJob('AL-previous', '2026-12-19', '2026-12-19'),
+    makeJob('AL-new', '2026-12-19', '2026-12-19'),
+  ];
+
+  const dates = cascadeActualScheduleDates(jobs, callbacks);
+
+  assert.deepEqual(dates.get('AL-new'), {
+    actualStart: '2026-12-20',
+    actualFinish: '2026-12-20',
+  });
+});
+
+test('one-day job may start at the finish boundary of a multi-day job', () => {
+  const jobs = [
+    makeJob('AL-previous', '2026-12-18', '2026-12-19', 2),
+    makeJob('AL-next', '2026-12-19', '2026-12-19'),
+  ];
+
+  const dates = cascadeActualScheduleDates(jobs, callbacks);
+
+  assert.deepEqual(dates.get('AL-next'), {
+    actualStart: '2026-12-19',
+    actualFinish: '2026-12-19',
   });
 });
 

@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, isValid, parseISO } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, isValid, parseISO } from 'date-fns';
 import type { ExtendedPlanEntry } from './types';
 
 export function normalizeMachineKey(machine: string): string {
@@ -218,11 +218,17 @@ export function cascadeAutoProgressActualDates(
         ? override.actualFinish
         : callbacks.finishFromStart(actualStart, job);
       if (
+        !override?.actualStart &&
+        !override?.actualFinish &&
         previousActualStart === previousActualFinish &&
         actualStart === previousActualFinish &&
         actualFinish === actualStart
       ) {
-        actualStart = callbacks.findFirstAvailableAfter(previousActualFinish, job);
+        const nextAvailableDate = format(
+          addDays(parseISO(previousActualFinish), 1),
+          'yyyy-MM-dd'
+        );
+        actualStart = callbacks.findFirstAvailableAfter(nextAvailableDate, job);
         actualFinish = callbacks.finishFromStart(actualStart, job);
       }
       if (!validDate(actualFinish) || actualFinish < actualStart) return;
@@ -272,6 +278,7 @@ export function cascadeActualScheduleDates(
   };
 
   const dates = new Map<string, ActualScheduleDate>();
+  let previousActualStart = '';
   let previousActualFinish = '';
   for (let index = 0; index < jobs.length; index += 1) {
     const job = jobs[index];
@@ -290,6 +297,7 @@ export function cascadeActualScheduleDates(
           actualStart: job.actualStart,
           actualFinish: job.actualFinish,
         });
+        previousActualStart = job.actualStart;
         previousActualFinish = job.actualFinish;
       }
       continue;
@@ -323,15 +331,24 @@ export function cascadeActualScheduleDates(
 
     if (actualStart && actualFinish && actualFinish >= actualStart) {
       if (
+        !override?.actualStart &&
+        !override?.actualFinish &&
+        Number(job.totalHours) > 0 &&
+        previousActualStart === previousActualFinish &&
         actualStart === actualFinish &&
         previousActualFinish &&
         previousActualFinish === actualStart
       ) {
-        const nextStart = callbacks.findFirstAvailableAfter(previousActualFinish, job);
+        const nextAvailableDate = format(
+          addDays(parseISO(previousActualFinish), 1),
+          'yyyy-MM-dd'
+        );
+        const nextStart = callbacks.findFirstAvailableAfter(nextAvailableDate, job);
         actualStart = nextStart;
         actualFinish = callbacks.finishFromStart(actualStart, job, duration);
       }
       dates.set(job.id, { actualStart, actualFinish });
+      previousActualStart = actualStart;
       previousActualFinish = actualFinish;
     }
   }
