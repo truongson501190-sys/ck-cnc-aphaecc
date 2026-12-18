@@ -103,7 +103,7 @@ export function DailyNews() {
         )}
         
         {!loading && error && (
-          <div className="text-center text-slate-700 py-6 text-sm">
+          <div className="text-center text-slate-800 py-6 text-sm">
             {error}
           </div>
         )}
@@ -136,10 +136,10 @@ export function DailyNews() {
                     <h3 className="line-clamp-2 text-xs font-semibold leading-snug text-slate-900 transition-colors group-hover:text-red-700">
                       {item.title}
                     </h3>
-                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-700">
                       <Calendar className="h-3 w-3" />
                       <span>{formatDate(item.pubDate)}</span>
-                      <ExternalLink className="ml-auto h-3 w-3 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100" />
+                      <ExternalLink className="ml-auto h-3 w-3 text-slate-600 opacity-0 transition-opacity group-hover:opacity-100" />
                     </div>
                   </div>
                 </div>

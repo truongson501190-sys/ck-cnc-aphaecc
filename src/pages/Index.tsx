@@ -263,7 +263,7 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
                   <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${FEATURE_ICON_COLORS[group.color] ?? 'bg-slate-100 text-slate-700 dark:bg-gray-700 dark:text-gray-100'}`}>
                     <FeatureIcon size={22} strokeWidth={1.75} />
                   </span>
-                  <span className="line-clamp-2 text-[15px] font-medium leading-tight text-slate-700 dark:text-gray-200">
+                  <span className="line-clamp-2 text-[15px] font-medium leading-tight text-slate-800 dark:text-gray-100">
                     {feature.label}
                   </span>
                 </Button>
@@ -313,12 +313,12 @@ const SearchModal = React.memo(({
             onClick={() => onOpenChange(false)}
             className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
           >
-            <X size={18} className="text-gray-500" />
+            <X size={18} className="text-gray-700" />
           </button>
         </div>
         <div className="p-4">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600" size={16} />
             <Input
               placeholder="Nhập tên ứng dụng..."
               value={searchTerm}
@@ -331,13 +331,13 @@ const SearchModal = React.memo(({
             {!hasSearchTerm && (
               <div className="text-center py-6">
                 <div className="text-3xl mb-2">💡</div>
-                <p className="text-sm text-gray-500">Nhập từ khóa để tìm kiếm</p>
+                <p className="text-sm text-gray-600">Nhập từ khóa để tìm kiếm</p>
               </div>
             )}
             {hasSearchTerm && !hasSearchResults && (
               <div className="text-center py-6">
                 <div className="text-3xl mb-2">🔍</div>
-                <p className="text-sm text-gray-500">Không tìm thấy ứng dụng</p>
+                <p className="text-sm text-gray-600">Không tìm thấy ứng dụng</p>
               </div>
             )}
             {hasSearchResults && (
@@ -567,7 +567,7 @@ export default function Index() {
           <div className="flex min-w-0 items-center gap-2">
             <Sheet open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
               <SheetTrigger asChild>
-                <Button variant="ghost" size="icon" className="lg:hidden h-8 w-8 shrink-0 text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800">
+                <Button variant="ghost" size="icon" className="lg:hidden h-8 w-8 shrink-0 text-slate-700 hover:bg-slate-100 dark:text-white dark:hover:bg-slate-800">
                   <Menu size={20} />
                 </Button>
               </SheetTrigger>
@@ -588,7 +588,7 @@ export default function Index() {
                       const Icon = group.icon;
                       return (
                         <div key={key}>
-                          <div className="flex items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-300 mb-2">
+                          <div className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">
                             <Icon size={16} />
                             <span>{group.label}</span>
                           </div>
@@ -619,31 +619,31 @@ export default function Index() {
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
               E
             </div>
-            <h1 className="shrink-0 text-lg font-bold text-slate-900 dark:text-white" title="Hệ thống quản lý sản xuất & kho">
+            <h1 className="shrink-0 text-2xl font-bold text-slate-900 dark:text-white" title="Hệ thống quản lý sản xuất & kho">
               CK-CNC Management
             </h1>
-            <span className="shrink-0 text-slate-300 dark:text-slate-600">·</span>
-            <span className="truncate text-base text-slate-600 dark:text-slate-300">
+            <span className="shrink-0 text-slate-500 dark:text-slate-400">·</span>
+            <span className="truncate text-lg font-semibold text-slate-800 dark:text-white">
               {greeting.text}, {userDisplayName}!
             </span>
           </div>
 
           <div className="hidden md:flex shrink-0 items-center gap-2">
             <div className="relative h-8 w-48">
-              <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400">
+              <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-600">
                 <Search size={14} />
               </div>
               <Input
                 placeholder="🔍 Tìm kiếm ứng dụng..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="h-8 w-48 rounded-lg border-slate-200 bg-slate-50 pl-8 pr-8 text-xs text-slate-800 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="h-8 w-48 rounded-lg border-slate-200 bg-slate-50 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-300"
               />
               {searchTerm && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full p-0 text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full p-0 text-slate-700 hover:bg-slate-200 dark:text-white dark:hover:bg-slate-700"
                   onClick={() => setSearchTerm('')}
                 >
                   <X size={16} />
@@ -656,7 +656,7 @@ export default function Index() {
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden h-8 w-8 rounded-full text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="md:hidden h-8 w-8 rounded-full text-slate-700 hover:bg-slate-100 dark:text-white dark:hover:bg-slate-800"
               onClick={() => setIsSearchOpen(true)}
             >
               <Search size={18} />
@@ -665,7 +665,7 @@ export default function Index() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 shrink-0 rounded-full text-slate-600 transition-all duration-200 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="h-8 w-8 shrink-0 rounded-full text-slate-700 transition-all duration-200 hover:bg-slate-100 dark:text-white dark:hover:bg-slate-800"
               onClick={toggleTheme}
               aria-label={isDarkMode ? 'Chuyển sang chế độ sáng' : 'Chuyển sang chế độ tối'}
             >
@@ -677,7 +677,7 @@ export default function Index() {
               ) : (
                 <Moon 
                   size={20} 
-                  className="text-slate-600 transition-all duration-500 hover:scale-110 hover:-rotate-90 dark:text-slate-200"
+                  className="text-slate-700 transition-all duration-500 hover:scale-110 hover:-rotate-90 dark:text-white"
                 />
               )}
             </Button>
@@ -686,7 +686,7 @@ export default function Index() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="relative h-8 w-8 rounded-full text-slate-600 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="relative h-8 w-8 rounded-full text-slate-700 hover:bg-slate-100 dark:text-white dark:hover:bg-slate-800"
                 onClick={() => {
                   const el = document.getElementById('bookmarks-section');
                   if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -720,7 +720,7 @@ export default function Index() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 px-2 text-xs font-medium text-slate-700 hover:bg-yellow-50 hover:text-yellow-600 dark:text-gray-300 dark:hover:bg-yellow-900/30 dark:hover:text-yellow-400"
+                    className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-yellow-50 hover:text-yellow-700 dark:text-gray-100 dark:hover:bg-yellow-900/30 dark:hover:text-yellow-300"
                     onClick={() => setShowBookmarks(!showBookmarks)}
                   >
                     <Star size={14} className="mr-1.5 fill-yellow-500/20 text-yellow-500" />
@@ -751,10 +751,10 @@ export default function Index() {
               {hasNoResults ? (
                 <div className="text-center py-8 sm:py-12">
                   <div className="text-4xl sm:text-5xl mb-3">🔍</div>
-                  <h3 className="text-base sm:text-lg font-semibold text-gray-600 dark:text-gray-400">
+                  <h3 className="text-base sm:text-lg font-semibold text-gray-700 dark:text-gray-200">
                     Không tìm thấy ứng dụng
                   </h3>
-                  <p className="text-sm text-gray-400 dark:text-gray-500 mt-1">
+                  <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
                     Không có ứng dụng nào phù hợp với từ khóa "{searchTerm}"
                   </p>
                   <Button variant="outline" className="mt-3 text-sm" onClick={() => setSearchTerm('')}>
@@ -810,7 +810,7 @@ export default function Index() {
                 <time className="block text-4xl font-light tracking-tight text-slate-800 dark:text-slate-100">
                   {formattedTime}
                 </time>
-                <div className="text-sm font-medium uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                <div className="text-sm font-medium uppercase tracking-wide text-slate-700 dark:text-slate-300">
                   {dayPeriodLabel} {weekdayLabel}, {formattedDate}
                 </div>
               </CardContent>
@@ -823,17 +823,17 @@ export default function Index() {
             <Card className="shrink-0 border-slate-200 bg-white/40 shadow-sm backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/40">
               <CardContent className="space-y-1 p-3 text-xs">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-600 dark:text-slate-300">Tổng ứng dụng</span>
+                  <span className="text-slate-700 dark:text-slate-200">Tổng ứng dụng</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {allFeatures.filter((f: any) => hasPermission(f.key)).length}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-600 dark:text-slate-300">Đã bookmark</span>
+                  <span className="text-slate-700 dark:text-slate-200">Đã bookmark</span>
                   <span className="font-semibold text-slate-900 dark:text-slate-100">{bookmarkedFeatures.length}</span>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-slate-600 dark:text-slate-300">Đang online</span>
+                  <span className="text-slate-700 dark:text-slate-200">Đang online</span>
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-green-500" />
                     1
@@ -879,7 +879,7 @@ export default function Index() {
 
         <footer className="mt-1 flex min-h-8 shrink-0 items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white/85 px-3 py-1.5 text-xs text-slate-900 shadow-sm backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-900/85 dark:text-slate-100">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 font-medium tabular-nums text-slate-700 dark:text-slate-300">
+            <span className="shrink-0 font-medium tabular-nums text-slate-800 dark:text-slate-200">
               © {new Date().getFullYear()}
             </span>
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600" />
@@ -887,7 +887,7 @@ export default function Index() {
               CK-CNC Management
             </span>
           </div>
-          <span className="hidden shrink-0 text-right text-slate-700 dark:text-slate-300 sm:inline">
+          <span className="hidden shrink-0 text-right text-slate-800 dark:text-slate-200 sm:inline">
             Hệ thống quản lý sản xuất và kho
           </span>
         </footer>
