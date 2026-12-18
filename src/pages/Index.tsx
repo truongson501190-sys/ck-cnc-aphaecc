@@ -236,7 +236,7 @@ const ModuleCard = React.memo(({ group, features, navigate, toggleBookmark, book
   const IconComponent = group.icon;
 
   return (
-    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white/40 shadow-sm dark:border-slate-700 dark:bg-gray-800/40">
+    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white/50 shadow-sm dark:border-slate-700 dark:bg-gray-800/50">
       <div className={`border-b ${group.borderLight} dark:border-gray-700 px-4 py-2.5`}>
         <div className={`flex items-center gap-2 ${group.textLight} ${group.textDark} text-base font-semibold`}>
           <div className={`p-1 rounded-lg ${group.bgLight} dark:bg-gray-700/50`}>
