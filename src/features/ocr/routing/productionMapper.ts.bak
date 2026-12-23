@@ -1,0 +1,289 @@
+import { buildProductionReportDbPayload } from '@/lib/reportSyncMapping';
+
+export interface OCRFieldsRaw {
+  ngay?: string | null;
+  ca?: string | null;
+  may?: string | null;
+  du_an?: string | null;
+  so_luong?: number | string | null;
+  vat_lieu?: string | null;
+  so_ban_ve?: string | null;
+  chi_tiet_so?: string | null;
+  ten_chi_tiet?: string | null;
+  ng_cong_so?: string | null;
+  noi_dung_gia_cong?: string | null;
+  nguoi_van_hanh?: string | null;
+  nguoi_kiem_tra?: string | null;
+  co_chu_ky_kiem_tra?: string | null;
+  thoi_gian_thay_phoi_ga_phoi?: number | string | null;
+  thoi_gian_thuc_te_chay_may?: number | string | null;
+  thoi_gian_chinh_may_offset?: number | string | null;
+  dung_cu_cat?: Array<Record<string, any>>;
+  [key: string]: any;
+}
+
+export interface MapOptions {
+  ocrJobId: string;
+  imageUrl: string;
+}
+
+/** Chuẩn hóa ngày về YYYY-MM-DD, tự nhận cả DD/MM/YYYY và MM/DD/YYYY (vd 04/15/2026) */
+function toIsoDate(value?: string | null): string | null {
+  if (!value) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+
+  // YYYY-MM-DD / YYYY/MM/DD / YYYY-DD-MM
+  let m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(s);
+  if (m) {
+    const y = Number(m[1]);
+    let a = Number(m[2]);
+    let b = Number(m[3]);
+    let mo = a, d = b;
+    if (a > 12 && b <= 12) { mo = b; d = a; } // sửa 2026-15-04 -> 2026-04-15
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return null;
+  }
+
+  // DD/MM/YYYY hoặc MM/DD/YYYY
+  m = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(s);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    let d: number, mo: number;
+    if (a > 12 && b <= 12) { d = a; mo = b; }        // DD/MM/YYYY
+    else if (b > 12 && a <= 12) { d = b; mo = a; }   // MM/DD/YYYY: 04/15/2026
+    else { d = a; mo = b; }                          // mặc định VN DD/MM/YYYY
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${m[3]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+const getValue = (record: Record<string, any>, keys: string[], fallback?: any) => {
+  for (const key of keys) {
+    if (record?.[key] !== undefined && record?.[key] !== null && record?.[key] !== '') {
+      return record[key];
+    }
+  }
+  return fallback;
+};
+
+const getNumber = (value: unknown, fallback = 0): number => {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const getString = (value: unknown): string => (
+  value === null || value === undefined ? '' : String(value)
+);
+
+/** Đọc thời lượng: 45', 1h00', 4h45', 4^h45', 4g45, 4:45, 30p, 0.5h, số phút */
+const parseMinutes = (value: unknown): number | null => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+  }
+  if (typeof value !== 'string') return null;
+
+  let s = value.trim().toLowerCase();
+  if (!s) return null;
+
+  s = s.replace(/\^/g, '').replace(/[ʰʱ°²³]/g, 'h').replace(/：/g, ':');
+  s = s.replace(/\[\?\]/g, '').trim();
+
+  // 4h45' / 4g45 / 4:45 / 4 h 45
+  let m = /^(\d{1,2})\s*[hg:]\s*(\d{1,2})\s*['’`´"]*\s*(?:p|ph|phút|min|m|mins?)?$/.exec(s);
+  if (m) {
+    const total = Number(m[1]) * 60 + Number(m[2]);
+    return total > 0 ? total : null;
+  }
+
+  // 0.5h / 1.5 giờ / 2g
+  m = /^(\d+(?:[.,]\d+)?)\s*(?:h|giờ|g)\s*['’`´"]*$/.exec(s);
+  if (m) {
+    const total = Math.round(Number(m[1].replace(',', '.')) * 60);
+    return total > 0 ? total : null;
+  }
+
+  // 45' / 45p / 45 phút / 45
+  m = /^(\d+)\s*['’`´"]*\s*(?:p|ph|phút|min|m|mins?)?$/.exec(s);
+  if (m) {
+    const total = Number(m[1]);
+    return total > 0 ? total : null;
+  }
+
+  return null;
+};
+
+const mapToolEntries = (fields: OCRFieldsRaw) => {
+  const input = Array.isArray(fields.dung_cu_cat)
+    ? fields.dung_cu_cat
+    : Array.isArray(fields.toolEntries)
+      ? fields.toolEntries
+      : Array.isArray(fields.tool_entries)
+        ? fields.tool_entries
+        : [];
+
+  let prevTen = '';
+  let prevLoai = '';
+
+  return input.map((tool: Record<string, any>) => {
+    let ten = getString(getValue(tool, ['ten_dung_cu_cat', 'tenDao'])).trim();
+    let loai = getString(getValue(tool, ['loai_dao', 'loai'])).trim();
+
+    if (!ten || ten === '"' || ten === '”' || ten === "''") ten = prevTen;
+    if (!loai || loai === '"' || loai === '”' || loai === "''") loai = prevLoai;
+
+    if (ten) prevTen = ten;
+    if (loai) prevLoai = loai;
+
+    return {
+      tenDao: ten,
+      slCap: getNumber(getValue(tool, ['sl_cap', 'slCap'])),
+      slSuDung: getNumber(getValue(tool, ['sl_su_dung', 'slSuDung'])),
+      hong: getNumber(getValue(tool, ['sl_hong', 'hong'])),
+      donVi: getString(getValue(tool, ['don_vi', 'donVi'], 'cái')),
+      slMe: getNumber(getValue(tool, ['sl_me', 'slMe'])),
+      duongKinhD: getValue(tool, ['duong_kinh_d', 'duongKinhD'], ''),
+      loai,
+      tocDoQuay: getValue(tool, ['toc_do_quay', 'tocDoQuay'], ''),
+      chieuSauCat: getValue(tool, ['chieu_sau_cat', 'chieuSauCat'], ''),
+      buocTienDao: getValue(tool, ['buoc_tien_dao', 'buocTienDao'], ''),
+      // 3 trường này để rỗng cho tương thích type, không lấy từ OCR
+      tgBatDau: '',
+      tgKetThuc: '',
+      noiDungCongViec: '',
+      donGia: getNumber(getValue(tool, ['donGia', 'don_gia'])),
+      thanhTien: getNumber(getValue(tool, ['thanhTien', 'thanh_tien'])),
+    };
+  });
+};
+
+const formatDuration = (minutes: number): string => {
+  const totalMinutes = Math.round(minutes);
+  const hours = Math.floor(totalMinutes / 60) % 24;
+  const rem = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+};
+
+const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work') => {
+  const keys = kind === 'setup'
+    ? ['setup_time_entries', 'setupTimeEntries']
+    : ['work_time_entries', 'workTimeEntries'];
+  const input = getValue(fields, keys);
+
+  if (Array.isArray(input) && input.length > 0) {
+    const entries = input.map((entry: Record<string, any>) => ({
+      start: getString(getValue(entry, ['start', 'thoiGianBatDau', 'thoi_gian_bat_dau'])),
+      end: getString(getValue(entry, ['end', 'thoiGianKetThuc', 'thoi_gian_ket_thuc'])),
+      hours: getNumber(getValue(entry, ['hours', 'soGio', 'so_gio'])),
+    })).filter((e) => e.start || e.end || e.hours > 0);
+    if (entries.length > 0) return entries;
+  }
+
+  const minuteKeys = kind === 'setup'
+    ? ['thoi_gian_thay_phoi_ga_phoi', 'thoiGianThayPhoiGaPhoi']
+    : ['thoi_gian_thuc_te_chay_may', 'thoiGianThucTeChayMay'];
+  const minutes = parseMinutes(getValue(fields, minuteKeys));
+
+  if (minutes !== null && minutes > 0) {
+    return [{
+      start: '00:00',
+      end: formatDuration(minutes),
+      hours: minutes / 60,
+    }];
+  }
+
+  return [];
+};
+
+const getTotalHours = (entries: Array<{ hours: number }>) => (
+  entries.reduce((sum, e) => sum + e.hours, 0)
+);
+
+const toProductionFormTimeEntries = (entries: Array<{ start: string; end: string; hours: number }>) => (
+  entries.map((e) => ({
+    thoiGianBatDau: e.start,
+    thoiGianKetThuc: e.end,
+    soGio: Number(e.hours.toFixed(4)),
+  }))
+);
+
+const getMachiningDescription = (fields: OCRFieldsRaw, toolEntries: ReturnType<typeof mapToolEntries>) => {
+  const desc = getValue(fields, ['noi_dung_gia_cong', 'noiDungGiaCong']);
+  if (desc) return getString(desc);
+  return toolEntries
+    .map((t) => (t.noiDungCongViec || '').trim())
+    .filter(Boolean)
+    .join('\n');
+};
+
+export function mapOcrFieldsToProductionFormData(fields: OCRFieldsRaw) {
+  const toolEntries = mapToolEntries(fields);
+  const setupEntries = mapTimeEntries(fields, 'setup');
+  const workEntries = mapTimeEntries(fields, 'work');
+  const projectCode = getString(getValue(fields, ['du_an', 'duAn']));
+
+  return {
+    ngayThang: toIsoDate(getValue(fields, ['ngay', 'ngayThang'])) || '',
+    ca: getString(getValue(fields, ['ca'])),
+    maySanXuat: getString(getValue(fields, ['may', 'maySanXuat'])),
+    duAn: projectCode,
+    tenDuAn: getString(getValue(fields, ['ten_du_an', 'khach_hang', 'tenDuAn'])),
+    banVeSo: getString(getValue(fields, ['so_ban_ve', 'banVeSo'])),
+    chiTietSo: getString(getValue(fields, ['chi_tiet_so', 'chiTietSo'])),
+    tenChiTiet: getString(getValue(fields, ['ten_chi_tiet', 'tenChiTiet'])),
+    noiDungGiaCong: getMachiningDescription(fields, toolEntries),
+    soLuongHoanThanh: getNumber(getValue(fields, ['so_luong', 'soLuongHoanThanh'])),
+    vatLieu: getString(getValue(fields, ['vat_lieu', 'vatLieu'])),
+    nguyenCongSo: getString(getValue(fields, ['ng_cong_so', 'nguyenCongSo'])),
+    toolEntries,
+    setupTimeEntries: toProductionFormTimeEntries(setupEntries),
+    workTimeEntries: toProductionFormTimeEntries(workEntries),
+    gioGa: getTotalHours(setupEntries),
+    gioChay: getTotalHours(workEntries),
+    nguoiVanHanh: getString(getValue(fields, ['nguoi_van_hanh', 'nguoiVanHanh'])),
+    nguoiKiemTra: getString(getValue(fields, ['nguoi_kiem_tra', 'co_chu_ky_kiem_tra', 'nguoiKiemTra'])),
+  };
+}
+
+export function mapOcrToProductionReport(fields: OCRFieldsRaw, options: MapOptions) {
+  const formData = mapOcrFieldsToProductionFormData(fields);
+  const setupEntries = mapTimeEntries(fields, 'setup');
+  const workEntries = mapTimeEntries(fields, 'work');
+  const setupTimeEntries = toProductionFormTimeEntries(setupEntries);
+  const workTimeEntries = toProductionFormTimeEntries(workEntries);
+  const gioGa = getTotalHours(setupEntries);
+  const gioChay = getTotalHours(workEntries);
+
+  const base = buildProductionReportDbPayload({
+    id: crypto.randomUUID(),
+    ...formData,
+    khach_hang: getString(getValue(fields, ['ten_du_an', 'khach_hang', 'tenDuAn'])),
+    noiDungGiaCong: getMachiningDescription(fields, formData.toolEntries),
+    setupTimeEntries,
+    workTimeEntries,
+    gioGa,
+    gioChay,
+    status: 'pending',
+  });
+
+  return {
+    ...base,
+    setup_time_entries: setupEntries,
+    work_time_entries: workEntries,
+    setupTimeEntries,
+    workTimeEntries,
+    gioGa,
+    gioChay,
+    source: 'ocr',
+    ocr_job_id: options.ocrJobId,
+    image_url: options.imageUrl,
+  };
+}

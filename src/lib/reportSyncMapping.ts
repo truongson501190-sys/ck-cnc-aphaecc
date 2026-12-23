@@ -20,6 +20,14 @@ export function buildProductionReportDbPayload(item: RawRecord): RawRecord {
     ca: item.ca ?? '',
     cpMay: item.cpMay ?? item.cp_may ?? 0,
     cpDaoCu: item.cpDaoCu ?? item.cp_dao_cu ?? 0,
+    // ===== 6 cột chi phí/giờ — bổ sung theo migration 046 =====
+    tgGaPhoi: item.tgGaPhoi ?? item.tg_ga_phoi ?? null,
+    gioGa: item.gioGa ?? item.gio_ga ?? 0,
+    gioChay: item.gioChay ?? item.gio_chay ?? 0,
+    chiPhiGa: item.chiPhiGa ?? item.chi_phi_ga ?? 0,
+    chiPhiChayMay: item.chiPhiChayMay ?? item.chi_phi_chay_may ?? 0,
+    chiPhiDao: item.chiPhiDao ?? item.chi_phi_dao ?? 0,
+    // ===== Hết phần bổ sung =====
     nguoiVanHanh: item.nguoiVanHanh ?? item.nguoi_van_hanh,
     nguoiKiemTra: item.nguoiKiemTra ?? item.nguoi_kiem_tra,
     tgTrenCa: item.tgTrenCa ?? item.tg_tren_ca,

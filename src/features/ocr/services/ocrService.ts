@@ -1,9 +1,11 @@
 // src/features/ocr/services/ocrService.ts
 
+import { ocrApiClient } from './ocrApiClient';
 import type {
   OCRResult,
   OCRBatchResult,
   ParsedReportData,
+  AIResponse,
 } from '../types/documentTypes';
 
 export type { OCRResult, OCRBatchResult, ParsedReportData, AIResponse } from '../types/documentTypes';
@@ -40,19 +42,66 @@ export class OCRParser {
 }
 
 // ============================================================
-// CONSTANTS
-// ============================================================
-
-// ============================================================
 // OCR SERVICE
 // ============================================================
 
 export class OCRService {
-  async processFile(_file: File, _page?: number): Promise<OCRResult> {
-    return {
-      status: 'error',
-      message: 'Tính năng nhận dạng tài liệu đã được tắt.',
-    };
+  async processFile(file: File, _page?: number): Promise<OCRResult> {
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(jpg|jpeg|png|bmp|tiff|webp|gif)$/i.test(file.name);
+
+    if (!isImage) {
+      return {
+        status: 'error',
+        message: `File "${file.name}" không được hỗ trợ.\nHiện chỉ hỗ trợ ảnh: JPG, PNG, WEBP, BMP, TIFF, GIF.`,
+      };
+    }
+
+    try {
+      console.log(`✨ Gọi Backend OCR xử lý "${file.name}"...`);
+
+      const response: AIResponse = await ocrApiClient.parseHandwriting(file);
+
+      if (response.success) {
+        const parsedData: ParsedReportData = {
+          type: response.prediction.documentType || 'bao_cao_gia_cong',
+          fields: response.prediction.fields,
+          confidence: response.prediction.confidence ?? 0.85,
+          raw_text:
+            response.prediction.raw_text ||
+            JSON.stringify(response.prediction.fields, null, 2),
+          parsed_at: new Date().toISOString(),
+          source: 'ai_backend',
+          reasoning: response.prediction.reasoning,
+          metadata: response.prediction.metadata,
+        };
+
+        return {
+          status: 'success',
+          filename: file.name,
+          file_type: 'image',
+          text: parsedData.raw_text,
+          length: parsedData.raw_text.length,
+          parsed_data: parsedData,
+          scan_id: String(response.scan_id || ''),
+        };
+      }
+
+      return {
+        status: 'error',
+        message: 'Backend không trả về kết quả hợp lệ.',
+      };
+    } catch (error) {
+      console.error('❌ Lỗi OCR:', error);
+      return {
+        status: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Lỗi OCR. Vui lòng thử lại với ảnh khác.',
+      };
+    }
   }
 
   /**
@@ -87,14 +136,18 @@ export class OCRService {
   }
 
   /**
-   * Gửi sửa của user để AI học (Sprint 2)
+   * Gửi sửa của user để AI học (chưa bật lại)
    */
-  async learn(_scanId: string, _corrections: Record<string, any>, _userId: string = 'system'): Promise<void> {
+  async learn(
+    _scanId: string,
+    _corrections: Record<string, any>,
+    _userId: string = 'system'
+  ): Promise<void> {
     throw new Error('Chức năng AI học từ chỉnh sửa đã được tắt.');
   }
 
   /**
-   * Nhập dữ liệu đã xác nhận vào ERP (Sprint 3)
+   * Nhập dữ liệu đã xác nhận vào ERP (chưa bật lại)
    */
   async importToERP(
     _scanId: string,
@@ -112,4 +165,6 @@ export class OCRService {
   }
 }
 
+// ⚠️ QUAN TRỌNG: DÒNG CUỐI NÀY PHẢI CÓ — NẾU THIẾU SẼ GÂY LỖI
+// "does not provide an export named 'ocrService'"
 export const ocrService = new OCRService();

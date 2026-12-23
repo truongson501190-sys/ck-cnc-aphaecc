@@ -1,0 +1,111 @@
+// src/features/ocr/services/ocrApiClient.ts
+
+import { AIResponse } from '../types/documentTypes';
+import { supabase } from '@/supabase';
+
+const BACKEND_URL =
+  (import.meta.env.VITE_BACKEND_URL as string | undefined) ||
+  'http://localhost:8002';
+
+export interface HandwritingResponse {
+  document_type: string;
+  model_used: string;
+  fields: Record<string, any>;
+  needs_confirmation: boolean;
+  suggested_action: 'AUTO_IMPORT' | 'NEED_CONFIRMATION';
+}
+
+class OCRApiClient {
+  private async getAuthHeaders(): Promise<Record<string, string>> {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (token) {
+        return { Authorization: `Bearer ${token}` };
+      }
+    } catch (err) {
+      console.warn('Không lấy được Supabase session:', err);
+    }
+    return {};
+  }
+
+  async parseHandwriting(file: File): Promise<AIResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const authHeaders = await this.getAuthHeaders();
+
+    const response = await fetch(`${BACKEND_URL}/api/ai/handwriting/read`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`Backend OCR error: ${response.status} - ${error}`);
+    }
+
+    const data: HandwritingResponse = await response.json();
+    return this.mapHandwritingToAIResponse(data, file.name);
+  }
+
+  private mapHandwritingToAIResponse(
+    data: HandwritingResponse,
+    _filename: string
+  ): AIResponse {
+    const confidence = data.needs_confirmation ? 0.7 : 0.85;
+    const rawText = JSON.stringify(data.fields ?? {}, null, 2);
+    const warnings = data.needs_confirmation
+      ? ['Một số field không chắc chắn — cần user xác nhận']
+      : [];
+
+    const prediction = {
+      documentType: data.document_type || 'bao_cao_gia_cong',
+      fields: data.fields ?? {},
+      confidence,
+      raw_text: rawText,
+      reasoning: [
+        `Model: ${data.model_used}`,
+        `Action: ${data.suggested_action}`,
+        data.needs_confirmation
+          ? 'Có field không chắc — cần user xác nhận'
+          : 'Model tự tin — có thể auto import',
+      ],
+      reasoning_steps: [
+        `1. Nhận dạng ảnh bằng ${data.model_used}`,
+        `2. Trích xuất ${Object.keys(data.fields ?? {}).length} field`,
+        `3. Đánh giá: needs_confirmation=${data.needs_confirmation}`,
+      ],
+      // validation là object, không phải string
+      validation: {
+        passed: !data.needs_confirmation,
+        warnings,
+      },
+      modelVersion: data.model_used,
+      action: data.suggested_action,
+      status_message: data.needs_confirmation
+        ? 'Cần xác nhận các field không chắc'
+        : 'Sẵn sàng import',
+      metadata: {
+        model_used: data.model_used,
+        needs_confirmation: data.needs_confirmation,
+        suggested_action: data.suggested_action,
+      },
+    };
+
+    return {
+      success: true,
+      scan_id: Date.now(),
+      prediction,
+    } as unknown as AIResponse;
+  }
+
+  async parseDocument(_file: File): Promise<AIResponse> {
+    throw new Error(
+      'parseDocument() đã được thay bằng parseHandwriting(). Vui lòng gọi ocrService.processFile().'
+    );
+  }
+}
+
+export const ocrApiClient = new OCRApiClient();

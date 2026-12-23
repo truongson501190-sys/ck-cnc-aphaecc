@@ -281,9 +281,18 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
   const [categoryTypes, setCategoryTypes] = useState<CategoryType[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [projectSearch, setProjectSearch] = useState('');
+  const [projectSearch, setProjectSearch] = useState<string>(
+    () => getValue(initialData || {}, ['duAn', 'maDuAn'], '')
+  );
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
   const [openCombobox, setOpenCombobox] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    if (initialData) {
+      const duAnVal = getValue(initialData, ['duAn', 'maDuAn'], '');
+      if (duAnVal) setProjectSearch(String(duAnVal));
+    }
+  }, [initialData]);
 
   const LazyScanner = React.lazy(() => import('@/components/QRCodeScanner').then(mod => ({ default: mod.QRCodeScanner }))) as unknown as React.ComponentType<{ onDetected?: (text: string) => void }>;
 
@@ -616,6 +625,11 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
     return Array.from(machineMap.values());
   }, [machines]);
 
+  const hasCustomMachine = Boolean(
+    formData.maySanXuat &&
+    !uniqueMachinesForSelect.some((m) => getMachineName(m) === formData.maySanXuat)
+  );
+
   if (isLoadingData && machines.length === 0 && projects.length === 0 && categoryTypes.length === 0) {
     return (
       <div className="flex items-center justify-center h-96">
@@ -685,6 +699,11 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
                         <SelectValue placeholder="Chọn máy sản xuất" />
                       </SelectTrigger>
                       <SelectContent>
+                        {hasCustomMachine && (
+                          <SelectItem value={formData.maySanXuat}>
+                            {formData.maySanXuat} (OCR)
+                          </SelectItem>
+                        )}
                         {uniqueMachinesForSelect.length > 0 ? (
                           uniqueMachinesForSelect.map((machine: Machine) => (
                             <SelectItem key={machine.id} value={getMachineName(machine)}>
@@ -692,7 +711,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
                             </SelectItem>
                           ))
                         ) : (
-                          <SelectItem value="placeholder" disabled>Chưa có dữ liệu máy</SelectItem>
+                          !hasCustomMachine && <SelectItem value="placeholder" disabled>Chưa có dữ liệu máy</SelectItem>
                         )}
                       </SelectContent>
                     </Select>
@@ -915,7 +934,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
                               className="w-full justify-between mt-1 font-normal"
                             >
                               {entry.tenDao
-                                ? categoryTypes.find((cat) => cat.tenLoai === entry.tenDao)?.tenLoai
+                                ? (categoryTypes.find((cat) => cat.tenLoai === entry.tenDao)?.tenLoai ?? `${entry.tenDao} (OCR)`)
                                 : "Chọn dao"}
                               <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
                             </Button>
@@ -1038,6 +1057,11 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
                       <SelectValue placeholder="Chọn người kiểm tra" />
                     </SelectTrigger>
                     <SelectContent>
+                      {formData.nguoiKiemTra && !(inspectors.length > 0 ? inspectors : masterData.inspectors).includes(formData.nguoiKiemTra) && (
+                        <SelectItem value={formData.nguoiKiemTra}>
+                          {formData.nguoiKiemTra} (OCR)
+                        </SelectItem>
+                      )}
                       {(inspectors.length > 0 ? inspectors : masterData.inspectors).map((inspector: string) => (
                         <SelectItem key={inspector} value={inspector}>
                           {inspector}

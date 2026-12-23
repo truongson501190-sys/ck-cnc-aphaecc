@@ -1,5 +1,5 @@
 // src/pages/ProductionReportPage.tsx
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { 
   Plus, Filter, X, Upload, Download, Edit, Eye, Trash2, FileSpreadsheet, Search,
-  CheckCircle, Loader2, CheckSquare, XSquare
+  CheckCircle, Loader2, CheckSquare, XSquare, Camera
 } from 'lucide-react';
 import { toast } from 'sonner';
 import ProductionForm from './ProductionForm';
@@ -21,6 +21,17 @@ import { supabase } from '@/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { usePermission } from '@/hooks/usePermission';
 import { buildProductionReportDbPayload, buildProductionReportStatusUpdatePayload, mapReportFromDb, parseImportedToolEntries } from '@/lib/reportSyncMapping';
+import OCRReviewModal from '@/features/ocr/components/OCRReviewModal';
+import { ocrService, type OCRResult } from '@/features/ocr/services/ocrService';
+import {
+  confirmOcrProduction,
+  createOcrJob,
+  uploadOcrImage,
+} from '@/features/ocr/services/ocrJobsService';
+import {
+  mapOcrFieldsToProductionFormData,
+  mapOcrToProductionReport,
+} from '@/features/ocr/routing/productionMapper';
 
 // ====================== TYPES ======================
 interface ToolEntry {
@@ -124,7 +135,6 @@ const CustomModal: React.FC<CustomModalProps> = ({
       }}
     >
       <div className={`bg-white text-slate-900 rounded-lg shadow-2xl ${maxWidth} w-full max-h-[90vh] overflow-hidden ${className}`}>
-        {/* Header */}
         <div className="sticky top-0 z-10 bg-white border-b px-6 py-4 flex items-center justify-between">
           <div className="flex-1">
             {typeof title === 'string' ? (
@@ -143,8 +153,6 @@ const CustomModal: React.FC<CustomModalProps> = ({
             </button>
           </div>
         </div>
-        
-        {/* Content */}
         <div className="px-6 py-4 overflow-y-auto max-h-[calc(90vh-80px)]">
           {children}
         </div>
@@ -154,6 +162,98 @@ const CustomModal: React.FC<CustomModalProps> = ({
 };
 
 // ====================== HÀM TIỆN ÍCH ======================
+const OCR_CORRECTION_IGNORED_FIELDS = new Set([
+  'setup_time_entries',
+  'work_time_entries',
+  'setupTimeEntries',
+  'workTimeEntries',
+  'toolEntries',
+  'may',
+  'maySanXuat',
+  'co_chu_ky_kiem_tra',
+  'nguoi_kiem_tra',
+  'nguoiKiemTra',
+]);
+
+const normalizeCorrectionValue = (value: unknown, fieldPath: string): string => {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+  const text = typeof value === 'string' ? value.trim() : String(value);
+  if (fieldPath === 'ngay') {
+    const dateMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+    if (dateMatch) {
+      const a = Number(dateMatch[1]);
+      const b = Number(dateMatch[2]);
+      const d = a > 12 && b <= 12 ? a : (b > 12 && a <= 12 ? b : a);
+      const mo = a > 12 && b <= 12 ? b : (b > 12 && a <= 12 ? a : b);
+      return `${dateMatch[3]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(text)) {
+    const numericValue = Number(text);
+    if (Number.isFinite(numericValue)) return String(numericValue);
+  }
+  return text;
+};
+
+const collectOcrCorrections = (
+  ocrFields: Record<string, any>,
+  mergedFields: Record<string, any>,
+) => {
+  const corrections: Array<{
+    doc_type: string;
+    field_path: string;
+    wrong_value: string;
+    correct_value: string;
+  }> = [];
+  const seen = new Set<string>();
+
+  const visit = (original: any, corrected: any, path: string) => {
+    if (!path || OCR_CORRECTION_IGNORED_FIELDS.has(path)) return;
+
+    if (Array.isArray(corrected)) {
+      const originalArray = Array.isArray(original) ? original : [];
+      corrected.forEach((value, index) => {
+        visit(originalArray[index], value, `${path}[${index}]`);
+      });
+      return;
+    }
+
+    if (corrected && typeof corrected === 'object') {
+      const originalObject = original && typeof original === 'object' && !Array.isArray(original)
+        ? original
+        : {};
+      Object.entries(corrected).forEach(([key, value]) => {
+        visit(originalObject[key], value, path ? `${path}.${key}` : key);
+      });
+      return;
+    }
+
+    const wrongValue = normalizeCorrectionValue(original, path);
+    const correctValue = normalizeCorrectionValue(corrected, path);
+    if (wrongValue === correctValue) return;
+    if ((original === null || original === undefined) && correctValue === '0') return;
+    if (path.length > 200 || wrongValue.length > 500 || correctValue.length > 500) return;
+
+    const identity = `${path}\u0000${wrongValue}\u0000${correctValue}`;
+    if (seen.has(identity)) return;
+    seen.add(identity);
+    corrections.push({
+      doc_type: 'production_report',
+      field_path: path,
+      wrong_value: wrongValue,
+      correct_value: correctValue,
+    });
+  };
+
+  Object.entries(mergedFields).forEach(([key, value]) => {
+    visit(ocrFields[key], value, key);
+  });
+  return corrections.slice(0, 200);
+};
+
 const formatDate = (value: any): string => {
   if (!value) return '';
   if (typeof value === 'number') {
@@ -192,62 +292,6 @@ const formatCurrency = (value?: number): string => {
   return value.toLocaleString('vi-VN') + ' đ';
 };
 
-const formatTime24h = (timeVal: any): string => {
-  if (timeVal === null || timeVal === undefined) return '';
-  
-  if (typeof timeVal === 'number') {
-    const totalMinutes = timeVal * 24 * 60;
-    let hours = Math.floor(totalMinutes / 60);
-    let minutes = Math.round(totalMinutes % 60);
-    if (minutes === 60) {
-      minutes = 0;
-      hours += 1;
-    }
-    hours %= 24;
-    return formatTimeParts(hours, minutes);
-  }
-  
-  const timeStr = String(timeVal).trim();
-  if (!timeStr) return '';
-  
-  if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(timeStr)) {
-    return timeStr;
-  }
-
-  const parsedTime = parseClockTime(timeStr);
-  if (parsedTime) {
-    return formatTimeParts(parsedTime.hours, parsedTime.minutes);
-  }
-
-  const numericTime = parseNumericTime(timeStr);
-  if (numericTime) {
-    return formatTimeParts(numericTime.hours, numericTime.minutes);
-  }
-  
-  return timeStr;
-};
-
-const getStatusLabel = (status?: string): string => {
-  switch (status) {
-    case 'approved':
-      return 'Đã duyệt';
-    case 'rejected':
-      return 'Từ chối';
-    case 'pending':
-    default:
-      return 'Chờ duyệt';
-  }
-};
-
-const getStatusBadge = (status?: string): React.ReactNode => {
-  switch (status) {
-    case 'approved': return <Badge className="bg-green-600">Đã duyệt</Badge>;
-    case 'pending': return <Badge variant="secondary">Chờ duyệt</Badge>;
-    case 'rejected': return <Badge variant="destructive">Từ chối</Badge>;
-    default: return <Badge variant="outline">Không xác định</Badge>;
-  }
-};
-
 const formatTimeParts = (hours: number, minutes: number): string => {
   const safeHours = Math.max(0, Math.min(23, hours));
   const safeMinutes = Math.max(0, Math.min(59, minutes));
@@ -262,106 +306,77 @@ const parseClockTime = (timeStr: string): { hours: number; minutes: number } | n
       minutes: Number.parseInt(hhmmMatch[2], 10),
     };
   }
-
   const ampmMatch = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i.exec(timeStr);
   if (ampmMatch) {
     let hours = Number.parseInt(ampmMatch[1], 10);
     const minutes = ampmMatch[2] ? Number.parseInt(ampmMatch[2], 10) : 0;
     const period = ampmMatch[3]?.toLowerCase();
-
     if (period === 'pm' && hours !== 12) hours += 12;
     else if (period === 'am' && hours === 12) hours = 0;
-
     return { hours, minutes };
   }
-
   return null;
 };
 
 const parseNumericTime = (timeStr: string): { hours: number; minutes: number } | null => {
   if (!/^\d+(?:\.\d+)?$/.test(timeStr)) return null;
-
   const num = Number.parseFloat(timeStr);
   const totalMinutes = num * 24 * 60;
   const hours = Math.floor(totalMinutes / 60);
   const minutes = Math.round(totalMinutes % 60);
-
   return { hours, minutes };
 };
 
-const getLegacyHoursValue = (value: unknown): number | null => {
-  if (typeof value === 'number') {
-    return value > 0 ? value : null;
+const formatTime24h = (timeVal: any): string => {
+  if (timeVal === null || timeVal === undefined) return '';
+  if (typeof timeVal === 'number') {
+    const totalMinutes = timeVal * 24 * 60;
+    let hours = Math.floor(totalMinutes / 60);
+    let minutes = Math.round(totalMinutes % 60);
+    if (minutes === 60) { minutes = 0; hours += 1; }
+    hours %= 24;
+    return formatTimeParts(hours, minutes);
   }
+  const timeStr = String(timeVal).trim();
+  if (!timeStr) return '';
+  if (/^([01]\d|2[0-3]):([0-5]\d)$/.test(timeStr)) {
+    return timeStr;
+  }
+  const parsedTime = parseClockTime(timeStr);
+  if (parsedTime) {
+    return formatTimeParts(parsedTime.hours, parsedTime.minutes);
+  }
+  const numericTime = parseNumericTime(timeStr);
+  if (numericTime) {
+    return formatTimeParts(numericTime.hours, numericTime.minutes);
+  }
+  return timeStr;
+};
 
+const getStatusLabel = (status?: string): string => {
+  switch (status) {
+    case 'approved': return 'Đã duyệt';
+    case 'rejected': return 'Từ chối';
+    case 'pending':
+    default: return 'Chờ duyệt';
+  }
+};
+
+const getStatusBadge = (status?: string): React.ReactNode => {
+  switch (status) {
+    case 'approved': return <Badge className="bg-green-600">Đã duyệt</Badge>;
+    case 'pending': return <Badge variant="secondary">Chờ duyệt</Badge>;
+    case 'rejected': return <Badge variant="destructive">Từ chối</Badge>;
+    default: return <Badge variant="outline">Không xác định</Badge>;
+  }
+};
+
+const getLegacyHoursValue = (value: unknown): number | null => {
+  if (typeof value === 'number') return value > 0 ? value : null;
   if (typeof value === 'string') {
     const parsed = Number.parseFloat(value);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }
-
-  return null;
-};
-
-const getEntryHours = (item: any): number => {
-  let hours = item?.soGio || item?.hours || 0;
-
-  if (!hours) {
-    const start = item?.thoiGianBatDau || item?.start || '';
-    const end = item?.thoiGianKetThuc || item?.end || '';
-
-    if (start && end) {
-      try {
-        const startTime = formatTime24h(start);
-        const endTime = formatTime24h(end);
-        hours = calculateHoursFromTime(startTime, endTime);
-      } catch {
-        hours = 0;
-      }
-    }
-  }
-
-  if (typeof hours === 'string') {
-    hours = Number.parseFloat(hours) || 0;
-  }
-
-  return typeof hours === 'number' ? hours : 0;
-};
-
-const getEntryList = (log: ProductionLog, type: 'setup' | 'work'): any[] => {
-  const rawList = type === 'setup'
-    ? (log.setupTimeEntries || log.setup_time_entries || [])
-    : (log.workTimeEntries || log.work_time_entries || []);
-
-  if (Array.isArray(rawList)) {
-    return rawList;
-  }
-
-  return rawList ? [rawList] : [];
-};
-
-const getLegacyHoursForLog = (log: ProductionLog, type: 'setup' | 'work'): number | null => {
-  if (type === 'setup') {
-    const explicitHours = getLegacyHoursValue(log.gioGa ?? log.soGioGia);
-    if (explicitHours !== null) return explicitHours;
-
-    const start = formatTime24h(log.tgGia_BatDau || log.tgGiaBatDau || '');
-    const end = formatTime24h(log.tgGia_KetThuc || log.tgGiaKetThuc || '');
-    if (start && end) {
-      return calculateHoursFromTime(start, end);
-    }
-
-    return null;
-  }
-
-  const explicitHours = getLegacyHoursValue(log.gioChay ?? log.soGioChay);
-  if (explicitHours !== null) return explicitHours;
-
-  const start = formatTime24h(log.tgChay_BatDau || log.tgChayBatDau || '');
-  const end = formatTime24h(log.tgChay_KetThuc || log.tgChayKetThuc || '');
-  if (start && end) {
-    return calculateHoursFromTime(start, end);
-  }
-
   return null;
 };
 
@@ -370,42 +385,73 @@ const calculateHoursFromTime = (start: string, end: string): number => {
   try {
     const startDate = new Date(`2000-01-01T${start}`);
     const endDate = new Date(`2000-01-01T${end}`);
-    if (endDate < startDate) {
-      endDate.setDate(endDate.getDate() + 1);
-    }
+    if (endDate < startDate) endDate.setDate(endDate.getDate() + 1);
     const diffMs = endDate.getTime() - startDate.getTime();
     return Math.max(0, diffMs / (1000 * 60 * 60));
-  } catch {
-    return 0;
+  } catch { return 0; }
+};
+
+const getEntryHours = (item: any): number => {
+  let hours = item?.soGio || item?.hours || 0;
+  if (!hours) {
+    const start = item?.thoiGianBatDau || item?.start || '';
+    const end = item?.thoiGianKetThuc || item?.end || '';
+    if (start && end) {
+      try {
+        const startTime = formatTime24h(start);
+        const endTime = formatTime24h(end);
+        hours = calculateHoursFromTime(startTime, endTime);
+      } catch { hours = 0; }
+    }
   }
+  if (typeof hours === 'string') hours = Number.parseFloat(hours) || 0;
+  return typeof hours === 'number' ? hours : 0;
+};
+
+const getEntryList = (log: ProductionLog, type: 'setup' | 'work'): any[] => {
+  const rawList = type === 'setup'
+    ? (log.setupTimeEntries || log.setup_time_entries || [])
+    : (log.workTimeEntries || log.work_time_entries || []);
+  if (Array.isArray(rawList)) return rawList;
+  return rawList ? [rawList] : [];
+};
+
+const getLegacyHoursForLog = (log: ProductionLog, type: 'setup' | 'work'): number | null => {
+  if (type === 'setup') {
+    const explicitHours = getLegacyHoursValue(log.gioGa ?? log.soGioGia);
+    if (explicitHours !== null) return explicitHours;
+    const start = formatTime24h(log.tgGia_BatDau || log.tgGiaBatDau || '');
+    const end = formatTime24h(log.tgGia_KetThuc || log.tgGiaKetThuc || '');
+    if (start && end) return calculateHoursFromTime(start, end);
+    return null;
+  }
+  const explicitHours = getLegacyHoursValue(log.gioChay ?? log.soGioChay);
+  if (explicitHours !== null) return explicitHours;
+  const start = formatTime24h(log.tgChay_BatDau || log.tgChayBatDau || '');
+  const end = formatTime24h(log.tgChay_KetThuc || log.tgChayKetThuc || '');
+  if (start && end) return calculateHoursFromTime(start, end);
+  return null;
 };
 
 const buildTimeEntries = (row: Record<string, any>, startKeys: string[], endKeys: string[]) => {
   const startKey = startKeys.find((key) => Boolean(row[key]));
   const endKey = endKeys.find((key) => Boolean(row[key]));
-
   if (!startKey || !endKey) {
     return { entries: [] as Array<{ start: string; end: string; hours: number }>, totalHours: 0 };
   }
-
   const start = formatTime24h(row[startKey]);
   const end = formatTime24h(row[endKey]);
   if (!start || !end) {
     return { entries: [] as Array<{ start: string; end: string; hours: number }>, totalHours: 0 };
   }
-
   const hours = calculateHoursFromTime(start, end);
-  return {
-    entries: [{ start, end, hours }],
-    totalHours: hours,
-  };
+  return { entries: [{ start, end, hours }], totalHours: hours };
 };
 
 const buildImportedLogPayload = (row: Record<string, any>, currentUserName: string) => {
   const ngayThangRaw = row['Ngày'] || '';
   const ngayThang = parseExcelDate(ngayThangRaw);
   if (!ngayThang) return null;
-
   const maySanXuat = row['Máy Sản Xuất'] || 'Chưa nhập';
   const duAn = row['Dự án'] || row['Mã dự án'] || 'Chưa nhập';
   const khach_hang = row['Tên dự án'] || '';
@@ -422,33 +468,19 @@ const buildImportedLogPayload = (row: Record<string, any>, currentUserName: stri
   const cpMay = Number(String(row['Chi phí chạy máy (VND)'] || 0).replace(/\D/g, ''));
   const cpDaoCu = Number(String(row['Chi phí dao cụ (VND)'] || 0).replace(/\D/g, ''));
   const toolEntries = parseImportedToolEntries(row);
-
   const setupTime = buildTimeEntries(row, ['TG BD gá', 'TG BĐ gá', 'Giờ bắt đầu gá'], ['TG KT gá', 'Giờ kết thúc gá']);
   const workTime = buildTimeEntries(row, ['TG BD chạy', 'TG BĐ chạy', 'Giờ bắt đầu chạy'], ['TG KT chạy', 'Giờ kết thúc chạy']);
 
   return {
     id: crypto.randomUUID(),
-    ngayThang,
-    maySanXuat,
-    duAn,
-    khach_hang,
-    banVeSo,
-    chiTietSo,
-    tenChiTiet,
-    noiDungGiaCong,
-    soLuongHoanThanh,
-    vatLieu,
-    nguyenCongSo,
-    ca,
-    cpMay,
-    cpDaoCu,
+    ngayThang, maySanXuat, duAn, khach_hang, banVeSo, chiTietSo, tenChiTiet,
+    noiDungGiaCong, soLuongHoanThanh, vatLieu, nguyenCongSo, ca, cpMay, cpDaoCu,
     toolEntries,
     workTimeEntries: workTime.entries,
     work_time_entries: workTime.entries,
     setupTimeEntries: setupTime.entries,
     setup_time_entries: setupTime.entries,
-    nguoiVanHanh,
-    nguoiKiemTra,
+    nguoiVanHanh, nguoiKiemTra,
     gioGa: setupTime.totalHours,
     gioChay: workTime.totalHours,
     chiPhiGa: 0,
@@ -477,12 +509,19 @@ export default function ProductionReportPage() {
   const [dateFilterEnd, setDateFilterEnd] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [isOcrProcessing, setIsOcrProcessing] = useState(false);
+  const [ocrFile, setOcrFile] = useState<File | null>(null);
+  const [ocrResult, setOcrResult] = useState<OCRResult | null>(null);
+  const [isOcrReviewOpen, setIsOcrReviewOpen] = useState(false);
+  const [isOcrSaving, setIsOcrSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [selectAll, setSelectAll] = useState(false);
+  const ocrInputRef = useRef<HTMLInputElement>(null);
+  const ocrProcessingRef = useRef(false);
 
   const MODULE_KEY = 'nhat_ky_gia_cong';
   const permissions = {
@@ -510,6 +549,11 @@ export default function ProductionReportPage() {
   const userName = (user?.fullName || user?.name || user?.ho_ten || '').trim();
 
   const loadLogs = async () => {
+    if (!userName) {
+      setLogs([]);
+      setIsLoading(false);
+      return;
+    }
     if (!permissions.canView) return;
     
     setIsLoading(true);
@@ -534,12 +578,8 @@ export default function ProductionReportPage() {
           const logNguoiKiemTra = (String(log.nguoiKiemTra || '')).trim().toLowerCase();
           const currentUserName = userName.toLowerCase();
           
-          if (isNguoiKiemTra) {
-            return logNguoiKiemTra.includes(currentUserName);
-          }
-          if (isNguoiVanHanh) {
-            return logNguoiVanHanh.includes(currentUserName);
-          }
+          if (isNguoiKiemTra) return logNguoiKiemTra.includes(currentUserName);
+          if (isNguoiVanHanh) return logNguoiVanHanh.includes(currentUserName);
           return logNguoiVanHanh.includes(currentUserName) || logNguoiKiemTra.includes(currentUserName);
         });
       }
@@ -554,18 +594,231 @@ export default function ProductionReportPage() {
   };
 
   useEffect(() => {
-    if (permissions.canView) {
-      loadLogs();
-    }
+    if (permissions.canView) loadLogs();
   }, [permissions.canView, user]);
 
+  const handleOcrFileSelected = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || ocrProcessingRef.current) return;
+
+    ocrProcessingRef.current = true;
+    setOcrFile(file);
+    setOcrResult(null);
+    setIsOcrReviewOpen(false);
+    setIsOcrProcessing(true);
+    try {
+      const result = await ocrService.processFile(file);
+      if (result.status !== 'success' || !result.parsed_data) {
+        throw new Error(result.message || 'OCR không trả về dữ liệu hợp lệ.');
+      }
+
+      // 🔍 DIAGNOSTIC: dump fields nhận được từ backend
+      // Xem trong DevTools Console để biết backend trả gì — dùng để debug
+      // các field như noi_dung_gia_cong, thoi_gian_bat_dau_tong, dung_cu_cat
+      console.log('[OCR RAW FIELDS]', JSON.stringify(result.parsed_data.fields, null, 2));
+
+      setOcrResult(result);
+      setIsOcrReviewOpen(true);
+    } catch (error) {
+      console.error('OCR xử lý ảnh thất bại:', error);
+      const errorMessage = error instanceof Error ? error.message : '';
+      toast.error(
+        errorMessage.startsWith('Backend OCR error:')
+          ? 'Không thể đọc nội dung ảnh. Vui lòng kiểm tra ảnh rõ nét và thử lại.'
+          : errorMessage || 'Không thể xử lý ảnh OCR.',
+      );
+      setOcrFile(null);
+      setOcrResult(null);
+      setIsOcrReviewOpen(false);
+    } finally {
+      ocrProcessingRef.current = false;
+      setIsOcrProcessing(false);
+    }
+  };
+
+  const handleOcrCancel = () => {
+    if (isOcrSaving) return;
+    setIsOcrReviewOpen(false);
+    setOcrFile(null);
+    setOcrResult(null);
+  };
+
+  const handleOcrConfirm = async (editedFields: any) => {
+    if (!ocrFile || !ocrResult?.parsed_data) {
+      toast.error('Không tìm thấy ảnh hoặc kết quả OCR để lưu.');
+      return;
+    }
+
+    const ocrFields = ocrResult.parsed_data.fields;
+    const mappedOcrFields = mapOcrFieldsToProductionFormData(ocrFields);
+    const ocrTools = Array.isArray(ocrFields.dung_cu_cat) ? ocrFields.dung_cu_cat : [];
+    const editedTools = Array.isArray(editedFields.toolEntries) ? editedFields.toolEntries : [];
+    const toolDefaults = {
+      ten_dung_cu_cat: '',
+      sl_cap: 0,
+      sl_su_dung: 0,
+      sl_hong: 0,
+      don_vi: '',
+      sl_me: 0,
+      duong_kinh_d: '',
+      loai: '',
+      toc_do_quay: '',
+      chieu_sau_cat: '',
+      buoc_tien_dao: '',
+    };
+    const mergeTool = (ocrTool: Record<string, any>, editedTool?: Record<string, any>) => {
+      const source = { ...toolDefaults, ...ocrTool };
+      if (!editedTool) return source;
+      return {
+        ...source,
+        ten_dung_cu_cat: editedTool.tenDao ?? source.ten_dung_cu_cat,
+        sl_cap: editedTool.slCap ?? source.sl_cap,
+        sl_su_dung: editedTool.slSuDung ?? source.sl_su_dung,
+        sl_hong: editedTool.hong ?? source.sl_hong,
+      };
+    };
+    const mergedTools = ocrTools.map((tool: Record<string, any>, index: number) =>
+      mergeTool(tool, editedTools[index]),
+    );
+    for (const editedTool of editedTools.slice(ocrTools.length)) {
+      mergedTools.push(mergeTool({}, editedTool));
+    }
+
+    const toOcrTimeEntries = (entries: any[] = []) => entries.map((entry) => ({
+      start: entry.thoiGianBatDau ?? entry.start ?? '',
+      end: entry.thoiGianKetThuc ?? entry.end ?? '',
+      hours: Number(entry.soGio ?? entry.hours ?? 0),
+    }));
+    const isEmptyTimeArray = (entries?: any[]) => {
+      if (!entries || entries.length === 0) return true;
+      return entries.every((entry) => {
+        const hours = Number(entry?.soGio ?? entry?.hours ?? 0);
+        const start = entry?.thoiGianBatDau ?? entry?.start ?? '';
+        const end = entry?.thoiGianKetThuc ?? entry?.end ?? '';
+        return !hours && !start && !end;
+      });
+    };
+
+    // 🔧 FALLBACK: nếu editedFields time entries rỗng (modal không truyền),
+    // dùng mappedOcrFields. Cũng như vậy, nếu start time là '00:00' hoặc rỗng
+    // nhưng có dung_cu_cat[].tg_bat_dau → dùng từ đó.
+    const toolsForTime = Array.isArray(ocrFields.dung_cu_cat) ? ocrFields.dung_cu_cat : [];
+    const firstToolStart = toolsForTime[0]?.tg_bat_dau?.[0] || ocrFields.thoi_gian_bat_dau_tong || '';
+    const lastToolEnd = toolsForTime[toolsForTime.length - 1]?.tg_ket_thuc?.slice?.(-1)?.[0]
+      || ocrFields.thoi_gian_ket_thuc_tong || '';
+
+    const patchStartFallback = (entries: any[]) => entries.map((e, i) => {
+      const s = e?.thoiGianBatDau ?? e?.start ?? '';
+      const needsFix = !s || s === '00:00';
+      return {
+        ...e,
+        thoiGianBatDau: needsFix && i === 0 ? (firstToolStart || s) : (s || ''),
+        thoiGianKetThuc: (e?.thoiGianKetThuc ?? e?.end ?? '') || (i === entries.length - 1 ? lastToolEnd : ''),
+      };
+    });
+
+    let setupTimeEntries = isEmptyTimeArray(editedFields.setupTimeEntries)
+      ? mappedOcrFields.setupTimeEntries
+      : editedFields.setupTimeEntries;
+    let workTimeEntries = isEmptyTimeArray(editedFields.workTimeEntries)
+      ? mappedOcrFields.workTimeEntries
+      : editedFields.workTimeEntries;
+
+    // Áp fallback cho start time nếu cần
+    if (Array.isArray(setupTimeEntries)) setupTimeEntries = patchStartFallback(setupTimeEntries);
+    if (Array.isArray(workTimeEntries)) workTimeEntries = patchStartFallback(workTimeEntries);
+
+    const mergedFields = {
+      ...ocrFields,
+      ngay: editedFields.ngayThang,
+      ca: editedFields.ca,
+      may: editedFields.maySanXuat,
+      du_an: editedFields.duAn,
+      ten_du_an: editedFields.tenDuAn,
+      so_ban_ve: editedFields.banVeSo,
+      chi_tiet_so: editedFields.chiTietSo,
+      ten_chi_tiet: editedFields.tenChiTiet,
+      noi_dung_gia_cong: editedFields.noiDungGiaCong,
+      so_luong: editedFields.soLuongHoanThanh,
+      vat_lieu: editedFields.vatLieu,
+      ng_cong_so: editedFields.nguyenCongSo,
+      nguoi_van_hanh: editedFields.nguoiVanHanh,
+      co_chu_ky_kiem_tra: editedFields.nguoiKiemTra,
+      dung_cu_cat: mergedTools,
+      setup_time_entries: toOcrTimeEntries(setupTimeEntries),
+      work_time_entries: toOcrTimeEntries(workTimeEntries),
+    };
+
+    // 🔍 DIAGNOSTIC: xem mergedFields trước khi save
+    console.log('[OCR MERGED FIELDS]', JSON.stringify(mergedFields, null, 2));
+
+    const learnedCorrections = collectOcrCorrections(ocrFields, mergedFields);
+
+    setIsOcrSaving(true);
+    try {
+      const { data, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      if (!data.user?.id) throw new Error('Không lấy được người dùng đang đăng nhập.');
+
+      const imageUrl = await uploadOcrImage(ocrFile, data.user.id);
+      const jobId = await createOcrJob({
+        docType: 'production_report',
+        imageUrl,
+        parsedData: {
+          ...ocrResult.parsed_data,
+          fields: mergedFields,
+        },
+        confidence: ocrResult.parsed_data.confidence,
+      });
+      const payload = mapOcrToProductionReport(mergedFields, {
+        ocrJobId: jobId,
+        imageUrl,
+      });
+      const reportId = await confirmOcrProduction(jobId, payload);
+      if (!reportId) throw new Error('Không nhận được mã nhật ký đã lưu.');
+
+      let correctionSaveFailed = false;
+      if (learnedCorrections.length > 0) {
+        try {
+          const { error: correctionError } = await supabase.rpc(
+            'upsert_ocr_learned_corrections',
+            { p_corrections: learnedCorrections },
+          );
+          if (correctionError) throw correctionError;
+        } catch (error) {
+          console.error('Không lưu được OCR learned corrections:', error);
+          correctionSaveFailed = true;
+        }
+      }
+
+      toast.success('Đã lưu nhật ký từ OCR');
+      if (correctionSaveFailed) {
+        toast.error('Nhật ký đã lưu nhưng không lưu được bộ nhớ chỉnh sửa OCR.');
+      }
+      setIsOcrReviewOpen(false);
+      setOcrFile(null);
+      setOcrResult(null);
+      await loadLogs();
+    } catch (error) {
+      console.error('Lưu nhật ký OCR thất bại:', error);
+      toast.error(error instanceof Error ? error.message : 'Không thể lưu nhật ký OCR.');
+    } finally {
+      setIsOcrSaving(false);
+    }
+  };
+
   const handleBatchApprove = async (newStatus: 'approved' | 'rejected') => {
-    const targetIds = selectAll ? new Set(logs.map(l => l.id)) : selectedIds;
-    if (targetIds.size === 0) {
+    const targetLogs = selectAll ? filteredLogs : logs.filter((log) => selectedIds.has(log.id));
+    if (targetLogs.length === 0) {
       toast.warning('Vui lòng chọn ít nhất một nhật ký');
       return;
     }
-    const pendingTargets = logs.filter(l => targetIds.has(l.id) && l.status === 'pending').map(l => l.id);
+    const pendingTargets = targetLogs
+      .filter((log) => log.status === 'pending' && canApprove(log))
+      .map((log) => log.id);
     if (pendingTargets.length === 0) {
       toast.warning('Không có nhật ký nào đang chờ duyệt trong số đã chọn');
       return;
@@ -624,13 +877,8 @@ export default function ProductionReportPage() {
     return false;
   };
 
-  // CRUD Operations
   const handleAddLog = async (formData: any) => {
-    if (!permissions.canAdd) {
-      toast.error('Bạn không có quyền thêm nhật ký');
-      return;
-    }
-    
+    if (!permissions.canAdd) { toast.error('Bạn không có quyền thêm nhật ký'); return; }
     const totalSetupHours = formData.setupTimeEntries?.reduce((sum: number, item: any) => sum + Number(item.soGio || item.hours || 0), 0) || formData.gioGa || 0;
     const totalRunHours = formData.workTimeEntries?.reduce((sum: number, item: any) => sum + Number(item.soGio || item.hours || 0), 0) || formData.gioChay || 0;
 
@@ -641,7 +889,7 @@ export default function ProductionReportPage() {
       duAn: formData.duAn,
       khach_hang: formData.tenDuAn,
       banVeSo: formData.banVeSo,
-      chiTietSo: formData.nguyenCongSo,
+      chiTietSo: formData.chiTietSo,
       tenChiTiet: formData.tenChiTiet,
       noiDungGiaCong: formData.noiDungGiaCong,
       soLuongHoanThanh: formData.soLuongHoanThanh,
@@ -680,21 +928,10 @@ export default function ProductionReportPage() {
   };
 
   const handleEditLog = async (formData: any) => {
-    if (!permissions.canEdit) {
-      toast.error('Bạn không có quyền sửa nhật ký');
-      return;
-    }
-    if (!selectedLog) {
-      toast.error('Không tìm thấy nhật ký để sửa');
-      return;
-    }
-    if (selectedLog.status === 'approved' && !isAdmin) {
-      toast.error('Không thể sửa nhật ký đã duyệt');
-      return;
-    }
-    
+    if (!permissions.canEdit) { toast.error('Bạn không có quyền sửa nhật ký'); return; }
+    if (!selectedLog) { toast.error('Không tìm thấy nhật ký để sửa'); return; }
+    if (selectedLog.status === 'approved' && !isAdmin) { toast.error('Không thể sửa nhật ký đã duyệt'); return; }
     const duAnValue = formData.duAn || selectedLog.duAn || '';
-    
     const totalSetupHours = formData.setupTimeEntries?.reduce((sum: number, item: any) => sum + Number(item.soGio || item.hours || 0), 0) || formData.gioGa || 0;
     const totalRunHours = formData.workTimeEntries?.reduce((sum: number, item: any) => sum + Number(item.soGio || item.hours || 0), 0) || formData.gioChay || 0;
 
@@ -704,7 +941,7 @@ export default function ProductionReportPage() {
       duAn: duAnValue,
       khach_hang: formData.tenDuAn || selectedLog.khach_hang || '',
       banVeSo: formData.banVeSo || selectedLog.banVeSo || '',
-      chiTietSo: formData.nguyenCongSo || selectedLog.chiTietSo || '',
+      chiTietSo: formData.chiTietSo || selectedLog.chiTietSo || '',
       tenChiTiet: formData.tenChiTiet || selectedLog.tenChiTiet || '',
       noiDungGiaCong: formData.noiDungGiaCong || selectedLog.noiDungGiaCong || '',
       soLuongHoanThanh: formData.soLuongHoanThanh || selectedLog.soLuongHoanThanh || 0,
@@ -720,6 +957,7 @@ export default function ProductionReportPage() {
       chiPhiChayMay: formData.chiPhiChayMay || formData.cpMay || selectedLog.chiPhiChayMay || 0,
       cpDaoCu: formData.chiPhiDao || formData.cpDaoCu || selectedLog.cpDaoCu || 0,
       chiPhiDao: formData.chiPhiDao || formData.cpDaoCu || selectedLog.chiPhiDao || 0,
+      status: selectedLog.status,
       chiPhiGa: formData.chiPhiGa || selectedLog.chiPhiGa || 0,
       gioGa: totalSetupHours || selectedLog.gioGa || 0,
       gioChay: totalRunHours || selectedLog.gioChay || 0,
@@ -746,10 +984,7 @@ export default function ProductionReportPage() {
 
   const handleDeleteLog = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!isAdmin) {
-      toast.error('Chỉ Admin mới có quyền xóa nhật ký');
-      return;
-    }
+    if (!isAdmin) { toast.error('Chỉ Admin mới có quyền xóa nhật ký'); return; }
     if (!window.confirm('Bạn có chắc chắn muốn xóa nhật ký này?')) return;
     setIsDeleting(true);
     try {
@@ -760,21 +995,13 @@ export default function ProductionReportPage() {
     } catch (error) {
       console.error('Error deleting:', error);
       toast.error('Lỗi xóa dữ liệu');
-    } finally {
-      setIsDeleting(false);
-    }
+    } finally { setIsDeleting(false); }
   };
 
   const handleBatchDelete = async () => {
-    if (!isAdmin) {
-      toast.error('Chỉ Admin mới có quyền xóa nhật ký');
-      return;
-    }
+    if (!isAdmin) { toast.error('Chỉ Admin mới có quyền xóa nhật ký'); return; }
     const targetIds = Array.from(selectedIds);
-    if (targetIds.length === 0) {
-      toast.warning('Vui lòng chọn ít nhất một nhật ký');
-      return;
-    }
+    if (targetIds.length === 0) { toast.warning('Vui lòng chọn ít nhất một nhật ký'); return; }
     if (!window.confirm(`Bạn có chắc chắn muốn xóa ${targetIds.length} nhật ký đã chọn?`)) return;
     setIsDeleting(true);
     try {
@@ -790,22 +1017,15 @@ export default function ProductionReportPage() {
     } catch (error) {
       console.error('Batch delete error:', error);
       toast.error('Có lỗi xảy ra khi xóa hàng loạt');
-    } finally {
-      setIsDeleting(false);
-    }
+    } finally { setIsDeleting(false); }
   };
 
   // ====================== IMPORT EXCEL ======================
   const handleImportExcel = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (!permissions.canAdd) {
-      toast.error('Bạn không có quyền thêm nhật ký');
-      return;
-    }
+    if (!permissions.canAdd) { toast.error('Bạn không có quyền thêm nhật ký'); return; }
     const file = event.target.files?.[0];
     if (!file) return;
-
     setIsImporting(true);
-
     try {
       const arrayBuffer = await file.arrayBuffer();
       const workbook = XLSX.read(arrayBuffer, { type: 'array' });
@@ -815,37 +1035,22 @@ export default function ProductionReportPage() {
 
       let addedCount = 0;
       let errorCount = 0;
-
       for (let i = 0; i < json.length; i++) {
         const row = json[i];
         try {
           const insertData = buildImportedLogPayload(row, user?.fullName || user?.name || '');
           if (!insertData) continue;
-
           const { error } = await supabase.from('production_reports').insert(buildProductionReportDbPayload(insertData));
-
-          if (error) {
-            console.error('Lỗi dòng', i + 2, ':', error);
-            errorCount++;
-          } else {
-            addedCount++;
-          }
-        } catch (err) {
-          console.error(`Dòng ${i + 2}: Lỗi xử lý:`, err);
-          errorCount++;
-        }
+          if (error) { console.error('Lỗi dòng', i + 2, ':', error); errorCount++; }
+          else { addedCount++; }
+        } catch (err) { console.error(`Dòng ${i + 2}: Lỗi xử lý:`, err); errorCount++; }
       }
-
       if (addedCount > 0) {
         let message = `Import thành công ${addedCount} nhật ký`;
-        if (errorCount > 0) {
-          message += ` (${errorCount} dòng bị lỗi)`;
-        }
+        if (errorCount > 0) message += ` (${errorCount} dòng bị lỗi)`;
         toast.success(message);
         await loadLogs();
-      } else {
-        toast.error('Không có dữ liệu hợp lệ được import');
-      }
+      } else { toast.error('Không có dữ liệu hợp lệ được import'); }
     } catch (error) {
       console.error('Import error:', error);
       toast.error('Lỗi xử lý file Excel');
@@ -857,10 +1062,7 @@ export default function ProductionReportPage() {
 
   // ====================== EXPORT EXCEL ======================
   const handleExportExcel = () => {
-    if (logs.length === 0) {
-      toast.warning('Không có dữ liệu để xuất');
-      return;
-    }
+    if (logs.length === 0) { toast.warning('Không có dữ liệu để xuất'); return; }
     const exportData = logs.map(log => ({
       'Ngày': formatDate(log.ngayThang),
       'Máy Sản Xuất': log.maySanXuat,
@@ -883,33 +1085,15 @@ export default function ProductionReportPage() {
   // ====================== DOWNLOAD TEMPLATE ======================
   const handleDownloadTemplate = () => {
     const template = [{
-      'Ngày': '15/11/2024',
-      'Máy Sản Xuất': 'Máy CNC 1',
-      'Dự án': 'DA001',
-      'Tên dự án': 'Dự án A',
-      'Bản Vẽ Số': 'BV-001',
-      'Chi Tiết Số': 'CT-001',
-      'Tên chi tiết': 'Chi tiết mặt bích',
-      'Nội dung Gia Công': 'Gia công thô',
-      'SL HT': 100,
-      'Vật Liệu': 'Thép SS400',
-      'NC Số': 'NC001',
-      'Tên dao': 'Dao phay',
-      'SL cấp': 2,
-      'sử dụng': 2,
-      'Hỏng': 0,
-      'ĐV': 'cái',
-      'TG BĐ gá': '08:00',
-      'TG KT gá': '08:30',
-      'Tổng TG gá (h)': 0.5,
-      'TG BĐ chạy': '08:30',
-      'TG KT chạy': '10:30',
-      'Tổng TG chạy (h)': 2,
-      'CA': 'Ca 1',
-      'Người vận hành (MSNV)': 'NV001',
-      'Người kiểm tra': 'NV002',
-      'Chi phí chạy máy (VND)': 3000000,
-      'Chi phí dao cụ (VND)': 700000,
+      'Ngày': '15/11/2024', 'Máy Sản Xuất': 'Máy CNC 1', 'Dự án': 'DA001',
+      'Tên dự án': 'Dự án A', 'Bản Vẽ Số': 'BV-001', 'Chi Tiết Số': 'CT-001',
+      'Tên chi tiết': 'Chi tiết mặt bích', 'Nội dung Gia Công': 'Gia công thô',
+      'SL HT': 100, 'Vật Liệu': 'Thép SS400', 'NC Số': 'NC001',
+      'Tên dao': 'Dao phay', 'SL cấp': 2, 'sử dụng': 2, 'Hỏng': 0, 'ĐV': 'cái',
+      'TG BĐ gá': '08:00', 'TG KT gá': '08:30', 'Tổng TG gá (h)': 0.5,
+      'TG BĐ chạy': '08:30', 'TG KT chạy': '10:30', 'Tổng TG chạy (h)': 2,
+      'CA': 'Ca 1', 'Người vận hành (MSNV)': 'NV001', 'Người kiểm tra': 'NV002',
+      'Chi phí chạy máy (VND)': 3000000, 'Chi phí dao cụ (VND)': 700000,
     }];
     const ws = XLSX.utils.json_to_sheet(template);
     const wb = XLSX.utils.book_new();
@@ -918,7 +1102,6 @@ export default function ProductionReportPage() {
     toast.success('Đã tải file mẫu');
   };
 
-  // ====================== FILTER & STATS ======================
   const filteredLogs = useMemo(() => {
     return logs.filter(log => {
       const searchMatch = !searchTerm || 
@@ -937,10 +1120,7 @@ export default function ProductionReportPage() {
 
   const calculateTotalHoursForLog = (log: ProductionLog, type: 'setup' | 'work'): number => {
     const legacyHours = getLegacyHoursForLog(log, type);
-    if (legacyHours !== null) {
-      return legacyHours;
-    }
-
+    if (legacyHours !== null) return legacyHours;
     return getEntryList(log, type).reduce((total, item) => total + getEntryHours(item), 0);
   };
   
@@ -954,12 +1134,10 @@ export default function ProductionReportPage() {
   const productionSummary = useMemo(() => {
     let totalSetupHours = 0;
     let totalWorkHours = 0;
-    
     filteredLogs.forEach((log) => {
       totalSetupHours += calculateTotalHoursForLog(log, 'setup');
       totalWorkHours += calculateTotalHoursForLog(log, 'work');
     });
-    
     return { totalSetupHours, totalWorkHours };
   }, [filteredLogs]);
 
@@ -980,13 +1158,9 @@ export default function ProductionReportPage() {
   };
 
   const toggleSelectAll = () => {
-    if (selectAll) {
-      setSelectedIds(new Set());
-    } else if (isAdmin) {
-      setSelectedIds(new Set(filteredLogs.map(l => l.id)));
-    } else {
-      setSelectedIds(new Set(filteredLogs.filter(l => l.status === 'pending').map(l => l.id)));
-    }
+    if (selectAll) setSelectedIds(new Set());
+    else if (isAdmin) setSelectedIds(new Set(filteredLogs.map(l => l.id)));
+    else setSelectedIds(new Set(filteredLogs.filter(l => l.status === 'pending').map(l => l.id)));
     setSelectAll(!selectAll);
   };
 
@@ -1025,8 +1199,6 @@ export default function ProductionReportPage() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 md:p-8">
       <div className="max-w-[1600px] mx-auto space-y-6">
-        
-        {/* Header */}
         <div className="flex items-center gap-4">
           <HomeButton />
           <div>
@@ -1035,47 +1207,39 @@ export default function ProductionReportPage() {
           </div>
         </div>
 
-        {/* Action Buttons */}
         <div className="flex flex-wrap gap-3 justify-between">
           <div className="flex flex-wrap gap-3">
             {permissions.canAdd && (
-              <Button 
-                className="bg-blue-600 hover:bg-blue-700"
-                onClick={() => setIsAddDialogOpen(true)}
-              >
-                <Plus className="w-4 h-4 mr-2" />
-                Thêm tay
+              <Button className="bg-blue-600 hover:bg-blue-700" onClick={() => setIsAddDialogOpen(true)}>
+                <Plus className="w-4 h-4 mr-2" /> Thêm tay
               </Button>
             )}
-
+            {permissions.canAdd && (
+              <>
+                <Button variant="outline" disabled={isOcrProcessing || isOcrSaving} onClick={() => ocrInputRef.current?.click()}>
+                  <Camera className="mr-2 h-4 w-4" /> Chụp OCR
+                </Button>
+                <input ref={ocrInputRef} type="file" accept="image/*" capture="environment" onChange={handleOcrFileSelected} className="hidden" />
+              </>
+            )}
             {permissions.canAdd && (
               <>
                 <Button variant="outline" onClick={() => document.getElementById('excel-import')?.click()} disabled={isImporting}>
-                  <Upload className="w-4 h-4 mr-2" />
-                  {isImporting ? 'Đang import...' : 'Import Excel'}
+                  <Upload className="w-4 h-4 mr-2" /> {isImporting ? 'Đang import...' : 'Import Excel'}
                 </Button>
                 <input id="excel-import" type="file" accept=".xlsx,.xls" onChange={handleImportExcel} className="hidden" />
               </>
             )}
-
             <Button variant="outline" onClick={handleDownloadTemplate}>
-              <FileSpreadsheet className="w-4 h-4 mr-2" />
-              Tải file mẫu
+              <FileSpreadsheet className="w-4 h-4 mr-2" /> Tải file mẫu
             </Button>
-
             <Button variant="outline" onClick={handleExportExcel}>
-              <Download className="w-4 h-4 mr-2" />
-              Export Excel
+              <Download className="w-4 h-4 mr-2" /> Export Excel
             </Button>
-
           </div>
-
-          <Badge variant="secondary" className="h-10 px-4 text-sm">
-            Tổng: {stats.total} nhật ký
-          </Badge>
+          <Badge variant="secondary" className="h-10 px-4 text-sm">Tổng: {stats.total} nhật ký</Badge>
         </div>
 
-        {/* Statistics */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <Card><CardContent className="pt-6"><div className="text-center"><p className="text-sm font-medium text-gray-600">Tổng nhật ký</p><p className="text-3xl font-bold text-gray-900 mt-2">{stats.total}</p></div></CardContent></Card>
           <Card><CardContent className="pt-6"><div className="text-center"><p className="text-sm font-medium text-gray-600">Đã duyệt</p><p className="text-3xl font-bold text-green-600 mt-2">{stats.approved}</p></div></CardContent></Card>
@@ -1083,37 +1247,25 @@ export default function ProductionReportPage() {
           <Card><CardContent className="pt-6"><div className="text-center"><p className="text-sm font-medium text-gray-600">Từ chối</p><p className="text-3xl font-bold text-red-600 mt-2">{stats.rejected}</p></div></CardContent></Card>
         </div>
         
-        {/* Production Summary */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Card className="border-blue-200 border-2">
             <CardContent className="pt-6">
               <div className="text-center">
-                <div className="flex items-center justify-center gap-2 mb-1">
-                  <span className="text-lg">🔧</span>
-                  <p className="text-sm font-medium text-gray-600">Tổng giờ gá</p>
-                </div>
-                <p className="text-3xl font-bold text-blue-700 mt-2">
-                  {productionSummary.totalSetupHours > 0 ? productionSummary.totalSetupHours.toFixed(2) : '0.00'}
-                </p>
+                <div className="flex items-center justify-center gap-2 mb-1"><span className="text-lg">🔧</span><p className="text-sm font-medium text-gray-600">Tổng giờ gá</p></div>
+                <p className="text-3xl font-bold text-blue-700 mt-2">{productionSummary.totalSetupHours > 0 ? productionSummary.totalSetupHours.toFixed(2) : '0.00'}</p>
               </div>
             </CardContent>
           </Card>
           <Card className="border-green-200 border-2">
             <CardContent className="pt-6">
               <div className="text-center">
-                <div className="flex items-center justify-center gap-2 mb-1">
-                  <span className="text-lg">⚙️</span>
-                  <p className="text-sm font-medium text-gray-600">Tổng giờ chạy</p>
-                </div>
-                <p className="text-3xl font-bold text-green-700 mt-2">
-                  {productionSummary.totalWorkHours > 0 ? productionSummary.totalWorkHours.toFixed(2) : '0.00'}
-                </p>
+                <div className="flex items-center justify-center gap-2 mb-1"><span className="text-lg">⚙️</span><p className="text-sm font-medium text-gray-600">Tổng giờ chạy</p></div>
+                <p className="text-3xl font-bold text-green-700 mt-2">{productionSummary.totalWorkHours > 0 ? productionSummary.totalWorkHours.toFixed(2) : '0.00'}</p>
               </div>
             </CardContent>
           </Card>
         </div>
 
-        {/* Filter */}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>Bộ lọc</CardTitle>
@@ -1146,36 +1298,26 @@ export default function ProductionReportPage() {
           )}
         </Card>
 
-        {/* Data Table */}
         <Card className="shadow-lg hover:shadow-xl transition-shadow">
           <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-t-lg">
             <CardTitle className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex items-center gap-2">
-                <div className="p-2 bg-blue-100 rounded-lg">
-                  <FileSpreadsheet className="w-5 h-5 text-blue-600" />
-                </div>
+                <div className="p-2 bg-blue-100 rounded-lg"><FileSpreadsheet className="w-5 h-5 text-blue-600" /></div>
                 <span className="text-gray-800">Danh sách nhật ký sản xuất</span>
               </div>
               <div className="flex items-center gap-2">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
-                  <Input
-                    placeholder="Tìm kiếm nhanh..."
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    className="pl-9 w-full sm:w-64 h-9 text-sm bg-white"
-                  />
+                  <Input placeholder="Tìm kiếm nhanh..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-9 w-full sm:w-64 h-9 text-sm bg-white" />
                 </div>
                 <Badge variant="secondary" className="h-9 px-4 bg-white shadow-sm">
-                  <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
-                  {filteredLogs.length} nhật ký
+                  <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" /> {filteredLogs.length} nhật ký
                 </Badge>
               </div>
             </CardTitle>
           </CardHeader>
           
           <CardContent className="p-0">
-            {/* Batch action bar */}
             {(permissions.canApprove && logs.some(l => l.status === 'pending') || isAdmin) && (
               <div className="flex items-center gap-4 px-6 py-3 bg-amber-50 border-b border-amber-200 flex-wrap">
                 <div className="flex items-center gap-2">
@@ -1184,51 +1326,22 @@ export default function ProductionReportPage() {
                       ? `Chọn để xóa (tổng ${filteredLogs.length})` 
                       : `Chọn tất cả ${filteredLogs.filter(l => l.status === 'pending').length} đang chờ`}
                   </span>
-                  {selectedIds.size > 0 && (
-                    <span className="text-xs text-blue-600 ml-2">Đã chọn {selectedIds.size}</span>
-                  )}
+                  {selectedIds.size > 0 && (<span className="text-xs text-blue-600 ml-2">Đã chọn {selectedIds.size}</span>)}
                 </div>
                 <div className="flex gap-2 ml-auto">
                   {permissions.canApprove && logs.some(l => l.status === 'pending') && (
                     <>
-                      <Button
-                        size="sm"
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                        onClick={() => handleBatchApprove('approved')}
-                        disabled={isProcessing || selectedIds.size === 0}
-                      >
-                        <CheckSquare className="h-4 w-4 mr-2" />
-                        Duyệt tất cả
+                      <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => handleBatchApprove('approved')} disabled={isProcessing || selectedIds.size === 0}>
+                        <CheckSquare className="h-4 w-4 mr-2" /> Duyệt tất cả
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => handleBatchApprove('rejected')}
-                        disabled={isProcessing || selectedIds.size === 0}
-                      >
-                        <XSquare className="h-4 w-4 mr-2" />
-                        Từ chối tất cả
+                      <Button size="sm" variant="destructive" onClick={() => handleBatchApprove('rejected')} disabled={isProcessing || selectedIds.size === 0}>
+                        <XSquare className="h-4 w-4 mr-2" /> Từ chối tất cả
                       </Button>
                     </>
                   )}
                   {isAdmin && (
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={handleBatchDelete}
-                      disabled={isDeleting || selectedIds.size === 0}
-                    >
-                      {isDeleting ? (
-                        <>
-                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                          Đang xóa...
-                        </>
-                      ) : (
-                        <>
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          Xóa tất cả đã chọn
-                        </>
-                      )}
+                    <Button size="sm" variant="destructive" onClick={handleBatchDelete} disabled={isDeleting || selectedIds.size === 0}>
+                      {isDeleting ? (<><Loader2 className="h-4 w-4 mr-2 animate-spin" />Đang xóa...</>) : (<><Trash2 className="h-4 w-4 mr-2" />Xóa tất cả đã chọn</>)}
                     </Button>
                   )}
                 </div>
@@ -1241,12 +1354,7 @@ export default function ProductionReportPage() {
                   <TableRow className="bg-gray-50 border-b-2 border-gray-200">
                     {(permissions.canApprove || isAdmin) && (
                       <TableHead className="w-10">
-                        <input
-                          type="checkbox"
-                          checked={selectAll}
-                          onChange={toggleSelectAll}
-                          className="h-4 w-4 transform scale-50 rounded-sm border-slate-900 data-[state=checked]:bg-blue-700"
-                        />
+                        <input type="checkbox" checked={selectAll} onChange={toggleSelectAll} className="h-4 w-4 transform scale-50 rounded-sm border-slate-900 data-[state=checked]:bg-blue-700" />
                       </TableHead>
                     )}
                     <TableHead className="font-semibold text-gray-700">Ngày</TableHead>
@@ -1279,25 +1387,11 @@ export default function ProductionReportPage() {
                       const showApprove = log.status === 'pending' && (permissions.canApprove || canApprove(log));
                       const isSelected = selectedIds.has(log.id);
                       const daoList = log.toolEntries?.map(t => t.tenDao).join(', ') || '';
-                      
                       return (
-                        <TableRow 
-                          key={log.id}
-                          className="hover:bg-blue-50/50 transition-colors cursor-pointer"
-                          onClick={() => {
-                            setSelectedLog(log);
-                            setIsViewDialogOpen(true);
-                          }}
-                        >
+                        <TableRow key={log.id} className="hover:bg-blue-50/50 transition-colors cursor-pointer" onClick={() => { setSelectedLog(log); setIsViewDialogOpen(true); }}>
                           {(permissions.canApprove || isAdmin) && (
                             <TableCell onClick={(e) => e.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => toggleSelectItem(log.id)}
-                                className="h-4 w-4 transform scale-50 rounded-sm border-slate-900 data-[state=checked]:bg-blue-600"
-                                disabled={!isAdmin && log.status !== 'pending'}
-                              />
+                              <input type="checkbox" checked={isSelected} onChange={() => toggleSelectItem(log.id)} className="h-4 w-4 transform scale-50 rounded-sm border-slate-900 data-[state=checked]:bg-blue-600" disabled={!isAdmin && log.status !== 'pending'} />
                             </TableCell>
                           )}
                           <TableCell className="font-medium">{formatDate(log.ngayThang)}</TableCell>
@@ -1312,22 +1406,14 @@ export default function ProductionReportPage() {
                           <TableCell className="text-right">
                             <div className="flex items-center justify-end gap-1">
                               {showApprove && (
-                                <Button variant="ghost" size="sm" onClick={(e) => handleApproveLog(log.id, e)} className="text-green-600 hover:bg-green-100" title="Duyệt">
-                                  <CheckCircle className="w-4 h-4" />
-                                </Button>
+                                <Button variant="ghost" size="sm" onClick={(e) => handleApproveLog(log.id, e)} className="text-green-600 hover:bg-green-100" title="Duyệt"><CheckCircle className="w-4 h-4" /></Button>
                               )}
-                              <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setSelectedLog(log); setIsViewDialogOpen(true); }} className="hover:bg-blue-100 hover:text-blue-700" title="Xem chi tiết">
-                                <Eye className="w-4 h-4" />
-                              </Button>
+                              <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setSelectedLog(log); setIsViewDialogOpen(true); }} className="hover:bg-blue-100 hover:text-blue-700" title="Xem chi tiết"><Eye className="w-4 h-4" /></Button>
                               {canEdit && (
-                                <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setSelectedLog(log); setIsEditDialogOpen(true); }} className="hover:bg-amber-100 hover:text-amber-700" title="Chỉnh sửa">
-                                  <Edit className="w-4 h-4" />
-                                </Button>
+                                <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setSelectedLog(log); setIsEditDialogOpen(true); }} className="hover:bg-amber-100 hover:text-amber-700" title="Chỉnh sửa"><Edit className="w-4 h-4" /></Button>
                               )}
                               {canDelete && (
-                                <Button variant="ghost" size="sm" onClick={(e) => handleDeleteLog(log.id, e)} className="hover:bg-red-100 hover:text-red-700 text-red-600" title="Xóa" disabled={isDeleting}>
-                                  <Trash2 className="w-4 h-4" />
-                                </Button>
+                                <Button variant="ghost" size="sm" onClick={(e) => handleDeleteLog(log.id, e)} className="hover:bg-red-100 hover:text-red-700 text-red-600" title="Xóa" disabled={isDeleting}><Trash2 className="w-4 h-4" /></Button>
                               )}
                             </div>
                           </TableCell>
@@ -1352,21 +1438,28 @@ export default function ProductionReportPage() {
           </CardContent>
         </Card>
 
-        {/* ====================== CUSTOM MODALS ====================== */}
-
         {/* 1. Modal Thêm mới */}
-        <CustomModal
-          isOpen={isAddDialogOpen}
-          onClose={() => setIsAddDialogOpen(false)}
-          title="Thêm nhật ký sản xuất mới"
-          maxWidth="max-w-4xl"
-        >
-          <ProductionForm 
-            key={formKey} 
-            onSubmit={handleAddLog} 
-            onCancel={() => setIsAddDialogOpen(false)} 
-          />
+        <CustomModal isOpen={isAddDialogOpen} onClose={() => setIsAddDialogOpen(false)} title="Thêm nhật ký sản xuất mới" maxWidth="max-w-4xl">
+          <ProductionForm key={formKey} onSubmit={handleAddLog} onCancel={() => setIsAddDialogOpen(false)} />
         </CustomModal>
+
+        {isOcrProcessing && (
+          <div role="status" className="fixed inset-0 z-[70] flex flex-col items-center justify-center bg-black/50 text-white backdrop-blur-sm">
+            <Loader2 className="mb-3 h-10 w-10 animate-spin" />
+            <p className="text-lg font-semibold">Đang OCR...</p>
+            <p className="mt-1 text-sm text-white/80">(1-3 phút)</p>
+          </div>
+        )}
+
+        {isOcrReviewOpen && ocrFile && ocrResult && (
+          <OCRReviewModal
+            file={ocrFile}
+            ocrResult={ocrResult}
+            isSaving={isOcrSaving}
+            onConfirm={(editedFields) => { void handleOcrConfirm(editedFields); }}
+            onCancel={handleOcrCancel}
+          />
+        )}
 
         {/* 2. Modal Xem chi tiết */}
         <CustomModal
@@ -1382,87 +1475,35 @@ export default function ProductionReportPage() {
         >
           {selectedLog && (
             <div className="space-y-6">
-              {/* Thông tin cơ bản */}
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-lg">
-                <div>
-                  <p className="text-sm text-gray-500">Ngày tháng</p>
-                  <p className="font-semibold">{formatDate(selectedLog.ngayThang)}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Máy sản xuất</p>
-                  <p className="font-semibold">{selectedLog.maySanXuat}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Ca sản xuất</p>
-                  <p className="font-semibold">{selectedLog.ca || '---'}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Mã dự án</p>
-                  <p className="font-semibold text-blue-600">{selectedLog.duAn}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Tên dự án</p>
-                  <p className="font-semibold">{selectedLog.khach_hang}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Số lượng hoàn thành</p>
-                  <p className="font-semibold">{selectedLog.soLuongHoanThanh?.toLocaleString() || 0}</p>
-                </div>
+                <div><p className="text-sm text-gray-500">Ngày tháng</p><p className="font-semibold">{formatDate(selectedLog.ngayThang)}</p></div>
+                <div><p className="text-sm text-gray-500">Máy sản xuất</p><p className="font-semibold">{selectedLog.maySanXuat}</p></div>
+                <div><p className="text-sm text-gray-500">Ca sản xuất</p><p className="font-semibold">{selectedLog.ca || '---'}</p></div>
+                <div><p className="text-sm text-gray-500">Mã dự án</p><p className="font-semibold text-blue-600">{selectedLog.duAn}</p></div>
+                <div><p className="text-sm text-gray-500">Tên dự án</p><p className="font-semibold">{selectedLog.khach_hang}</p></div>
+                <div><p className="text-sm text-gray-500">Số lượng hoàn thành</p><p className="font-semibold">{selectedLog.soLuongHoanThanh?.toLocaleString() || 0}</p></div>
               </div>
-
-              {/* Chi tiết gia công */}
               <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <p className="text-sm text-gray-500">Bản vẽ số</p>
-                  <p className="font-semibold">{selectedLog.banVeSo || '---'}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Chi tiết số</p>
-                  <p className="font-semibold">{selectedLog.chiTietSo || '---'}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Tên chi tiết</p>
-                  <p className="font-semibold">{selectedLog.tenChiTiet || '---'}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Nguyên công số</p>
-                  <p className="font-semibold">{selectedLog.nguyenCongSo || '---'}</p>
-                </div>
+                <div><p className="text-sm text-gray-500">Bản vẽ số</p><p className="font-semibold">{selectedLog.banVeSo || '---'}</p></div>
+                <div><p className="text-sm text-gray-500">Chi tiết số</p><p className="font-semibold">{selectedLog.chiTietSo || '---'}</p></div>
+                <div><p className="text-sm text-gray-500">Tên chi tiết</p><p className="font-semibold">{selectedLog.tenChiTiet || '---'}</p></div>
+                <div><p className="text-sm text-gray-500">Nguyên công số</p><p className="font-semibold">{selectedLog.nguyenCongSo || '---'}</p></div>
               </div>
+              <div><p className="text-sm text-gray-500">Nội dung gia công</p><p className="font-semibold p-2 bg-gray-50 rounded-lg">{selectedLog.noiDungGiaCong || '---'}</p></div>
+              <div><p className="text-sm text-gray-500">Vật liệu</p><p className="font-semibold">{selectedLog.vatLieu || '---'}</p></div>
 
-              {/* Nội dung gia công */}
-              <div>
-                <p className="text-sm text-gray-500">Nội dung gia công</p>
-                <p className="font-semibold p-2 bg-gray-50 rounded-lg">{selectedLog.noiDungGiaCong || '---'}</p>
-              </div>
-
-              {/* Vật liệu */}
-              <div>
-                <p className="text-sm text-gray-500">Vật liệu</p>
-                <p className="font-semibold">{selectedLog.vatLieu || '---'}</p>
-              </div>
-
-              {/* Thời gian gá phôi và gia công */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t pt-4">
-                {/* Thời gian gá phôi */}
                 <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                  <h4 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-                    <span className="text-lg">🔧</span> Thời gian gá phôi
-                  </h4>
+                  <h4 className="font-semibold text-gray-700 mb-3 flex items-center gap-2"><span className="text-lg">🔧</span> Thời gian gá phôi</h4>
                   {(() => {
                     const setupList = selectedLog?.setupTimeEntries || selectedLog?.setup_time_entries || [];
                     const validSetupList = Array.isArray(setupList) ? setupList : [setupList];
-                    
-                    if (validSetupList.length === 0) {
-                      return <div className="text-center text-gray-400 text-sm py-4">Không có dữ liệu</div>;
-                    }
-
+                    if (validSetupList.length === 0) return <div className="text-center text-gray-400 text-sm py-4">Không có dữ liệu</div>;
                     const totalSetupHours = validSetupList.reduce((sum: number, item: any) => {
                       let hours = item?.soGio || item?.hours || 0;
                       if (typeof hours === 'string') hours = Number.parseFloat(hours) || 0;
                       return sum + (typeof hours === 'number' ? hours : 0);
                     }, 0);
-
                     return (
                       <div className="overflow-x-auto">
                         <table className="w-full text-sm">
@@ -1500,25 +1541,17 @@ export default function ProductionReportPage() {
                   })()}
                 </div>
 
-                {/* Thời gian gia công */}
                 <div className="bg-green-50 p-4 rounded-lg border border-green-200">
-                  <h4 className="font-semibold text-gray-700 mb-3 flex items-center gap-2">
-                    <span className="text-lg">⚙️</span> Thời gian gia công
-                  </h4>
+                  <h4 className="font-semibold text-gray-700 mb-3 flex items-center gap-2"><span className="text-lg">⚙️</span> Thời gian gia công</h4>
                   {(() => {
                     const workList = selectedLog?.workTimeEntries || selectedLog?.work_time_entries || [];
                     const validWorkList = Array.isArray(workList) ? workList : [workList];
-                    
-                    if (validWorkList.length === 0) {
-                      return <div className="text-center text-gray-400 text-sm py-4">Không có dữ liệu</div>;
-                    }
-
+                    if (validWorkList.length === 0) return <div className="text-center text-gray-400 text-sm py-4">Không có dữ liệu</div>;
                     const totalWorkHours = validWorkList.reduce((sum: number, item: any) => {
                       let hours = item?.soGio || item?.hours || 0;
                       if (typeof hours === 'string') hours = Number.parseFloat(hours) || 0;
                       return sum + (typeof hours === 'number' ? hours : 0);
                     }, 0);
-
                     return (
                       <div className="overflow-x-auto">
                         <table className="w-full text-sm">
@@ -1557,19 +1590,11 @@ export default function ProductionReportPage() {
                 </div>
               </div>
 
-              {/* Nhân sự */}
               <div className="grid grid-cols-2 gap-4 border-t pt-4">
-                <div>
-                  <p className="text-sm text-gray-500">Người vận hành</p>
-                  <p className="font-semibold">{selectedLog.nguoiVanHanh}</p>
-                </div>
-                <div>
-                  <p className="text-sm text-gray-500">Người kiểm tra</p>
-                  <p className="font-semibold">{selectedLog.nguoiKiemTra || '---'}</p>
-                </div>
+                <div><p className="text-sm text-gray-500">Người vận hành</p><p className="font-semibold">{selectedLog.nguoiVanHanh}</p></div>
+                <div><p className="text-sm text-gray-500">Người kiểm tra</p><p className="font-semibold">{selectedLog.nguoiKiemTra || '---'}</p></div>
               </div>
 
-              {/* Bảng dao cụ */}
               {selectedLog.toolEntries && selectedLog.toolEntries.length > 0 && (
                 <div className="border-t pt-4">
                   <h3 className="font-semibold text-lg mb-3 flex items-center gap-2">
@@ -1606,12 +1631,8 @@ export default function ProductionReportPage() {
                 </div>
               )}
 
-              {/* Footer */}
               <div className="flex justify-between items-center border-t pt-4 text-sm text-gray-500">
-                <div className="flex items-center gap-2">
-                  <span>Trạng thái:</span>
-                  {getStatusBadge(selectedLog.status)}
-                </div>
+                <div className="flex items-center gap-2"><span>Trạng thái:</span>{getStatusBadge(selectedLog.status)}</div>
                 <div>Ngày tạo: {new Date(selectedLog.createdAt).toLocaleString('vi-VN')}</div>
               </div>
             </div>
@@ -1621,30 +1642,19 @@ export default function ProductionReportPage() {
         {/* 3. Modal Sửa */}
         <CustomModal
           isOpen={isEditDialogOpen}
-          onClose={() => {
-            setIsEditDialogOpen(false);
-            setSelectedLog(null);
-          }}
+          onClose={() => { setIsEditDialogOpen(false); setSelectedLog(null); }}
           title="Chỉnh sửa nhật ký sản xuất"
           maxWidth="max-w-4xl"
         >
           {selectedLog && permissions.canEdit && (
             <ProductionForm 
               key={`edit-${selectedLog.id}`} 
-              initialData={{
-                ...selectedLog,
-                duAn: selectedLog.duAn || '',
-                maDuAn: selectedLog.duAn || '',
-              }} 
+              initialData={{ ...selectedLog, duAn: selectedLog.duAn || '', maDuAn: selectedLog.duAn || '' }} 
               onSubmit={handleEditLog} 
-              onCancel={() => {
-                setIsEditDialogOpen(false);
-                setSelectedLog(null);
-              }} 
+              onCancel={() => { setIsEditDialogOpen(false); setSelectedLog(null); }}
             />
           )}
         </CustomModal>
-
       </div>
     </div>
   );
