@@ -24,7 +24,7 @@ const BACKEND_URL =
  * Timeout cho mỗi request OCR (ms).
  * Gemini có thể mất 3–15s/ảnh; Ollama vision lâu hơn.
  */
-const REQUEST_TIMEOUT_MS = 120_000; // 2 phút
+const REQUEST_TIMEOUT_MS = 450_000; // 7.5 phút
 
 const TAG = '[ocrApiClient]';
 

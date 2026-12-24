@@ -46,3 +46,55 @@ def require_role(role_name: str):
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return user
     return dependency
+
+
+
+
+# ============================================================
+# Supabase JWT Auth (cho /api/ai/handwriting/*)
+# ============================================================
+
+import httpx as _httpx_supabase
+
+
+async def get_current_user_supabase(
+    token: str = Depends(oauth2_scheme),
+) -> AuthenticatedEmployee:
+    """
+    Verify Supabase JWT bằng cách gọi Supabase Auth API.
+    FE gửi Supabase session token → backend verify qua /auth/v1/user.
+    """
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(status_code=503, detail="Supabase chưa cấu hình")
+
+    async with _httpx_supabase.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "apikey": settings.supabase_anon_key,
+            },
+        )
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=401,
+                detail=f"Invalid Supabase token ({resp.status_code})",
+            )
+        user = resp.json()
+
+    metadata = user.get("user_metadata") or {}
+    email = user.get("email") or ""
+    user_id = user.get("id") or ""
+
+    msnv = (
+        metadata.get("msnv")
+        or metadata.get("employee_id")
+        or (email.split("@")[0] if "@" in email else "")
+        or (user_id[:8] if user_id else "unknown")
+    )
+
+    return {
+        "msnv": str(msnv),
+        "role": str(metadata.get("role") or "user"),
+        "role_group": str(metadata.get("role_group") or ""),
+    }

@@ -31,7 +31,10 @@ export interface MapOptions {
   imageUrl: string;
 }
 
-/** Chuẩn hóa ngày về YYYY-MM-DD */
+// ============================================================
+// DATE / VALUE HELPERS
+// ============================================================
+
 function toIsoDate(value?: string | null): string | null {
   if (!value) return null;
   const s = String(value).trim();
@@ -85,17 +88,20 @@ const getString = (value: unknown): string => (
   value === null || value === undefined ? '' : String(value)
 );
 
-/** Chuẩn hóa ca: 'Đêm'/'dem'/'night' → 'dem', 'Ngày'/'ngay'/'day' → 'ngay' */
-const normalizeCa = (value: unknown): string => {
-  const raw = getString(value).trim();
+// ============================================================
+// CA + TIME HELPERS
+// ============================================================
+
+/** 'Đêm'/'dem'/'night' → 'dem', 'Ngày'/'ngay'/'day' → 'ngay' */
+const normalizeCa = (value: unknown): 'ngay' | 'dem' | '' => {
+  const raw = getString(value).trim().toLowerCase();
   if (!raw) return '';
-  const low = raw.toLowerCase();
-  if (low.includes('đêm') || low.includes('dem') || low === 'night') return 'dem';
-  if (low.includes('ngày') || low.includes('ngay') || low === 'day') return 'ngay';
-  return raw;
+  if (raw.includes('đêm') || raw.includes('dem') || raw === 'night') return 'dem';
+  if (raw.includes('ngày') || raw.includes('ngay') || raw === 'day') return 'ngay';
+  return '';
 };
 
-/** Đọc thời lượng: 45', 1h00', 4h45', 4^h45', 4g45, 4:45, 30p, 0.5h, số phút */
+/** Parse "45'", "1h00", "4h45", "30p", "0.5h" → phút */
 const parseMinutes = (value: unknown): number | null => {
   if (typeof value === 'number') {
     return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
@@ -128,62 +134,190 @@ const parseMinutes = (value: unknown): number | null => {
   return null;
 };
 
-/** Giờ HH:MM cộng thêm phút → HH:MM (wrap 24h) */
-const addMinutes = (hhmm: string, minutes: number): string => {
+/** HH:MM → phút từ 00:00 */
+const toMin = (hhmm: string): number => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
-  if (!m) {
-    const total = Math.max(0, minutes);
-    const hh = Math.floor(total / 60) % 24;
-    const mm = Math.round(total % 60);
-    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-  }
-  let total = parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + minutes;
-  total = ((total % (24 * 60)) + 24 * 60) % (24 * 60);
-  const hh = Math.floor(total / 60);
-  const mm = total % 60;
+  if (!m) return 0;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+};
+
+/** phút → HH:MM (wrap 24h) */
+const fromMin = (minutes: number): string => {
+  const n = ((minutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const hh = Math.floor(n / 60);
+  const mm = Math.round(n % 60);
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 };
 
-/** Tính giờ giữa 2 mốc HH:MM — xử lý wrap qua nửa đêm (00:00 < 17:00 → +24h) */
-const computeHoursFromClock = (start: string, end: string): number => {
-  const m1 = /^(\d{1,2}):(\d{2})$/.exec(start);
-  const m2 = /^(\d{1,2}):(\d{2})$/.exec(end);
-  if (!m1 || !m2) return 0;
-  const s = parseInt(m1[1], 10) * 60 + parseInt(m1[2], 10);
-  const e = parseInt(m2[1], 10) * 60 + parseInt(m2[2], 10);
-  const diff = e >= s ? e - s : (24 * 60 - s) + e;
-  return Math.round((diff / 60) * 10000) / 10000;
+// ============================================================
+// BREAK WINDOWS (nghỉ ăn cơm)
+// ============================================================
+
+interface BreakWindow { start: number; end: number; }
+
+const LUNCH_BREAKS: Record<'ngay' | 'dem' | '', BreakWindow[]> = {
+  ngay: [
+    { start: 11 * 60 + 30, end: 12 * 60 },      // 11:30 – 12:00
+  ],
+  dem: [
+    { start: 19 * 60, end: 19 * 60 + 30 },      // 19:00 – 19:30
+  ],
+  '': [],
 };
 
-/** Tìm giờ đầu tiên khác rỗng trong mảng tg_bat_dau / tg_ket_thuc của các dao */
-const getFirstToolTime = (
-  tools: Array<Record<string, any>>,
-  field: 'tg_bat_dau' | 'tg_ket_thuc',
-): string => {
-  for (const t of tools) {
-    const arr = t?.[field];
-    if (Array.isArray(arr) && arr.length) {
-      const v = arr[0];
-      if (v) return String(v);
+/**
+ * Phân bổ `workMinutes` phút work từ thời điểm `startHHMM`,
+ * bỏ qua các window nghỉ ăn cơm (tách block tại biên nghỉ).
+ *
+ * VD: allocateWork('10:00', 360, 'ngay')
+ *   → block 10:00–11:30 (1.5h) + block 12:00–16:30 (4.5h)
+ */
+function allocateWork(
+  startHHMM: string,
+  workMinutes: number,
+  ca: 'ngay' | 'dem' | '',
+): { blocks: Array<{ start: string; end: string; hours: number }>; endHHMM: string } {
+  if (workMinutes <= 0) {
+    return { blocks: [], endHHMM: startHHMM };
+  }
+
+  const breaks = LUNCH_BREAKS[ca];
+  let cursor = toMin(startHHMM);
+  let remaining = Math.round(workMinutes);
+  const blocks: Array<{ start: string; end: string; hours: number }> = [];
+
+  let safety = 30; // tránh loop vô hạn
+  while (remaining > 0 && safety-- > 0) {
+    // Đang trong break → nhảy ra khỏi break
+    const inside = breaks.find(b => cursor >= b.start && cursor < b.end);
+    if (inside) {
+      cursor = inside.end;
+      continue;
+    }
+
+    // Break tiếp theo sau cursor
+    const nextBreak = breaks
+      .filter(b => b.start > cursor)
+      .sort((a, b) => a.start - b.start)[0];
+
+    let canRun = remaining;
+    if (nextBreak) {
+      const distance = nextBreak.start - cursor;
+      if (distance > 0 && canRun > distance) {
+        canRun = distance;
+      }
+    }
+
+    if (canRun <= 0) {
+      cursor += 1;
+      continue;
+    }
+
+    blocks.push({
+      start: fromMin(cursor),
+      end: fromMin(cursor + canRun),
+      hours: Math.round((canRun / 60) * 10000) / 10000,
+    });
+
+    cursor += canRun;
+    remaining -= canRun;
+  }
+
+  return { blocks, endHHMM: fromMin(cursor) };
+}
+
+// ============================================================
+// TIME ENTRIES MAPPING (logic mới)
+// ============================================================
+
+/**
+ * ✅ LOGIC MỚI — chia gá phôi theo số lượng:
+ *  - N = ceil(so_luong) — số lần gá phôi
+ *  - Gá phôi (setup) = O + T chia đều N lần
+ *  - Chạy máy (work) = M chia đều N lần
+ *  - N=1 → gá 1 lần đầu ca rồi chạy liên tục
+ *  - N>1 → xen kẽ: gá → chạy → gá → chạy → ...
+ *  - Tôn trọng nghỉ ăn cơm (ca ngày 11:30–12:00; ca đêm 19:00–19:30)
+ */
+const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work') => {
+  // Case A: đã có explicit entries (ưu tiên trước)
+  const keys = kind === 'setup'
+    ? ['setup_time_entries', 'setupTimeEntries']
+    : ['work_time_entries', 'workTimeEntries'];
+  const input = getValue(fields, keys);
+  if (Array.isArray(input) && input.length > 0) {
+    const entries = input.map((entry: Record<string, any>) => ({
+      start: getString(getValue(entry, ['start', 'thoiGianBatDau', 'thoi_gian_bat_dau'])),
+      end: getString(getValue(entry, ['end', 'thoiGianKetThuc', 'thoi_gian_ket_thuc'])),
+      hours: getNumber(getValue(entry, ['hours', 'soGio', 'so_gio'])),
+    })).filter((e) => e.start || e.end || e.hours > 0);
+    if (entries.length > 0) return entries;
+  }
+
+  const tools = Array.isArray(fields.dung_cu_cat) ? fields.dung_cu_cat : [];
+  const totalStart = getString(getValue(fields, ['thoi_gian_bat_dau_tong']))
+    || (Array.isArray(tools[0]?.tg_bat_dau) && tools[0].tg_bat_dau[0] ? String(tools[0].tg_bat_dau[0]) : '')
+    || '';
+  const ca = normalizeCa(getValue(fields, ['ca']));
+
+  const O = parseMinutes(getValue(fields, ['thoi_gian_chinh_may_offset', 'thoiGianChinhMayOffset'])) ?? 0;
+  const T = parseMinutes(getValue(fields, ['thoi_gian_thay_phoi_ga_phoi', 'thoiGianThayPhoiGaPhoi'])) ?? 0;
+  const M = parseMinutes(getValue(fields, ['thoi_gian_thuc_te_chay_may', 'thoiGianThucTeChayMay'])) ?? 0;
+
+  // Không có đủ data → fallback logic cũ (per-tool)
+  if (!totalStart || (O + T + M === 0)) {
+    if (kind === 'work') {
+      const perTool: Array<{ start: string; end: string; hours: number }> = [];
+      for (const t of tools) {
+        const starts = Array.isArray(t?.tg_bat_dau) ? t.tg_bat_dau : [];
+        const ends = Array.isArray(t?.tg_ket_thuc) ? t.tg_ket_thuc : [];
+        const len = Math.min(starts.length, ends.length);
+        for (let i = 0; i < len; i++) {
+          const s = starts[i] ? String(starts[i]).trim() : '';
+          const e = ends[i] ? String(ends[i]).trim() : '';
+          if (s && e) {
+            perTool.push({ start: s, end: e, hours: computeHoursFromClock(s, e) });
+          }
+        }
+      }
+      return perTool;
+    }
+    return [];
+  }
+
+  // Số lần gá phôi = ceil(so_luong)
+  const soLuong = getNumber(getValue(fields, ['so_luong', 'soLuongHoanThanh']), 0);
+  const N = Math.max(1, Math.ceil(soLuong || 0));
+
+  // Chia đều O+T cho N lần gá, M cho N lần chạy
+  const setupEach = (O + T) / N;
+  const workEach = M / N;
+
+  let cursor = totalStart;
+  const setupBlocks: Array<{ start: string; end: string; hours: number }> = [];
+  const workBlocks: Array<{ start: string; end: string; hours: number }> = [];
+
+  for (let i = 0; i < N; i++) {
+    // Gá phôi lần i
+    if (setupEach > 0) {
+      const res = allocateWork(cursor, setupEach, ca);
+      setupBlocks.push(...res.blocks);
+      cursor = res.endHHMM;
+    }
+    // Chạy máy lần i
+    if (workEach > 0) {
+      const res = allocateWork(cursor, workEach, ca);
+      workBlocks.push(...res.blocks);
+      cursor = res.endHHMM;
     }
   }
-  return '';
+
+  return kind === 'setup' ? setupBlocks : workBlocks;
 };
 
-/** Tìm giờ CUỐI CÙNG khác rỗng (quét ngược từ dao cuối) */
-const getLastToolTime = (
-  tools: Array<Record<string, any>>,
-  field: 'tg_bat_dau' | 'tg_ket_thuc',
-): string => {
-  for (let i = tools.length - 1; i >= 0; i--) {
-    const arr = tools[i]?.[field];
-    if (Array.isArray(arr) && arr.length) {
-      const v = arr[arr.length - 1];
-      if (v) return String(v);
-    }
-  }
-  return '';
-};
+// ============================================================
+// TOOL MAPPING
+// ============================================================
 
 const mapToolEntries = (fields: OCRFieldsRaw) => {
   const input = Array.isArray(fields.dung_cu_cat)
@@ -201,16 +335,14 @@ const mapToolEntries = (fields: OCRFieldsRaw) => {
     let ten = getString(getValue(tool, ['ten_dung_cu_cat', 'tenDao'])).trim();
     let loai = getString(getValue(tool, ['loai_dao', 'loai'])).trim();
 
-    // Ditto mark resolution (fallback nếu backend chưa resolve)
     if (!ten || ten === '"' || ten === '”' || ten === "''") ten = prevTen;
     if (!loai || loai === '"' || loai === '”' || loai === "''") loai = prevLoai;
 
     if (ten) prevTen = ten;
     if (loai) prevLoai = loai;
 
-    // ✅ Đọc nội dung công việc per-tool (backend trả ở đây)
     let ndv = getString(getValue(tool, ['noi_dung_cong_viec', 'noiDungCongViec'])).trim();
-    ndv = ndv.replace(/^[-–—•]\s*/, '').trim(); // bỏ "- " đầu dòng
+    ndv = ndv.replace(/^[-–—•]\s*/, '').trim();
 
     return {
       tenDao: ten,
@@ -226,82 +358,22 @@ const mapToolEntries = (fields: OCRFieldsRaw) => {
       buocTienDao: getValue(tool, ['buoc_tien_dao', 'buocTienDao'], ''),
       tgBatDau: '',
       tgKetThuc: '',
-      noiDungCongViec: ndv,  // ✅ có giá trị
+      noiDungCongViec: ndv,
       donGia: getNumber(getValue(tool, ['donGia', 'don_gia'])),
       thanhTien: getNumber(getValue(tool, ['thanhTien', 'thanh_tien'])),
     };
   });
 };
 
-const formatDuration = (minutes: number): string => {
-  const totalMinutes = Math.round(minutes);
-  const hours = Math.floor(totalMinutes / 60) % 24;
-  const rem = totalMinutes % 60;
-  return `${String(hours).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-};
+// ============================================================
+// EXTRA HELPERS
+// ============================================================
 
-/**
- * ✅ FIXED:
- * - kind='work': tạo 1 entry cho MỖI dao có đủ start + end (17:00–19:00, 19:30–00:00)
- *   → tổng 6h30' khớp "Tổng T.gian" trên phiếu.
- * - kind='setup': start = giờ bắt đầu dao đầu (17:00), end = start + setup minutes (17:45)
- */
-const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work') => {
-  const keys = kind === 'setup'
-    ? ['setup_time_entries', 'setupTimeEntries']
-    : ['work_time_entries', 'workTimeEntries'];
-  const input = getValue(fields, keys);
-
-  // Case A: đã có explicit entries
-  if (Array.isArray(input) && input.length > 0) {
-    const entries = input.map((entry: Record<string, any>) => ({
-      start: getString(getValue(entry, ['start', 'thoiGianBatDau', 'thoi_gian_bat_dau'])),
-      end: getString(getValue(entry, ['end', 'thoiGianKetThuc', 'thoi_gian_ket_thuc'])),
-      hours: getNumber(getValue(entry, ['hours', 'soGio', 'so_gio'])),
-    })).filter((e) => e.start || e.end || e.hours > 0);
-    if (entries.length > 0) return entries;
-  }
-
-  const tools = Array.isArray(fields.dung_cu_cat) ? fields.dung_cu_cat : [];
-  const totalStart = getString(getValue(fields, ['thoi_gian_bat_dau_tong']));
-  const totalEnd = getString(getValue(fields, ['thoi_gian_ket_thuc_tong']));
-  const minuteKeys = kind === 'setup'
-    ? ['thoi_gian_thay_phoi_ga_phoi', 'thoiGianThayPhoiGaPhoi']
-    : ['thoi_gian_thuc_te_chay_may', 'thoiGianThucTeChayMay'];
-  const minutes = parseMinutes(getValue(fields, minuteKeys)) ?? 0;
-
-  // WORK: ưu tiên tạo entry per-tool
-  if (kind === 'work') {
-    const perTool: Array<{ start: string; end: string; hours: number }> = [];
-    for (const t of tools) {
-      const s = Array.isArray(t?.tg_bat_dau) && t.tg_bat_dau[0] ? String(t.tg_bat_dau[0]) : '';
-      const e = Array.isArray(t?.tg_ket_thuc) && t.tg_ket_thuc[0] ? String(t.tg_ket_thuc[0]) : '';
-      if (s && e) {
-        perTool.push({ start: s, end: e, hours: computeHoursFromClock(s, e) });
-      }
-    }
-    if (perTool.length > 0) return perTool;
-
-    // Fallback: 1 entry từ start dao đầu → end dao cuối CÓ GIÁ TRỊ
-    const start = totalStart || getFirstToolTime(tools, 'tg_bat_dau');
-    const end = totalEnd || getLastToolTime(tools, 'tg_ket_thuc');
-    if (start && end) {
-      return [{ start, end, hours: computeHoursFromClock(start, end) }];
-    }
-    // Fallback cuối: dùng minutes (M row)
-    if (minutes > 0) {
-      const s = start || '00:00';
-      return [{ start: s, end: addMinutes(s, minutes), hours: minutes / 60 }];
-    }
-    return [];
-  }
-
-  // SETUP: start = giờ dao đầu, end = start + T (45')
-  if (minutes > 0) {
-    const start = totalStart || getFirstToolTime(tools, 'tg_bat_dau') || '00:00';
-    return [{ start, end: addMinutes(start, minutes), hours: minutes / 60 }];
-  }
-  return [];
+const computeHoursFromClock = (start: string, end: string): number => {
+  const s = toMin(start);
+  const e = toMin(end);
+  const diff = e >= s ? e - s : (24 * 60 - s) + e;
+  return Math.round((diff / 60) * 10000) / 10000;
 };
 
 const getTotalHours = (entries: Array<{ hours: number }>) => (
@@ -316,26 +388,21 @@ const toProductionFormTimeEntries = (entries: Array<{ start: string; end: string
   }))
 );
 
-/** ✅ Nội dung gia công: ưu tiên top-level, fallback join từ toolEntries */
 const getMachiningDescription = (
   fields: OCRFieldsRaw,
   toolEntries: ReturnType<typeof mapToolEntries>,
 ): string => {
   const desc = getValue(fields, ['noi_dung_gia_cong', 'noiDungGiaCong']);
   if (desc) return getString(desc);
-
-  // Fallback: join noiDungCongViec của các dao (đã strip "- ")
   return toolEntries
     .map((t) => (t.noiDungCongViec || '').trim())
     .filter(Boolean)
     .join('\n');
 };
 
-/** ✅ nguoiKiemTra: KHÔNG nhận boolean `true` từ co_chu_ky_kiem_tra */
 const getNguoiKiemTra = (fields: OCRFieldsRaw): string => {
   const direct = getValue(fields, ['nguoi_kiem_tra', 'nguoiKiemTra']);
   if (direct) return getString(direct).trim();
-
   const fallback = fields.co_chu_ky_kiem_tra;
   if (typeof fallback === 'string') {
     const trimmed = fallback.trim();
@@ -346,6 +413,10 @@ const getNguoiKiemTra = (fields: OCRFieldsRaw): string => {
   return '';
 };
 
+// ============================================================
+// PUBLIC MAPPERS
+// ============================================================
+
 export function mapOcrFieldsToProductionFormData(fields: OCRFieldsRaw) {
   const toolEntries = mapToolEntries(fields);
   const setupEntries = mapTimeEntries(fields, 'setup');
@@ -354,7 +425,7 @@ export function mapOcrFieldsToProductionFormData(fields: OCRFieldsRaw) {
 
   return {
     ngayThang: toIsoDate(getValue(fields, ['ngay', 'ngayThang'])) || '',
-    ca: normalizeCa(getValue(fields, ['ca'])),  // ✅ 'Đêm' → 'dem'
+    ca: normalizeCa(getValue(fields, ['ca'])),
     maySanXuat: getString(getValue(fields, ['may', 'maySanXuat'])),
     duAn: projectCode,
     tenDuAn: getString(getValue(fields, ['ten_du_an', 'khach_hang', 'tenDuAn'])),

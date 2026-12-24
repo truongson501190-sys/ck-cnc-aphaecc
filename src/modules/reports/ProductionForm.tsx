@@ -277,7 +277,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
   const [inspectors, setInspectors] = useState<string[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [machines, setMachines] = useState<Machine[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);   // ← line 279
   const [categoryTypes, setCategoryTypes] = useState<CategoryType[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -287,12 +287,35 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
   const [isProjectDropdownOpen, setIsProjectDropdownOpen] = useState(false);
   const [openCombobox, setOpenCombobox] = useState<Record<number, boolean>>({});
 
+  // ✅ FIX: AUTO-FILL tenDuAn KHI duAn ĐƯỢC SET (OCR hoặc bất kỳ nguồn nào)
   useEffect(() => {
-    if (initialData) {
-      const duAnVal = getValue(initialData, ['duAn', 'maDuAn'], '');
-      if (duAnVal) setProjectSearch(String(duAnVal));
+    const duAn = String(formData.duAn || '').trim();
+    if (!duAn) return;
+    if (formData.tenDuAn) return; // đã có tên → bỏ qua
+
+    // Chuẩn hóa: bỏ prefix AL-, bỏ space, uppercase
+    const normalizeCode = (s: string) =>
+      s.trim().toUpperCase().replace(/^AL[-\s]*/i, '').replace(/\s+/g, '');
+
+    const targetNorm = normalizeCode(duAn);
+    if (!targetNorm) return;
+
+    // Tìm trong `projects` state (KHÔNG phải masterData.projects vì rỗng)
+    const found = projects.find((p: any) => {
+      const pCode = String(p?.maDuAn ?? p?.code ?? '').trim();
+      return normalizeCode(pCode) === targetNorm;
+    });
+
+    if (found) {
+      const name = found.tenDuAn || '';
+      if (name) {
+        setFormData((prev: any) => ({
+          ...prev,
+          tenDuAn: String(name),
+        }));
+      }
     }
-  }, [initialData]);
+  }, [formData.duAn, formData.tenDuAn, projects]);
 
   const LazyScanner = React.lazy(() => import('@/components/QRCodeScanner').then(mod => ({ default: mod.QRCodeScanner }))) as unknown as React.ComponentType<{ onDetected?: (text: string) => void }>;
 
@@ -470,7 +493,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
       ...prev,
       tgTrenCa: machiningHours,
       tgGaPhoi: setupHours,
-      ca: shift,
+      ca: prev.ca || shift,
       workTimeEntries: machiningEntries,
       setupTimeEntries: setupEntries,
     }));
@@ -1014,12 +1037,12 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
           </Card>
 
           {/* Thời gian gia công */}
-          <OptimizedTimeInput 
-            onTimeChange={handleTimeChange} 
-            initialMachiningEntries={formData.workTimeEntries} 
-            initialSetupEntries={formData.setupTimeEntries} 
+          <OptimizedTimeInput
+            onTimeChange={handleTimeChange}
+            initialMachiningEntries={formData.workTimeEntries}
+            initialSetupEntries={formData.setupTimeEntries}
+            initialShift={formData.ca}   
           />
-
           {/* Nhân sự */}
           <Card className="border-slate-200 shadow-sm">
             <CardHeader className="border-b border-slate-100 bg-slate-50/50">

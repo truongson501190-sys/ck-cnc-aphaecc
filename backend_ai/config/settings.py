@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     
     # Vision
     vision_model: str = "qwen2.5-vl"
-    ollama_url: str = "http://localhost:11434/api/generate"
+    ollama_url: str = "http://localhost:11434"
     qwen_model_name: str = "qwen2.5-vl"
     enable_llm: bool = False
     
@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8002
     cors_origins_str: str = Field(
-        default="http://localhost:3000,http://localhost:3002,http://localhost:5173,http://localhost:5174",
+        default="http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174",
         validation_alias=AliasChoices("CORS_ORIGINS", "CORS_ORIGINS_STR"),
     )
     

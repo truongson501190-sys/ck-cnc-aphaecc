@@ -741,7 +741,10 @@ export default function ProductionReportPage() {
       so_ban_ve: editedFields.banVeSo,
       chi_tiet_so: editedFields.chiTietSo,
       ten_chi_tiet: editedFields.tenChiTiet,
-      noi_dung_gia_cong: editedFields.noiDungGiaCong,
+      noi_dung_gia_cong:
+        editedFields.noiDungGiaCong ||
+        ocrFields.noi_dung_gia_cong ||
+      '',
       so_luong: editedFields.soLuongHoanThanh,
       vat_lieu: editedFields.vatLieu,
       ng_cong_so: editedFields.nguyenCongSo,
