@@ -44,8 +44,14 @@ export interface ProductionPlanEntry {
   /** Ngày bắt đầu Hold (yyyy-MM-dd). null/undefined = không đang Hold. */
   holdStartDate?: string | null;
 
+  /** Mốc thời gian bắt đầu Hold (ISO datetime hoặc yyyy-MM-dd). Dùng để đếm giờ Hold chính xác. */
+  holdStartAt?: string | null;
+
   /** Lý do Hold (lưu trong raw_data, GIỮ LẠI cả khi đã bỏ Hold để mở lại Edit vẫn thấy). */
   holdReason?: string | null;
+
+  /** Loại Hold: priority (ưu tiên job khác) | maintenance (bảo trì/ngừng máy) | other (lý do khác). */
+  holdType?: 'priority' | 'maintenance' | 'other' | null;
 
   status:
     | 'planned'

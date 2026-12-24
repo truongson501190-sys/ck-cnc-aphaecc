@@ -98,6 +98,7 @@ import {
 } from '@/features/production-plan/domain/planConflict';
 import {
   cascadeAutoProgressActualDates,
+  cascadeManualActualDates,
   findPreviousActiveActualFinish,
   getActualDurationCalendarDays,
   getTailAttachState,
@@ -685,30 +686,47 @@ function addWorkingDaysAfter(
 }
 
 /**
- * Số NGÀY CÔNG bị mất trong lúc Job bị Hold = số ngày làm việc trong
- * [holdStart, todayStr] (tính cả hai đầu), bỏ Chủ nhật + downtime + ngày nghỉ.
- * holdStart > todayStr → 0; cùng ngày được tính nếu máy có capacity.
+ * Số GIỜ làm việc thực tế bị mất trong lúc Hold, từ holdStartAt → resumeAt.
+ * - Bỏ Chủ nhật + ngoài giờ ca + downtime (theo machine calendar).
+ * - Cùng ngày làm việc → 0h (không cộng thêm 1 ngày công).
+ * - holdStartAt > resumeAt → 0h.
+ * Trả về { hours, days }: days = hours / giờ-ca (KHÔNG làm tròn lên).
  */
-function countHoldWorkingDays(args: {
+function countHoldWorkingHours(args: {
   machine: string;
   shiftValue: string;
-  holdStart: string;
-  todayStr: string;
+  holdStartAt: string;
+  resumeAt: string;
   skipSunday: boolean;
   downtime: CalendarDowntime[];
-}): number {
-  const { machine, shiftValue, holdStart, todayStr, skipSunday, downtime } = args;
-  if (!holdStart || holdStart > todayStr) return 0;
-  const start = parseISO(holdStart);
-  if (!isValid(start)) return 0;
+}): { hours: number; days: number } {
+  const { machine, shiftValue, holdStartAt, resumeAt, skipSunday, downtime } = args;
+  if (!holdStartAt || !resumeAt) return { hours: 0, days: 0 };
+  // Chuẩn hóa về ngày (yyyy-MM-dd) để đếm theo capacity theo ngày.
+  const startStr = format(parseISO(holdStartAt), 'yyyy-MM-dd');
+  const endStr = format(parseISO(resumeAt), 'yyyy-MM-dd');
+  if (!isValid(parseISO(startStr)) || !isValid(parseISO(endStr))) return { hours: 0, days: 0 };
+  // Cùng ngày → 0h (không cộng bù).
+  if (startStr === endStr) return { hours: 0, days: 0 };
+  if (startStr > endStr) return { hours: 0, days: 0 };
+
   const calendar = getShiftCalendarCached(machine, shiftValue, skipSunday);
-  return countWorkingDaysInRange({
-    machine,
-    startDate: format(start, 'yyyy-MM-dd'),
-    endDate: todayStr,
-    calendar,
-    downtime,
-  });
+  // Đếm tổng giờ capacity của các ngày trong (startStr, endStr] — KHÔNG tính ngày bắt đầu Hold
+  // (ngày đó máy vẫn chạy bình thường, Hold chỉ có hiệu lực từ ngày kế tiếp).
+  const cursor = parseISO(startStr);
+  cursor.setDate(cursor.getDate() + 1);
+  const end = parseISO(endStr);
+  let totalHours = 0;
+  while (cursor <= end) {
+    const d = format(cursor, 'yyyy-MM-dd');
+    const cap = getMachineDayCapacity({ machine, date: d, calendar, downtime });
+    totalHours += cap.totalHours;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  const shiftHours = featureGetEffectiveHoursPerDay(shiftValue || '10h/2shift');
+  const days = shiftHours > 0 ? totalHours / shiftHours : 0;
+  return { hours: totalHours, days };
 }
 
 function calculateFinishDateForPlan(args: {
@@ -851,7 +869,9 @@ const emptyFormState: Omit<ExtendedPlanEntry, 'id'> = {
   status: 'planned',
   note: '',
   holdStartDate: null,
+  holdStartAt: null,
   holdReason: '',
+  holdType: null,
 };
 
 // ============================================================================
@@ -1111,6 +1131,11 @@ export function ProductionPlan() {
   const [transferMachine, setTransferMachine] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  // Confirm dialog khi Hold loại "priority" — hỏi dừng job đang chạy hay để chạy xong.
+  const [priorityHoldConfirm, setPriorityHoldConfirm] = useState<{
+    runningJob: ExtendedPlanEntry | null;
+    pendingHoldType: ExtendedPlanEntry['holdType'];
+  } | null>(null);
   const [isTransferDialogOpen, setIsTransferDialogOpen] = useState(false);
   const [isDowntimeDialogOpen, setIsDowntimeDialogOpen] = useState(false);
   const [downtimeMachine, setDowntimeMachine] = useState('');
@@ -1672,9 +1697,11 @@ export function ProductionPlan() {
     plans,
     selectedPlan,
     formData.machine,
+    formData.shift,
     formData.actualStart,
     formData.actualFinish,
     skipSunday,
+    machineDowntime,
   ]);
 
   const tailAttachState = useMemo(
@@ -1947,6 +1974,77 @@ export function ProductionPlan() {
     });
   };
 
+  /**
+   * Cascade Actual dates cho nhóm MANUAL (không autoProgress).
+   * Job FIXED/COMPLETED giữ nguyên; job chưa xong nối đuôi sau Act. Finish của job liền trước.
+   * Trả về plans đã cập nhật Actual Start/Finish + sortOrder.
+   */
+  const cascadeManualActualSchedule = (
+    machine: string,
+    orderedJobs: ExtendedPlanEntry[],
+    currentPlans: ExtendedPlanEntry[] = plans,
+    updateSortOrder = true,
+    manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>
+  ): ExtendedPlanEntry[] => {
+    const jobs = orderedJobs.filter((job) => job.machine === machine);
+    const activeJobs = jobs.filter((job) => job.status !== 'hold');
+    const orderMap = updateSortOrder
+      ? new Map(jobs.map((job, index) => [job.id, index + 1]))
+      : null;
+    const actualDates = cascadeManualActualDates(activeJobs, {
+      getWorkingDays: (job) =>
+        Math.max(
+          0,
+          derivePlanDays(Number(job.totalHours) || 0, job.shift) ||
+            Number(job.days) ||
+            0
+        ),
+      startFromFinish: (finish, job, workingDays) => {
+        const calendar = getShiftCalendarCached(machine, job.shift, skipSunday);
+        let cursor = parseISO(finish);
+        let remaining = Math.ceil(workingDays);
+        if (remaining <= 0) return finish;
+        for (let i = 0; i < 3660; i += 1) {
+          const date = format(cursor, 'yyyy-MM-dd');
+          if (
+            getMachineDayCapacity({ machine, date, calendar, downtime: machineDowntime })
+              .totalHours > 0
+          ) {
+            remaining -= 1;
+            if (remaining <= 0) return date;
+          }
+          cursor = addDays(cursor, -1);
+        }
+        return finish;
+      },
+      findFirstAvailableAfter: (finish, job) =>
+        findFirstAvailableOnOrAfter(finish, machine, job.shift, skipSunday, machineDowntime),
+      finishFromStart: (start, job, duration) =>
+        duration.calendarDays !== null
+          ? format(addDays(parseISO(start), duration.calendarDays), 'yyyy-MM-dd')
+          : addWorkingDaysAfter(
+              start,
+              duration.workingDays - 1,
+              machine,
+              job.shift,
+              skipSunday,
+              machineDowntime
+            ),
+    }, manualOverrides);
+
+    return currentPlans.map((plan) => {
+      if (plan.machine !== machine) return plan;
+      const rank = orderMap?.get(plan.id);
+      const actual = actualDates.get(plan.id);
+      if (rank === undefined && !actual) return plan;
+      return {
+        ...plan,
+        ...(actual ?? {}),
+        ...(rank !== undefined ? { sortOrder: rank } : {}),
+      };
+    });
+  };
+
   const notifyActualCascadeResult = (
     label: string,
     next: ExtendedPlanEntry[],
@@ -1988,6 +2086,15 @@ export function ProductionPlan() {
         ? { ...plan, sortOrder: orderMap.get(plan.id) }
         : plan
     );
+    // Nhóm MANUAL (không autoProgress): cascade Actual dates — job fixed/completed giữ nguyên,
+    // job chưa xong nối đuôi sau Act. Finish của job liền trước, tính lại Act. Finish theo Days.
+    const manualCascade = cascadeManualActualSchedule(
+      machine,
+      fullMachineOrder,
+      plans,
+      true,
+      new Map([...buildManualActualOverrides(plans), ...manualActualOverridesRef.current])
+    );
     const next = hasAutoProgress
       ? recalculateAutoProgressMachine(
           machine,
@@ -1996,7 +2103,7 @@ export function ProductionPlan() {
           true,
           new Map([...buildManualActualOverrides(plans), ...manualActualOverridesRef.current])
         )
-      : sortOnly;
+      : manualCascade;
     if (!(await savePlans(next))) return;
     const hasWarning = notifyActualCascadeResult(
       `đổi thứ tự máy ${machine}`,
@@ -2007,7 +2114,7 @@ export function ProductionPlan() {
       toast.success(
         hasAutoProgress
           ? `Đã đổi thứ tự và tính lại Actual theo autoProgress cho máy ${machineLabel(machine)}`
-          : `Đã đổi thứ tự; giữ nguyên Actual của máy ${machineLabel(machine)}`
+          : `Đã đổi thứ tự và cascade Actual cho máy ${machineLabel(machine)}`
       );
     }
   };
@@ -2446,6 +2553,11 @@ export function ProductionPlan() {
       // Dùng getTodayStr() TƯƠI: mốc này là nguồn cho phép đếm cộng bù về sau nên phải đúng ngày.
       if (next.status === 'hold' && !next.holdStartDate) {
         next.holdStartDate = getTodayStr();
+        next.holdStartAt = new Date().toISOString();
+      }
+      // Khi bật Hold mà chưa chọn holdType → mặc định 'other'.
+      if (next.status === 'hold' && !next.holdType) {
+        next.holdType = 'other';
       }
 
       // Q1=B / Q3=A: CHỈ với Job MỚI (chưa có selectedPlan) — chọn/đổi máy → gợi ý Act. Start
@@ -3018,33 +3130,39 @@ export function ProductionPlan() {
 
     // ---- BỎ Hold → cộng bù thời gian Hold vào Act. Finish ----
     // Kích hoạt khi Job TRƯỚC ĐÓ đang hold (selectedPlan.status === 'hold') và giờ chuyển sang
-    // trạng thái khác. Thời gian Hold = số ngày công đã trôi qua trong lúc hold (bỏ CN + downtime).
+    // trạng thái khác. Thời gian Hold = số GIỜ làm việc thực tế trong lúc hold (bỏ CN + ngoài giờ ca
+    // + downtime). holdDays = holdHours / giờ-ca (KHÔNG làm tròn lên). Cùng ngày → 0h.
     // Lấy "hôm nay" TƯƠI ngay tại thời điểm Lưu — không dùng state (có thể cũ nếu app mở qua đêm).
     const saveTodayStr = getTodayStr();
+    const saveResumeIso = new Date().toISOString();
     let holdAdjustedFinish = formData.actualFinish;
     let holdAdjustedNote = formData.note;
     let holdAdjustedStartDate: string | null = formData.holdStartDate ?? null;
+    let holdAdjustedStartAt: string | null = formData.holdStartAt ?? null;
     const unHold = selectedPlan?.status === 'hold' && formData.status !== 'hold';
     // Đọc mốc Hold: ưu tiên selectedPlan (giá trị gốc trong DB), fallback formData.
     // Khai báo ở ngoài để dùng lại cho bước cascade nối đuôi phía sau.
     const unHoldHoldStart = selectedPlan?.holdStartDate || formData.holdStartDate || '';
+    const unHoldHoldStartAt =
+      selectedPlan?.holdStartAt || formData.holdStartAt || unHoldHoldStart || '';
+    const unHoldHoldType = selectedPlan?.holdType || formData.holdType || null;
     if (unHold) {
       const holdStart = unHoldHoldStart;
-      if (!holdStart) {
-        // Không có mốc Hold → không thể tính cộng bù. Báo rõ thay vì "im lặng không làm gì".
+      const holdStartAt = unHoldHoldStartAt;
+      if (!holdStart && !holdStartAt) {
         toast.warning(
-          'Job đang Hold nhưng thiếu ngày bắt đầu Hold (hold_start_date trống) — không cộng bù ngày công.'
+          'Job đang Hold nhưng thiếu mốc bắt đầu Hold (holdStartAt/holdStartDate trống) — không cộng bù.'
         );
       } else {
-        const holdDays = countHoldWorkingDays({
+        const { hours: holdHours, days: holdDays } = countHoldWorkingHours({
           machine: machineValue,
           shiftValue: formData.shift,
-          holdStart,
-          todayStr: saveTodayStr,
+          holdStartAt: holdStartAt || holdStart,
+          resumeAt: saveResumeIso,
           skipSunday,
           downtime: machineDowntime,
         });
-        if (holdDays > 0) {
+        if (holdHours > 0 || holdDays > 0) {
           // Ưu tiên Act. Finish hiện tại; trống → Act. Start + Days; trống cả hai → hôm nay.
           const baseFinish =
             formData.actualFinish ||
@@ -3058,35 +3176,49 @@ export function ProductionPlan() {
                 )
               : '') ||
             saveTodayStr;
-          holdAdjustedFinish = addWorkingDaysAfter(
-            baseFinish,
-            holdDays,
-            machineValue,
-            formData.shift,
-            skipSunday,
-            machineDowntime
-          );
+          // Cộng holdDays (lẻ, không làm tròn) vào Act. Finish bằng addWorkingDaysAfter (ceil trong).
+          // Nếu holdDays < 1 (VD 0.5) vẫn cộng ít nhất 1 ngày công để Act. Finish dịch về sau.
+          const holdDaysToApply = holdDays > 0 ? Math.max(1, Math.ceil(holdDays)) : 0;
+          if (holdDaysToApply > 0) {
+            holdAdjustedFinish = addWorkingDaysAfter(
+              baseFinish,
+              holdDaysToApply,
+              machineValue,
+              formData.shift,
+              skipSunday,
+              machineDowntime
+            );
+          }
         } else {
-          toast.info('Bỏ Hold: không có ngày công nào bị mất — không cộng bù.');
+          toast.info('Bỏ Hold: không có giờ nào bị mất (cùng ngày) — không cộng bù.');
         }
-        // Ghi log lên Note khi BỎ Hold (kể cả +0 nc). Kèm Lý do Hold đã nhập (nếu có) để lưu
-        // vết; holdReason vẫn được GIỮ trong entry (không xoá) để mở lại Edit thấy lý do cũ.
+        // Ghi log lên Note khi BỎ Hold (kể cả +0h). Kèm loại + lý do Hold để lưu vết.
         const holdReasonText = (formData.holdReason || '').trim();
+        const holdTypeLabel =
+          unHoldHoldType === 'priority'
+            ? 'Ưu tiên job khác'
+            : unHoldHoldType === 'maintenance'
+            ? 'Bảo trì / Ngừng máy'
+            : unHoldHoldType === 'other'
+            ? 'Lý do khác'
+            : 'Không phân loại';
         holdAdjustedNote = `${formData.note || ''} | [Hold ${formatDateVN(
           holdStart
-        )} → ${formatDateVN(saveTodayStr)}: +${holdDays} ngày công]${
-          holdReasonText ? ` [Lý do Hold: ${holdReasonText}]` : ''
-        }`;
+        )} → ${formatDateVN(saveTodayStr)}: +${holdHours}h (~${holdDays.toFixed(1)} ngày)][${
+          holdTypeLabel
+        }]${holdReasonText ? ` [Lý do: ${holdReasonText}]` : ''}`;
       }
     }
 
     // Đây là nơi DUY NHẤT chốt mốc Hold:
-    //   - Job đang Hold → giữ mốc (nếu trống thì lấy hôm nay).
-    //   - Job KHÔNG Hold (bỏ Hold, hoặc chưa từng Hold) → xoá mốc.
+    //   - Job đang Hold → giữ mốc (nếu trống thì lấy hôm nay + ISO datetime).
+    //   - Job KHÔNG Hold (bỏ Hold, hoặc chưa từng Hold) → xoá mốc + holdType.
     if (formData.status === 'hold') {
       if (!holdAdjustedStartDate) holdAdjustedStartDate = saveTodayStr;
+      if (!holdAdjustedStartAt) holdAdjustedStartAt = new Date().toISOString();
     } else {
       holdAdjustedStartDate = null;
+      holdAdjustedStartAt = null;
     }
 
     const entry = normalizePlanQuantities({
@@ -3095,6 +3227,8 @@ export function ProductionPlan() {
       actualFinish: holdAdjustedFinish,
       note: holdAdjustedNote,
       holdStartDate: holdAdjustedStartDate,
+      holdStartAt: holdAdjustedStartAt,
+      holdType: formData.status === 'hold' ? (formData.holdType || 'other') : null,
       manualActualStart:
         actualStartManualRef.current || formData.manualActualStart === true,
       manualActualFinish:
@@ -3190,7 +3324,7 @@ export function ProductionPlan() {
             false,
             manualActualOverridesRef.current
           )
-        : cascadeActualSchedule(
+        : cascadeManualActualSchedule(
             machineValue,
             ordered,
             machineBalancedCandidate,
@@ -3327,19 +3461,19 @@ export function ProductionPlan() {
     const d = parseISO(dateStr);
     return isValid(d) ? format(d, 'dd/MM/yyyy') : dateStr;
   };
-  // Số ngày công đã trôi qua trong lúc Hold (CHỈ ĐỂ HIỂN THỊ cạnh checkbox Hold trong dialog).
-  // Cùng công thức với holdDaysLost trên bảng: đếm [holdStart + 1, hôm nay], bỏ CN + downtime.
-  const formHoldDays =
+  // Số GIỜ làm việc đã trôi qua trong lúc Hold (CHỈ ĐỂ HIỂN THỊ trong dialog).
+  // Theo countHoldWorkingHours: bỏ CN + ngoài giờ ca + downtime. Cùng ngày → 0h.
+  const formHoldHours =
     formData.status === 'hold' && formData.holdStartDate
-      ? countHoldWorkingDays({
+      ? countHoldWorkingHours({
           machine: formData.machine,
           shiftValue: formData.shift,
-          holdStart: formData.holdStartDate,
-          todayStr,
+          holdStartAt: formData.holdStartAt || formData.holdStartDate,
+          resumeAt: new Date().toISOString(),
           skipSunday,
           downtime: machineDowntime,
         })
-      : 0;
+      : { hours: 0, days: 0 };
   // Hiển thị số gọn: bỏ phần thập phân thừa (.00), giữ tối đa 2 chữ số khi có phần lẻ.
   const formatNumber = (val?: number) => {
     const n = Number(val);
@@ -3928,18 +4062,18 @@ export function ProductionPlan() {
                       // "Bảo trì / Ngừng máy" (máy ngừng trong khoảng Kế hoạch) nay gộp vào nhóm Hold.
                       const isMaintenance = isPlanInMaintenance(plan, machineDowntime);
                       const inHoldGroup = isHold || isMaintenance;
-                      // Số ngày công đã trôi qua trong lúc Hold (tính đến hôm nay, chỉ hiển thị dự kiến).
-                      const holdDaysLost =
+                      // Số GIỜ làm việc đã trôi qua trong lúc Hold (tính đến hôm nay, chỉ hiển thị dự kiến).
+                      const holdHoursLost =
                         isHold && plan.holdStartDate
-                          ? countHoldWorkingDays({
+                          ? countHoldWorkingHours({
                               machine: plan.machine,
                               shiftValue: plan.shift,
-                              holdStart: plan.holdStartDate,
-                              todayStr,
+                              holdStartAt: plan.holdStartAt || plan.holdStartDate,
+                              resumeAt: new Date().toISOString(),
                               skipSunday,
                               downtime: machineDowntime,
                             })
-                          : 0;
+                          : { hours: 0, days: 0 };
                       const category = featureGetMachineCategory(plan.machine);
                       const isRunningActual =
                         plan.progress > 0 &&
@@ -3999,15 +4133,19 @@ export function ProductionPlan() {
                                     title={
                                       plan.holdStartDate
                                         ? `Hold từ ${formatDateVN(plan.holdStartDate)}${
-                                            holdDaysLost > 0
-                                              ? `, đã mất ${holdDaysLost} ngày công (tính đến hôm nay, bỏ CN)`
+                                            holdHoursLost.hours > 0
+                                              ? `, đã mất ${holdHoursLost.hours}h (~${holdHoursLost.days.toFixed(1)} ngày) (tính đến hôm nay, bỏ CN)`
                                               : ''
                                           }`
                                         : 'Đang Hold'
                                     }
                                   >
                                     {plan.holdStartDate
-                                    ? 'Hold'
+                                      ? plan.holdType === 'priority'
+                                        ? 'HOLD · Ưu tiên'
+                                        : plan.holdType === 'maintenance'
+                                        ? 'HOLD · Bảo trì'
+                                        : 'Hold'
                                       : 'HOLD'}
                                   </Badge>
                                 )}
@@ -4793,6 +4931,71 @@ export function ProductionPlan() {
           </DialogContent>
         </Dialog>
 
+        {/* PRIORITY HOLD CONFIRM — hỏi dừng job đang chạy hay để chạy xong */}
+        <Dialog
+          open={priorityHoldConfirm !== null}
+          onOpenChange={(open) => {
+            if (!open) setPriorityHoldConfirm(null);
+          }}
+        >
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>Hold loại "Ưu tiên job khác"</DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-slate-600">
+              {priorityHoldConfirm?.runningJob
+                ? `Job ${priorityHoldConfirm.runningJob.jobNo} đang chạy trên máy ${
+                    machineLabel(priorityHoldConfirm.runningJob.machine)
+                  }. Bạn muốn dừng job đó ngay hay để chạy xong rồi mới Hold job này?`
+                : 'Không có job đang chạy trên máy này.'}
+            </p>
+            <div className="flex justify-end gap-2 pt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  // "Để chạy xong" → vẫn Hold job này, không dừng job đang chạy.
+                  if (priorityHoldConfirm) {
+                    updateFormCalculations({ holdType: priorityHoldConfirm.pendingHoldType });
+                  }
+                  setPriorityHoldConfirm(null);
+                }}
+              >
+                Để chạy xong
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => {
+                  // "Dừng ngay" → Hold job này + cũng set job đang chạy sang hold (priority).
+                  if (priorityHoldConfirm?.runningJob) {
+                    const running = priorityHoldConfirm.runningJob;
+                    setPlans((prev) =>
+                      prev.map((p) =>
+                        p.id === running.id
+                          ? {
+                              ...p,
+                              status: 'hold',
+                              holdStartDate: getTodayStr(),
+                              holdStartAt: new Date().toISOString(),
+                              holdType: 'priority',
+                            }
+                          : p
+                      )
+                    );
+                  }
+                  if (priorityHoldConfirm) {
+                    updateFormCalculations({ holdType: priorityHoldConfirm.pendingHoldType });
+                  }
+                  setPriorityHoldConfirm(null);
+                }}
+              >
+                Dừng ngay
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
         {/* TRANSFER TO NEXT OPERATION */}
         <Dialog
           open={isTransferDialogOpen}
@@ -4975,23 +5178,72 @@ export function ProductionPlan() {
                         id="plan-hold"
                         checked={formData.status === 'hold'}
                         onCheckedChange={(checked) =>
-                          // Đi qua updateFormCalculations để ghi/xoá mốc holdStartDate tự động.
+                          // Đi qua updateFormCalculations để ghi/xoá mốc holdStartDate/holdStartAt tự động.
                           updateFormCalculations({
                             status: checked === true ? 'hold' : 'planned',
                           })
                         }
                       />
                       <Label htmlFor="plan-hold" className="cursor-pointer whitespace-nowrap">
-                        Tạm dừng / Bảo trì
+                        Tạm dừng
                       </Label>
                     </div>
-                    {/* Số ngày công đã bị Hold (READ-ONLY) — cùng công thức holdDaysLost trên bảng. */}
+                    {/* Khi bật Hold → chọn lý do + ghi chú */}
+                    {formData.status === 'hold' && (
+                      <>
+                        <Select
+                          value={formData.holdType || 'other'}
+                          onValueChange={(value) => {
+                            const holdType = value as ExtendedPlanEntry['holdType'];
+                            // Hold loại "priority" → nếu có job đang chạy trên cùng máy, hỏi confirm.
+                            if (holdType === 'priority' && formData.machine) {
+                              const runningJob = autoPlans.find(
+                                (p) =>
+                                  p.machine === formData.machine &&
+                                  p.id !== selectedPlan?.id &&
+                                  p.status !== 'hold' &&
+                                  p.status !== 'completed' &&
+                                  p.progress > 0 &&
+                                  p.progress < 100 &&
+                                  (!p.actualStart || p.actualStart <= getTodayStr())
+                              );
+                              if (runningJob) {
+                                setPriorityHoldConfirm({
+                                  runningJob,
+                                  pendingHoldType: 'priority',
+                                });
+                                return;
+                              }
+                            }
+                            updateFormCalculations({ holdType });
+                          }}
+                        >
+                          <SelectTrigger className="h-8 w-[180px] text-xs">
+                            <SelectValue placeholder="Chọn lý do Hold" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="priority">Ưu tiên job khác</SelectItem>
+                            <SelectItem value="maintenance">Bảo trì / Ngừng máy</SelectItem>
+                            <SelectItem value="other">Lý do khác</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          className="h-8 w-[200px] text-xs"
+                          placeholder="Ghi chú lý do Hold"
+                          value={formData.holdReason || ''}
+                          onChange={(e) =>
+                            setFormData({ ...formData, holdReason: e.target.value })
+                          }
+                        />
+                      </>
+                    )}
+                    {/* Số GIỜ đã bị Hold (READ-ONLY) — theo countHoldWorkingHours. */}
                     {formData.status === 'hold' && formData.holdStartDate && (
                       <span
                         className="shrink-0 whitespace-nowrap rounded border border-purple-200 bg-purple-50 px-2 py-1 text-xs font-medium text-purple-700"
-                        title="Số ngày công đã trôi qua kể từ mốc Hold (bỏ Chủ nhật + ngày máy dừng)"
+                        title="Số giờ làm việc đã trôi qua kể từ mốc Hold (bỏ Chủ nhật + ngoài giờ ca + downtime)"
                       >
-                        Đã Hold: {formHoldDays} ngày công
+                        Đã Hold: {formHoldHours.hours}h (~{formHoldHours.days.toFixed(1)} ngày)
                       </span>
                     )}
                     {formData.status === 'hold' && formData.holdStartDate && (
@@ -4999,7 +5251,12 @@ export function ProductionPlan() {
                         className="bg-purple-600 text-white text-[10px] px-1.5 py-0.5 shrink-0 whitespace-nowrap"
                         title={`Hold từ ${formatDateVN(formData.holdStartDate)}`}
                       >
-                        Hold từ {formatDateVN(formData.holdStartDate)}
+                        {(formData.holdType === 'priority'
+                          ? 'HOLD · Ưu tiên'
+                          : formData.holdType === 'maintenance'
+                          ? 'HOLD · Bảo trì'
+                          : 'HOLD · Khác'
+                        )} từ {formatDateVN(formData.holdStartDate)}
                       </Badge>
                     )}
                   </div>

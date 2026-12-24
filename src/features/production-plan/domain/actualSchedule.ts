@@ -354,3 +354,99 @@ export function cascadeActualScheduleDates(
   }
   return dates;
 }
+
+/**
+ * Cascade Actual dates cho nhóm MANUAL (không autoProgress).
+ * - Job FIXED/COMPLETED (Qty Comp. > 0, actualStart đã nhập, status completed/progress 100%)
+ *   → GIỮ NGUYÊN Actual Start, Actual Finish, Qty Comp.
+ * - Job chưa hoàn thành → Act. Start nối đuôi ngay sau Act. Finish của job liền trước
+ *   (theo findFirstAvailableAfter: Finish 22/12 → Start 23/12 nếu 23/12 là ngày làm việc).
+ *   Act. Finish tính lại theo Days (finishFromStart), không để trống, không để Start > Finish.
+ * - Job đang Hold → bỏ qua (không chiếm máy).
+ * Trả về Map chứa CHỈ các job cần cập nhật (job fixed không nằm trong map → giữ nguyên).
+ */
+export function cascadeManualActualDates(
+  jobs: ExtendedPlanEntry[],
+  callbacks: ActualScheduleCallbacks,
+  manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>
+): Map<string, ActualScheduleDate> {
+  const validDate = (date: string | null | undefined): date is string =>
+    Boolean(date && isValid(parseISO(date)));
+  const durationFor = (job: ExtendedPlanEntry): ActualScheduleDuration => {
+    if (
+      validDate(job.actualStart) &&
+      validDate(job.actualFinish) &&
+      job.actualFinish >= job.actualStart
+    ) {
+      return {
+        calendarDays: differenceInCalendarDays(
+          parseISO(job.actualFinish),
+          parseISO(job.actualStart)
+        ),
+        workingDays: 0,
+      };
+    }
+    return {
+      calendarDays: null,
+      workingDays: Math.max(0, Math.ceil(callbacks.getWorkingDays(job))),
+    };
+  };
+
+  const isFixedJob = (job: ExtendedPlanEntry): boolean => {
+    if (job.status === 'completed') return true;
+    if (Number(job.qty) > 0 && Number(job.qtyCompleted) >= Number(job.qty)) return true;
+    // Qty Comp. > 0 hoặc Actual Start đã nhập (không phải auto-fill) → coi như đã chạy, giữ nguyên.
+    if (Number(job.qtyCompleted) > 0) return true;
+    if (validDate(job.actualStart) && job.manualActualStart === true) return true;
+    if (job.progress >= 100) return true;
+    return false;
+  };
+
+  const dates = new Map<string, ActualScheduleDate>();
+  let previousActualFinish = '';
+
+  for (let index = 0; index < jobs.length; index += 1) {
+    const job = jobs[index];
+    if (job.status === 'hold') continue;
+
+    // Job fixed → giữ nguyên dates, cập nhật mốc previous cho job phía sau nối đuôi.
+    if (isFixedJob(job)) {
+      if (validDate(job.actualFinish)) {
+        previousActualFinish = job.actualFinish;
+      } else if (validDate(job.actualStart)) {
+        const duration = durationFor(job);
+        previousActualFinish = callbacks.finishFromStart(job.actualStart, job, duration);
+      }
+      continue;
+    }
+
+    const duration = durationFor(job);
+    const override = manualOverrides?.get(job.id);
+
+    // Job chưa xong, chưa fixed → nối đuôi sau previousActualFinish.
+    if (previousActualFinish) {
+      const actualStart = override?.actualStart
+        ? override.actualStart
+        : callbacks.findFirstAvailableAfter(previousActualFinish, job);
+      const actualFinish = override?.actualFinish
+        ? override.actualFinish
+        : callbacks.finishFromStart(actualStart, job, duration);
+      if (validDate(actualStart) && validDate(actualFinish) && actualFinish >= actualStart) {
+        dates.set(job.id, { actualStart, actualFinish });
+        previousActualFinish = actualFinish;
+      }
+    } else if (override?.actualStart || validDate(job.actualStart)) {
+      // Không có job fixed phía trước → dùng Start hiện tại (hoặc override), tính lại Finish.
+      const actualStart = override?.actualStart || job.actualStart!;
+      const actualFinish = override?.actualFinish
+        ? override.actualFinish
+        : callbacks.finishFromStart(actualStart, job, duration);
+      if (validDate(actualStart) && validDate(actualFinish) && actualFinish >= actualStart) {
+        dates.set(job.id, { actualStart, actualFinish });
+        previousActualFinish = actualFinish;
+      }
+    }
+  }
+
+  return dates;
+}

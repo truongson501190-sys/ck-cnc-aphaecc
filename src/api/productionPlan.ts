@@ -54,6 +54,9 @@ function rowToPlan(row: any): ExtendedPlanEntry | null {
     operationNo: Number(raw.operationNo ?? row.operation_no ?? 1),
     sortOrder: raw.sortOrder ?? row.sort_order ?? null,
     holdStartDate: raw.holdStartDate ?? row.hold_start_date ?? null,
+    holdStartAt: raw.holdStartAt ?? null,
+    holdReason: raw.holdReason ?? null,
+    holdType: raw.holdType ?? null,
     status: raw.status || row.status || 'planned',
     note: raw.note || row.notes || '',
   };
