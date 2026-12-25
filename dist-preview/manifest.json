@@ -1,10 +1,13 @@
 {
-  "name": "Kho CK-CNC",
-  "short_name": "KhoCKCNC",
+  "name": "CK-CNC Workshop 1 | ALPHA ECC",
+  "short_name": "CK-CNC Alpha",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "background_color": "#ffffff",
   "theme_color": "#0f172a",
   "icons": [

@@ -38,6 +38,11 @@ export interface ProductionPlanEntry {
   manualActualStart?: boolean;
   manualActualFinish?: boolean;
 
+  /** Số ngày làm việc thực tế giữa Act. Start và Act. Finish. */
+  actualWorkdays?: number;
+  /** Giữ số Công ngày do người dùng nhập, không tự tính đè. */
+  manualActualWorkdays?: boolean;
+
   /** Thứ tự thủ công trong nhóm máy (null/undefined = auto-sort theo Act. Start). */
   sortOrder?: number | null;
 

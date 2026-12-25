@@ -5,6 +5,35 @@ export function normalizeMachineKey(machine: string): string {
   return (machine || '').trim().toLowerCase();
 }
 
+export function isWorkingDay(
+  date: string,
+  skipSunday: boolean,
+  holidays: readonly string[] = []
+): boolean {
+  const parsed = parseISO(date);
+  if (!date || !isValid(parsed) || holidays.includes(date)) return false;
+  return !(skipSunday && parsed.getDay() === 0);
+}
+
+export function countWorkingDays(
+  startDate: string,
+  endDate: string,
+  skipSunday: boolean,
+  holidays: readonly string[] = []
+): number {
+  if (!startDate || !endDate || startDate > endDate) return 0;
+  const cursor = parseISO(startDate);
+  const end = parseISO(endDate);
+  if (!isValid(cursor) || !isValid(end)) return 0;
+
+  let count = 0;
+  while (cursor <= end) {
+    if (isWorkingDay(format(cursor, 'yyyy-MM-dd'), skipSunday, holidays)) count += 1;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return count;
+}
+
 export function getOrderedMachineJobs(
   jobs: ExtendedPlanEntry[],
   machine: string
@@ -134,6 +163,7 @@ export function isActualChainLinked(
 export type ActualScheduleDate = {
   actualStart: string;
   actualFinish: string;
+  actualWorkdays?: number;
 };
 
 export type ActualScheduleDuration = {
@@ -143,6 +173,7 @@ export type ActualScheduleDuration = {
 
 export type ActualScheduleCallbacks = {
   getWorkingDays: (job: ExtendedPlanEntry) => number;
+  countWorkingDays?: (startDate: string, endDate: string) => number;
   startFromFinish: (
     finish: string,
     job: ExtendedPlanEntry,
@@ -356,16 +387,16 @@ export function cascadeActualScheduleDates(
 }
 
 /**
- * Cascade Actual dates cho nhóm MANUAL (không autoProgress).
+ * Cascade Actual dates sau khi đổi thứ tự hoặc resume Hold.
  * - Job FIXED/COMPLETED (Qty Comp. > 0, actualStart đã nhập, status completed/progress 100%)
  *   → GIỮ NGUYÊN Actual Start, Actual Finish, Qty Comp.
  * - Job chưa hoàn thành → Act. Start nối đuôi ngay sau Act. Finish của job liền trước
  *   (theo findFirstAvailableAfter: Finish 22/12 → Start 23/12 nếu 23/12 là ngày làm việc).
- *   Act. Finish tính lại theo Days (finishFromStart), không để trống, không để Start > Finish.
+ *   Act. Finish tính lại theo Days (không giữ duration cũ), không để trống, không để Start > Finish.
  * - Job đang Hold → bỏ qua (không chiếm máy).
  * Trả về Map chứa CHỈ các job cần cập nhật (job fixed không nằm trong map → giữ nguyên).
  */
-export function cascadeManualActualDates(
+export function cascadeActualDatesForMachineOrder(
   jobs: ExtendedPlanEntry[],
   callbacks: ActualScheduleCallbacks,
   manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>
@@ -373,19 +404,6 @@ export function cascadeManualActualDates(
   const validDate = (date: string | null | undefined): date is string =>
     Boolean(date && isValid(parseISO(date)));
   const durationFor = (job: ExtendedPlanEntry): ActualScheduleDuration => {
-    if (
-      validDate(job.actualStart) &&
-      validDate(job.actualFinish) &&
-      job.actualFinish >= job.actualStart
-    ) {
-      return {
-        calendarDays: differenceInCalendarDays(
-          parseISO(job.actualFinish),
-          parseISO(job.actualStart)
-        ),
-        workingDays: 0,
-      };
-    }
     return {
       calendarDays: null,
       workingDays: Math.max(0, Math.ceil(callbacks.getWorkingDays(job))),
@@ -432,7 +450,13 @@ export function cascadeManualActualDates(
         ? override.actualFinish
         : callbacks.finishFromStart(actualStart, job, duration);
       if (validDate(actualStart) && validDate(actualFinish) && actualFinish >= actualStart) {
-        dates.set(job.id, { actualStart, actualFinish });
+        dates.set(job.id, {
+          actualStart,
+          actualFinish,
+          ...(callbacks.countWorkingDays
+            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish) }
+            : {}),
+        });
         previousActualFinish = actualFinish;
       }
     } else if (override?.actualStart || validDate(job.actualStart)) {
@@ -442,7 +466,13 @@ export function cascadeManualActualDates(
         ? override.actualFinish
         : callbacks.finishFromStart(actualStart, job, duration);
       if (validDate(actualStart) && validDate(actualFinish) && actualFinish >= actualStart) {
-        dates.set(job.id, { actualStart, actualFinish });
+        dates.set(job.id, {
+          actualStart,
+          actualFinish,
+          ...(callbacks.countWorkingDays
+            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish) }
+            : {}),
+        });
         previousActualFinish = actualFinish;
       }
     }

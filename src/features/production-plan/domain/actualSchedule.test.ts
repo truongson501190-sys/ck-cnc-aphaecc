@@ -10,6 +10,8 @@ import {
   mergeActualCascadePreview,
   isActualChainLinked,
   getOrderedMachineJobs,
+  countWorkingDays,
+  isWorkingDay,
   normalizeMachineKey,
 } from './actualSchedule.ts';
 import type { ExtendedPlanEntry } from './types.ts';
@@ -594,6 +596,22 @@ test('machine Hold move preserves Hold Actual and skips Hold in target chain', (
 
   assert.equal(dates.has('AL-hold'), false);
   assert.equal(dates.has('AL-target'), true);
+});
+
+test('holiday wins over Sunday rule while Sundays remain configurable', () => {
+  const holidays = ['2026-12-27'];
+  assert.equal(isWorkingDay('2026-12-27', false, holidays), false);
+  assert.equal(isWorkingDay('2026-12-27', true, holidays), false);
+  assert.equal(isWorkingDay('2026-12-20', false, []), true);
+  assert.equal(isWorkingDay('2026-12-20', true, []), false);
+});
+
+test('Actual workday count includes endpoints and excludes configured holidays', () => {
+  assert.equal(
+    countWorkingDays('2026-12-24', '2026-12-28', true, ['2026-12-25']),
+    3
+  );
+  assert.equal(countWorkingDays('2026-12-27', '2026-12-27', false, []), 1);
 });
 
 test('editing Hold fields preserves status, Hold marker and Actual dates', () => {

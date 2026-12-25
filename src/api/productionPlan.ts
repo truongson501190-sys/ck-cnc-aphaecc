@@ -156,3 +156,62 @@ export async function saveMachineDowntimeRows(entries: MachineDowntime[]): Promi
     if (error) throw error;
   }
 }
+
+export interface ProductionPlanHoliday {
+  date: string;
+  label: string;
+}
+
+export async function loadProductionPlanHolidays(): Promise<ProductionPlanHoliday[]> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
+
+  const { data, error } = await client
+    .from('production_plan_holidays')
+    .select('holiday_date, label')
+    .order('holiday_date', { ascending: true });
+  if (error) throw error;
+
+  return (data || []).map((row: { holiday_date: string; label: string | null }) => ({
+    date: row.holiday_date,
+    label: row.label || '',
+  }));
+}
+
+export async function saveProductionPlanHolidays(
+  holidays: ProductionPlanHoliday[]
+): Promise<void> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
+
+  const { data: existing, error: loadError } = await client
+    .from('production_plan_holidays')
+    .select('holiday_date');
+  if (loadError) throw loadError;
+
+  if (holidays.length > 0) {
+    const { error } = await client
+      .from('production_plan_holidays')
+      .upsert(
+        holidays.map((holiday) => ({
+          holiday_date: holiday.date,
+          label: holiday.label,
+          updated_at: new Date().toISOString(),
+        })),
+        { onConflict: 'holiday_date' }
+      );
+    if (error) throw error;
+  }
+
+  const kept = new Set(holidays.map((holiday) => holiday.date));
+  const removed = (existing || [])
+    .map((row: { holiday_date: string }) => row.holiday_date)
+    .filter((date: string) => !kept.has(date));
+  if (removed.length > 0) {
+    const { error } = await client
+      .from('production_plan_holidays')
+      .delete()
+      .in('holiday_date', removed);
+    if (error) throw error;
+  }
+}
