@@ -107,3 +107,5 @@ tscerror.txt
 supabase/.temp/
 
 .codebuddy/
+
+tsc_baseline.txt
