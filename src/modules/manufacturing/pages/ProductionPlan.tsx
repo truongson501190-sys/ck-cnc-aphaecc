@@ -2642,6 +2642,24 @@ export function ProductionPlan() {
       .filter((x): x is ExtendedPlanEntry => x !== null);
   }, [pasteRawText, skipSunday, machineDowntime]);
 
+  const IMPORTABLE_FIELDS = [
+    'project', 'machine', 'drawingNo', 'description',
+    'startDate', 'finishDate', 'qty', 'hours', 'totalHours',
+    'setupHours', 'shift', 'days', 'autoProgress',
+  ] as const;
+
+  function mergeImportedRow(
+    existing: ExtendedPlanEntry,
+    row: ExtendedPlanEntry
+  ): ExtendedPlanEntry {
+    const merged: ExtendedPlanEntry = { ...existing };
+    for (const key of IMPORTABLE_FIELDS) {
+      const v = (row as any)[key];
+      if (v !== undefined) (merged as any)[key] = v;
+    }
+    return normalizePlanQuantities(merged);
+  }
+
   const handleConfirmExcelImport = async () => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
@@ -2664,7 +2682,7 @@ export function ProductionPlan() {
       const existing = existingByKey.get(key);
       if (existing) {
         duplicates.push(`${row.jobNo}${row.drawingNo ? ` / ${row.drawingNo}` : ''}`);
-        const updated = { ...existing, ...row, id: existing.id };
+        const updated = { ...mergeImportedRow(existing, row), id: existing.id };
         const existingImportIndex = importedRows.findIndex((item) => item.id === existing.id);
         if (existingImportIndex >= 0) importedRows[existingImportIndex] = updated;
         else importedRows.push(updated);
