@@ -1345,6 +1345,10 @@ export function ProductionPlan() {
     Map<string, { actualStart: string; actualFinish: string }>
   >(new Map());
   const [tailCascadePending, setTailCascadePending] = useState(false);
+  // P0-1: snapshot persisted lúc mở Edit — để restore khi user không sửa derived values.
+  const editSeedRef = useRef<{
+    persisted: Pick<ExtendedPlanEntry, 'qtyCompleted' | 'progress' | 'remaining' | 'status'>;
+  } | null>(null);
 
   // Act. Start là trường GỢI Ý tự động cho Job MỚI (job cuối của máy + 1 ngày, bỏ CN,
   // ngày lễ và downtime). Cờ này = true khi giá trị đang có là do hệ thống điền → được phép tính lại
@@ -3163,6 +3167,7 @@ export function ProductionPlan() {
       return;
     }
     setSelectedPlan(null);
+    editSeedRef.current = null;
     pendingPriorityStopRef.current = null;
     actualFinishManualRef.current = false;
     actualStartManualRef.current = false;
@@ -3194,6 +3199,15 @@ export function ProductionPlan() {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return;
     }
+    const persisted = plans.find((p) => p.id === plan.id) ?? plan;
+    editSeedRef.current = {
+      persisted: {
+        qtyCompleted: Number(persisted.qtyCompleted) || 0,
+        progress: Number(persisted.progress) || 0,
+        remaining: Number(persisted.remaining) || 0,
+        status: persisted.status,
+      },
+    };
     setSelectedPlan(plan);
     pendingPriorityStopRef.current = null;
     actualFinishManualRef.current = false;
@@ -3613,8 +3627,29 @@ export function ProductionPlan() {
       holdAdjustedStartAt = null;
     }
 
+    const persistedSnap = editSeedRef.current?.persisted ?? null;
+    const persistedPlan = selectedPlan
+      ? plans.find((p) => p.id === selectedPlan.id) ?? null
+      : null;
+    const wasAutoProgress = persistedPlan?.autoProgress === true;
+    const isAutoProgressNow = formData.autoProgress === true;
+    const keepPersistedDerived =
+      wasAutoProgress &&
+      isAutoProgressNow &&
+      formData.status !== 'hold' &&
+      persistedPlan?.status !== 'hold' &&
+      persistedSnap !== null;
+    const derivedOverride: Partial<ExtendedPlanEntry> = keepPersistedDerived
+      ? {
+          qtyCompleted: persistedSnap!.qtyCompleted,
+          progress: persistedSnap!.progress,
+          remaining: persistedSnap!.remaining,
+          status: persistedSnap!.status,
+        }
+      : { status: computedStatus };
     const entry = normalizePlanQuantities({
       ...formData,
+      ...derivedOverride,
       machine: machineValue,
       actualFinish: holdAdjustedFinish,
       actualWorkdays:
@@ -3636,7 +3671,6 @@ export function ProductionPlan() {
       manualActualFinish:
         actualFinishManualRef.current || formData.manualActualFinish === true,
       id: selectedPlan?.id ?? buildLocalId('plan'),
-      status: computedStatus,
     });
     if ((Number(entry.totalHours) || 0) <= 0) {
       toast.warning(
