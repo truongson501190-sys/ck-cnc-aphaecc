@@ -105,3 +105,5 @@ tscerror.txt
 
 # Local Supabase CLI metadata
 supabase/.temp/
+
+.codebuddy/
