@@ -773,7 +773,7 @@ function countHoldWorkingHours(args: {
   while (cursor <= end) {
     const d = format(cursor, 'yyyy-MM-dd');
     if (isWorkingDay(d, skipSunday, holidays)) {
-    totalHours += getMachineDayCapacity({ machine, date: d, calendar, holidays, downtime }).totalHours;
+      totalHours += getMachineDayCapacity({ machine, date: d, calendar, holidays, downtime }).totalHours;
     }
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -3753,6 +3753,7 @@ export function ProductionPlan() {
           resumeAt: saveResumeIso,
           skipSunday,
           holidays: holidayDates,
+          downtime: machineDowntime,
         });
         if (holdHours > 0 || holdDays > 0) {
           // Ưu tiên Act. Finish hiện tại; trống → Act. Start + Days; trống cả hai → hôm nay.
@@ -4120,7 +4121,7 @@ export function ProductionPlan() {
           resumeAt: new Date().toISOString(),
           skipSunday,
           holidays: holidayDates,
-    downtime: machineDowntime,
+          downtime: machineDowntime,
         })
       : { hours: 0, days: 0 };
   // Hiển thị số gọn: bỏ phần thập phân thừa (.00), giữ tối đa 2 chữ số khi có phần lẻ.
@@ -4752,6 +4753,7 @@ export function ProductionPlan() {
                               resumeAt: new Date().toISOString(),
                               skipSunday,
                               holidays: holidayDates,
+                              downtime: machineDowntime,
                             })
                           : { hours: 0, days: 0 };
                       const category = featureGetMachineCategory(plan.machine);
