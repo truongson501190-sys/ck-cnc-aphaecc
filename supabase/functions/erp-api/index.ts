@@ -484,6 +484,15 @@ async function routeRequest(
     if (method === "GET" && msnv !== user.msnv) requireAdmin(user);
     if (method !== "GET") requireAdmin(user);
 
+    if (method === "GET" && !segments[2]) {
+      requireAdmin(user);
+      const rows = await supabaseRequest("GET", "user_permissions", {
+        params: { select: "*", order: "msnv.asc,module_key.asc" },
+      });
+      if (!Array.isArray(rows)) throw new ApiError(502, "Invalid permission response");
+      return jsonResponse(request, rows);
+    }
+
     if (method === "GET" && segments[2]) {
       const rows = await supabaseRequest("GET", "user_permissions", {
         params: { select: "*", msnv: `eq.${msnv}` },
