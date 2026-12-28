@@ -62,45 +62,46 @@ function rowToPlan(row: any): ExtendedPlanEntry | null {
   };
 }
 
-export async function loadProductionPlans(): Promise<ExtendedPlanEntry[]> {
-  const client = getSupabase();
-  if (!client) throw new Error('Supabase chưa được cấu hình');
-
-  const { data, error } = await client
-    .from('production_plans')
-    .select('*')
-    .order('plan_date', { ascending: true });
-  if (error) throw error;
-
-  return (data || []).map((row: any) => rowToPlan(row)).filter((item: ExtendedPlanEntry | null): item is ExtendedPlanEntry => item !== null);
+export interface ProductionPlanSnapshot {
+  entries: ExtendedPlanEntry[];
+  revision: number;
 }
 
-export async function saveProductionPlans(entries: ExtendedPlanEntry[]): Promise<void> {
+export async function loadProductionPlans(): Promise<ProductionPlanSnapshot> {
   const client = getSupabase();
   if (!client) throw new Error('Supabase chưa được cấu hình');
 
-  const { data: existing, error: loadError } = await client
-    .from('production_plans')
-    .select('id');
-  if (loadError) throw loadError;
+  const { data, error } = await client.rpc('load_production_plan_snapshot');
+  if (error) throw error;
+  const snapshot = data as { revision?: number | string; plans?: any[] } | null;
+  if (!snapshot || !Array.isArray(snapshot.plans)) {
+    throw new Error('Supabase trả về snapshot kế hoạch không hợp lệ');
+  }
+
+  return {
+    entries: snapshot.plans
+      .map((row: any) => rowToPlan(row))
+      .filter((item: ExtendedPlanEntry | null): item is ExtendedPlanEntry => item !== null),
+    revision: Number(snapshot.revision) || 0,
+  };
+}
+
+export async function saveProductionPlans(
+  entries: ExtendedPlanEntry[],
+  expectedRevision: number,
+): Promise<number> {
+  const client = getSupabase();
+  if (!client) throw new Error('Supabase chưa được cấu hình');
 
   const payload = entries.map(planToDb);
-  if (payload.length > 0) {
-    const { error } = await client
-      .from('production_plans')
-      .upsert(payload, { onConflict: 'id', ignoreDuplicates: false });
-    if (error) throw error;
-  }
-
-  const kept = new Set(entries.map((entry) => entry.id));
-  const removed = (existing || []).map((row: any) => row.id).filter((id: string) => !kept.has(id));
-  if (removed.length > 0) {
-    const { error } = await client
-      .from('production_plans')
-      .delete()
-      .in('id', removed);
-    if (error) throw error;
-  }
+  const { data, error } = await client.rpc('save_production_plan_snapshot', {
+    p_expected_revision: expectedRevision,
+    p_entries: payload,
+  });
+  if (error) throw error;
+  const revision = Number(data);
+  if (!Number.isFinite(revision)) throw new Error('Supabase trả về revision kế hoạch không hợp lệ');
+  return revision;
 }
 
 export async function loadMachineDowntime(): Promise<MachineDowntime[]> {

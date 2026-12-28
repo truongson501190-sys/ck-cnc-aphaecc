@@ -129,9 +129,6 @@ export class DataSyncService {
         { key: 'projects', table: 'projects' },
         { key: 'warehouses', table: 'warehouses' },
         { key: 'productionReports', table: 'production_reports' },
-        // MES ProductionPlan — sync kế hoạch SX lên Supabase
-        { key: 'productionPlanEntries', table: 'production_plans' },
-        { key: 'productionMachineDowntime', table: 'machine_downtime' },
       ];
 
       for (const { key, table, mapper } of tables) {
