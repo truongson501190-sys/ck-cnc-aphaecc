@@ -19,16 +19,31 @@ export function countWorkingDays(
   startDate: string,
   endDate: string,
   skipSunday: boolean,
-  holidays: readonly string[] = []
+  holidays: readonly string[] = [],
+  machine = '',
+  downtime: readonly { machine: string; startDate: string; endDate: string }[] = []
 ): number {
   if (!startDate || !endDate || startDate > endDate) return 0;
   const cursor = parseISO(startDate);
   const end = parseISO(endDate);
   if (!isValid(cursor) || !isValid(end)) return 0;
 
+  const machineKey = (v: string) => (v || '').trim().toLowerCase();
+  const targetKey = machineKey(machine);
+  const hasDowntime = Boolean(targetKey && downtime.length > 0);
+
   let count = 0;
   while (cursor <= end) {
-    if (isWorkingDay(format(cursor, 'yyyy-MM-dd'), skipSunday, holidays)) count += 1;
+    const dateStr = format(cursor, 'yyyy-MM-dd');
+    const blockedByDowntime =
+      hasDowntime &&
+      downtime.some(
+        (item) =>
+          machineKey(item.machine) === targetKey &&
+          dateStr >= item.startDate &&
+          dateStr <= item.endDate
+      );
+    if (!blockedByDowntime && isWorkingDay(dateStr, skipSunday, holidays)) count += 1;
     cursor.setDate(cursor.getDate() + 1);
   }
   return count;

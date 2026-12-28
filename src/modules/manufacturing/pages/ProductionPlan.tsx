@@ -1884,7 +1884,9 @@ export function ProductionPlan() {
                 actualStart,
                 actualFinish,
                 skipSunday,
-                holidayDates
+                holidayDates,
+                machine,
+                machineDowntime
               ),
             }
           : {}),
@@ -2513,7 +2515,9 @@ export function ProductionPlan() {
                 plan.actualStart,
                 plan.actualFinish,
                 skipSunday,
-                nextHolidayDates
+                nextHolidayDates,
+                plan.machine,
+                machineDowntime
               ),
             }
           : plan
@@ -2783,6 +2787,8 @@ export function ProductionPlan() {
           autoProgressFlag === ''
             ? true
             : /^(1|true|yes|y|on)$/i.test(autoProgressFlag);
+        const rawOperation = parseExcelNumber(cols[11], 1);
+        const operationNo = Math.max(1, Math.trunc(rawOperation || 1));
 
         const totalHours = Number((qty * hours).toFixed(1));
         const days = derivePlanDays(totalHours, shift);
@@ -2810,6 +2816,7 @@ export function ProductionPlan() {
           days,
           progress: 0,
           autoProgress,
+          operationNo,
           status: 'planned',
           note: 'Imported from Excel',
         };
@@ -2821,7 +2828,7 @@ export function ProductionPlan() {
   const IMPORTABLE_FIELDS = [
     'project', 'machine', 'drawingNo', 'description',
     'startDate', 'finishDate', 'qty', 'hours', 'totalHours',
-    'shift', 'days', 'autoProgress',
+    'shift', 'days', 'autoProgress', 'operationNo',
   ] as const;
 
   function mergeImportedRow(
@@ -2881,9 +2888,10 @@ export function ProductionPlan() {
       parsedExcelRows.map((r) => (r.jobNo || '').trim().toLowerCase())
     );
     const affectedJobNos = Array.from(jobsWithMultipleOps).filter((jn) => importedJobNos.has(jn));
-    if (affectedJobNos.length > 0) {
+    const allRowsDefaultOp = parsedExcelRows.every((r) => (r.operationNo ?? 1) === 1);
+    if (affectedJobNos.length > 0 && allRowsDefaultOp) {
       toast.warning(
-        `Import luôn gán Op 1. Có ${affectedJobNos.length} Job đã có Op > 1 trong kế hoạch: ${affectedJobNos.slice(0, 3).join(', ')}${affectedJobNos.length > 3 ? '...' : ''}. Kiểm tra hoặc dùng Edit để đổi Op nếu cần.`
+        `File chưa có cột Operation No (hoặc = 1) nên mặc định Op 1. Có ${affectedJobNos.length} Job đã có Op > 1 trong kế hoạch: ${affectedJobNos.slice(0, 3).join(', ')}${affectedJobNos.length > 3 ? '...' : ''}. Thêm cột 12 Operation No nếu cần cập nhật Op > 1.`
       );
     }
     const zeroTimeCount = importedRows.filter(
@@ -2952,7 +2960,9 @@ export function ProductionPlan() {
           updated.actualStart || '',
           updated.actualFinish || '',
           skipSunday,
-          holidayDates
+          holidayDates,
+          updated.machine,
+          machineDowntime
         );
         const next = plans.map((plan) => (plan.id === id ? updated : plan));
         if (await savePlans(next)) {
@@ -3220,7 +3230,7 @@ export function ProductionPlan() {
       const actualWorkdays =
         next.manualActualWorkdays === true
           ? Number(next.actualWorkdays) || 0
-          : countWorkingDays(next.actualStart || '', actualFinish || '', skipSunday, holidayDates);
+: countWorkingDays(next.actualStart || '', actualFinish || '', skipSunday, holidayDates, next.machine, machineDowntime);
 
       return {
         ...next,
@@ -3475,7 +3485,9 @@ export function ProductionPlan() {
               plan.actualStart || '',
               plan.actualFinish || '',
               skipSunday,
-              holidayDates
+                holidayDates,
+                plan.machine,
+                machineDowntime
             ),
     });
     setIsDialogOpen(true);
@@ -3891,7 +3903,9 @@ export function ProductionPlan() {
               formData.actualStart || '',
               holdAdjustedFinish || '',
               skipSunday,
-              holidayDates
+                holidayDates,
+                machineValue,
+                machineDowntime
             ),
       manualActualWorkdays: formData.manualActualWorkdays === true,
       note: holdAdjustedNote,
@@ -4980,7 +4994,9 @@ export function ProductionPlan() {
                                           plan.actualStart || '',
                                           plan.actualFinish || '',
                                           skipSunday,
-                                          holidayDates
+                                            holidayDates,
+                                            plan.machine,
+                                            machineDowntime
                                         )
                                   }
                                   disabled={
@@ -5711,9 +5727,9 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
               <p className="text-slate-600">
                 Copy các dòng từ file Excel theo thứ tự cột:{' '}
                 <code className="bg-slate-100 px-1.5 py-0.5 rounded text-xs">
-                  Job No | Project | Machine | Drw No | Description | Start | Finish | Qty | Time(h) | Shift | AutoProgress (optional)
+                  Job No | Project | Machine | Drw No | Description | Start | Finish | Qty | Time(h) | Shift | AutoProgress (optional) | Operation No (optional)
                 </code>{' '}
-                rồi dán (`Ctrl + V`) vào ô dưới đây. Cột AutoProgress nhận TRUE/1 để bật, FALSE/0 để tắt; để trống sẽ mặc định Bật.
+                rồi dán (`Ctrl + V`) vào ô dưới đây. Cột AutoProgress nhận TRUE/1 để bật, FALSE/0 để tắt; để trống sẽ mặc định Bật. Cột Operation No (cột 12) tuỳ chọn; để trống mặc định Op 1.
               </p>
               <Textarea
                 rows={6}
@@ -6448,7 +6464,9 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                               formData.actualStart || '',
                               formData.actualFinish || '',
                               skipSunday,
-                              holidayDates
+                                holidayDates,
+                                formData.machine,
+                                machineDowntime
                             )
                       }
                       onChange={(event) => {
