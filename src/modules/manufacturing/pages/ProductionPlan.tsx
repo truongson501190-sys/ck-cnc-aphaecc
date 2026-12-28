@@ -654,23 +654,26 @@ function addWorkingDaysFromStart(
   if (!startDate) return '';
   const parsed = parseISO(startDate);
   if (Number.isNaN(parsed.getTime())) return '';
+
+  const isAvailable = (d: string) =>
+    isWorkingDay(d, skipSunday, holidays) &&
+    (!machine || !isMachineUnavailable(machine, d, downtime));
+
+  // Chuẩn hóa: nếu startDate rơi vào CN/lễ/downtime → lấy ngày làm việc đầu tiên kế tiếp.
+  let startCursor = parsed;
+  for (let i = 0; i < 366; i += 1) {
+    const d = format(startCursor, 'yyyy-MM-dd');
+    if (isAvailable(d)) break;
+    startCursor = addDays(startCursor, 1);
+  }
+
   const totalDays = Math.max(1, Math.ceil(Number(days) || 0));
-  let cursor = parsed;
+  let cursor = startCursor;
   let remaining = totalDays - 1;
   while (remaining > 0) {
     cursor = addDays(cursor, 1);
-    const date = format(cursor, 'yyyy-MM-dd');
-    if (!isWorkingDay(date, skipSunday, holidays)) continue;
-    if (
-      machine &&
-      isMachineUnavailable(
-        machine,
-        date,
-        downtime
-      )
-    ) {
-      continue;
-    }
+    const d = format(cursor, 'yyyy-MM-dd');
+    if (!isAvailable(d)) continue;
     remaining -= 1;
   }
   return format(cursor, 'yyyy-MM-dd');
