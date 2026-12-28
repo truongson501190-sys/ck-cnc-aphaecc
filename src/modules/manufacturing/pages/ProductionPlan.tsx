@@ -3197,6 +3197,18 @@ export function ProductionPlan() {
     });
   };
 
+  const csvEscape = (value: unknown): string => {
+    const s = String(value ?? '');
+    // Chống formula injection khi mở bằng Excel/LibreOffice.
+    const dangerous = /^[=+\-@\t\r]/.test(s);
+    const prefixed = dangerous ? `'${s}` : s;
+    // Quote nếu chứa dấu phẩy, quote kép, xuống dòng.
+    if (/[",\n\r]/.test(prefixed)) {
+      return `"${prefixed.replace(/"/g, '""')}"`;
+    }
+    return prefixed;
+  };
+
   const exportToExcelCSV = () => {
     const headers = [
       'Job No', 'Op', 'Nhóm Máy', 'Machine', 'Project', 'Drawing No', 'Description',
@@ -3211,7 +3223,7 @@ export function ProductionPlan() {
       p.machine,
       p.project,
       p.drawingNo,
-      `"${(p.description || '').replace(/"/g, '""')}"`,
+      p.description,
       formatDateVN(p.startDate),
       formatDateVN(p.finishDate),
       formatDateVN(p.actualStart),
@@ -3225,10 +3237,10 @@ export function ProductionPlan() {
       p.progress,
       p.autoProgress ? 'Yes' : 'No',
       isPlanDelayed(p, todayStr) ? 'Delay' : p.status,
-      `"${(p.note || '').replace(/"/g, '""')}"`,
-    ]);
+      p.note,
+    ].map(csvEscape));
     const csv =
-      '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      '\uFEFF' + [headers.map(csvEscape).join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
