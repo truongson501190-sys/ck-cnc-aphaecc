@@ -1621,9 +1621,11 @@ export function ProductionPlan() {
       toast.error('Ngày kết thúc bảo trì không được nhỏ hơn ngày bắt đầu');
       return;
     }
+    const machineKey = (v: string) => normalizeMachineKey(v || '');
+    const targetKey = machineKey(downtimeMachine);
     const overlap = machineDowntime.find(
       (w) =>
-        w.machine === downtimeMachine &&
+        machineKey(w.machine) === targetKey &&
         rangesOverlap(downtimeStartDate, downtimeEndDate, w.startDate, w.endDate)
     );
     if (overlap) {
@@ -1663,7 +1665,7 @@ export function ProductionPlan() {
 
     const affected = plans.filter(
       (p) =>
-        p.machine === downtimeMachine &&
+        machineKey(p.machine) === targetKey &&
         p.status !== 'hold' &&
         p.status !== 'completed' &&
         p.progress < 100 &&
@@ -5399,7 +5401,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
 
                       const downtimeInSpan = machineDowntime.filter(
                         (w) =>
-                          w.machine === machine.name &&
+                          normalizeMachineKey(w.machine) === normalizeMachineKey(machine.name) &&
                           w.startDate <= spanEndStr &&
                           w.endDate >= spanStartStr
                       );
@@ -5524,7 +5526,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
 const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDowntime) === 'delay' : false;
                             const downtimeNote = machineDowntime.find(
                               (w) =>
-                                w.machine === machine.name &&
+                                normalizeMachineKey(w.machine) === normalizeMachineKey(machine.name) &&
                                 dayStr >= w.startDate &&
                                 dayStr <= w.endDate
                             )?.note;
@@ -5829,7 +5831,7 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
               <div className="space-y-2">
                 <Label>Lịch đã đăng ký</Label>
                 {machineDowntime
-                  .filter((w) => w.machine === downtimeMachine)
+                  .filter((w) => normalizeMachineKey(w.machine) === normalizeMachineKey(downtimeMachine))
                   .sort((a, b) => a.startDate.localeCompare(b.startDate))
                   .map((w) => (
                     <div
@@ -5850,7 +5852,7 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                       </Button>
                     </div>
                   ))}
-                {machineDowntime.every((w) => w.machine !== downtimeMachine) && (
+                {machineDowntime.every((w) => normalizeMachineKey(w.machine) !== normalizeMachineKey(downtimeMachine)) && (
                   <p className="text-sm text-slate-500">Chưa có lịch bảo trì/ngừng máy.</p>
                 )}
               </div>
