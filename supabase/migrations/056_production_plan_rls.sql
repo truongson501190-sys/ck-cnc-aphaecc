@@ -35,8 +35,8 @@ AS $$
               END
           )
         )
-    );
-  END
+    )
+  END;
 $$;
 
 REVOKE ALL ON FUNCTION public.can_access_production_plan(BOOLEAN) FROM PUBLIC;
