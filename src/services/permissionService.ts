@@ -1,5 +1,5 @@
 // src/services/permissionService.ts
-import { supabase } from '../lib/supabase';
+import { requestBackend } from '../lib/backendApi';
 import {
   type UserPermissions,
   type PermissionLevel,
@@ -42,42 +42,26 @@ export const PermissionService = {
    * Get all permissions for an employee as UserPermissions (PermissionFlag format)
    */
   async getByMsnv(msnv: string): Promise<UserPermissions> {
-    try {
-      const query = supabase?.from('user_permissions')?.select('*')?.eq('msnv', msnv);
-      if (!query) return getLocalPermissionsFallback(msnv);
-
-      const { data, error } = await query;
-
-      if (error) {
-        console.warn('⚠️ Supabase permission lookup failed:', error);
-        return getLocalPermissionsFallback(msnv);
-      }
-
-      const result: UserPermissions = {};
-      for (const key of PERMISSION_KEYS) {
-        result[key] = { view: false, add: false, edit: false, delete: false, approve: false, export: false };
-      }
-
-      for (const p of (data as UserPermission[] || [])) {
-        result[p.module_key] = {
-          view: p.can_view,
-          add: p.can_add,
-          edit: p.can_edit,
-          delete: p.can_delete,
-          approve: p.can_approve,
-          export: p.can_export,
-        };
-      }
-
-      if (Object.keys(result).length > 0) {
-        return result;
-      }
-
-      return getLocalPermissionsFallback(msnv);
-    } catch (error) {
-      console.warn('⚠️ PermissionService.getByMsnv fallback triggered:', error);
-      return getLocalPermissionsFallback(msnv);
+    const response = await requestBackend(
+      `/api/user-permissions/${encodeURIComponent(msnv)}`,
+    );
+    const data = await response.json() as UserPermission[];
+    const result: UserPermissions = {};
+    for (const key of PERMISSION_KEYS) {
+      result[key] = { view: false, add: false, edit: false, delete: false, approve: false, export: false };
     }
+
+    for (const permission of data) {
+      result[permission.module_key] = {
+        view: permission.can_view,
+        add: permission.can_add,
+        edit: permission.can_edit,
+        delete: permission.can_delete,
+        approve: permission.can_approve,
+        export: permission.can_export,
+      };
+    }
+    return Object.keys(data).length > 0 ? result : getLocalPermissionsFallback(msnv);
   },
 
   /**
@@ -92,8 +76,8 @@ export const PermissionService = {
    * Get all permissions grouped by employee MSNV
    */
   async getAllGrouped(): Promise<Record<string, UserPermission[]>> {
-    const { data, error } = await supabase.from('user_permissions').select('*');
-    if (error) throw error;
+    const response = await requestBackend('/api/user-permissions');
+    const data = await response.json() as UserPermission[];
 
     const grouped: Record<string, UserPermission[]> = {};
     for (const perm of (data as UserPermission[])) {
@@ -123,37 +107,10 @@ export const PermissionService = {
       userPermissions = permissions as UserPermissions;
     }
 
-    // First delete existing
-    const { error: deleteError } = await supabase
-      .from('user_permissions')
-      .delete()
-      .eq('msnv', msnv);
-    if (deleteError) throw deleteError;
-
-    // Prepare insert data
-    const now = new Date().toISOString();
-    const toInsert: Omit<UserPermission, 'id' | 'created_at' | 'updated_at'>[] = [];
-
-    for (const [module_key, flag] of Object.entries(userPermissions)) {
-      toInsert.push({
-        msnv,
-        module_key,
-        can_view: flag.view,
-        can_add: flag.add,
-        can_edit: flag.edit,
-        can_delete: flag.delete,
-        can_approve: flag.approve,
-        can_export: flag.export,
-      });
-    }
-
-    if (toInsert.length === 0) return;
-
-    const { error: insertError } = await supabase
-      .from('user_permissions')
-      .insert(toInsert.map(p => ({ ...p, created_at: now, updated_at: now })));
-
-    if (insertError) throw insertError;
+    await requestBackend(`/api/user-permissions/${encodeURIComponent(msnv)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissions: userPermissions }),
+    });
 
     // Clear cache
     this.clearCache(msnv);

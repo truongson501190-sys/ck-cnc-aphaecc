@@ -20,7 +20,16 @@ function toDate(value?: string): Date | undefined {
   const [y, m, d] = parts.map(Number);
   if (!y || !m || !d) return undefined;
   const date = new Date(y, m - 1, d);
-  return Number.isNaN(date.getTime()) ? undefined : date;
+  if (Number.isNaN(date.getTime())) return undefined;
+  // Reject rollover dates (31/02 → 03/03): Date constructor tự rollover, phải check roundtrip.
+  if (
+    date.getFullYear() !== y ||
+    date.getMonth() !== m - 1 ||
+    date.getDate() !== d
+  ) {
+    return undefined;
+  }
+  return date;
 }
 
 // Date -> YYYY-MM-DD (dùng giờ LOCAL để gửi DB).
@@ -64,6 +73,27 @@ export function DateInput({ value, onChange, className, ...props }: DateInputPro
       const day = parts[0].padStart(2, '0');
       const month = parts[1].padStart(2, '0');
       const year = parts[2].padStart(4, '0');
+
+      const y = Number(year);
+      const m = Number(month);
+      const d = Number(day);
+      if (
+        !Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d) ||
+        m < 1 || m > 12 || d < 1 || d > 31 ||
+        y < 1900 || y > 2200
+      ) {
+        return;
+      }
+      // Roundtrip check: chặn 31/02, 30/02, 31/04...
+      const check = new Date(y, m - 1, d);
+      if (
+        check.getFullYear() !== y ||
+        check.getMonth() !== m - 1 ||
+        check.getDate() !== d
+      ) {
+        return;
+      }
+
       onChange(`${year}-${month}-${day}`);
     }
   };

@@ -633,8 +633,8 @@ export function getPlanDisplayStatus(
   // Actual Start ở tương lai: đã xếp lịch, chưa bắt đầu chạy.
   if (plan.actualStart && plan.actualStart > todayStr) return 'planned';
   // Progress thực tế là nguồn chính của trạng thái Đang chạy.
-  if (plan.progress > 0) return 'running';
   if (isPlanDelayed(plan, todayStr)) return 'delay';
+  if (plan.progress > 0) return 'running';
   return 'planned';
 }
 
@@ -654,23 +654,26 @@ function addWorkingDaysFromStart(
   if (!startDate) return '';
   const parsed = parseISO(startDate);
   if (Number.isNaN(parsed.getTime())) return '';
+
+  const isAvailable = (d: string) =>
+    isWorkingDay(d, skipSunday, holidays) &&
+    (!machine || !isMachineUnavailable(machine, d, downtime));
+
+  // Chuẩn hóa: nếu startDate rơi vào CN/lễ/downtime → lấy ngày làm việc đầu tiên kế tiếp.
+  let startCursor = parsed;
+  for (let i = 0; i < 366; i += 1) {
+    const d = format(startCursor, 'yyyy-MM-dd');
+    if (isAvailable(d)) break;
+    startCursor = addDays(startCursor, 1);
+  }
+
   const totalDays = Math.max(1, Math.ceil(Number(days) || 0));
-  let cursor = parsed;
+  let cursor = startCursor;
   let remaining = totalDays - 1;
   while (remaining > 0) {
     cursor = addDays(cursor, 1);
-    const date = format(cursor, 'yyyy-MM-dd');
-    if (!isWorkingDay(date, skipSunday, holidays)) continue;
-    if (
-      machine &&
-      isMachineUnavailable(
-        machine,
-        date,
-        downtime
-      )
-    ) {
-      continue;
-    }
+    const d = format(cursor, 'yyyy-MM-dd');
+    if (!isAvailable(d)) continue;
     remaining -= 1;
   }
   return format(cursor, 'yyyy-MM-dd');
@@ -747,8 +750,9 @@ function countHoldWorkingHours(args: {
   resumeAt: string;
   skipSunday: boolean;
   holidays: readonly string[];
+  downtime?: CalendarDowntime[];
 }): { hours: number; days: number } {
-  const { machine, shiftValue, holdStartAt, resumeAt, skipSunday, holidays } = args;
+  const { machine, shiftValue, holdStartAt, resumeAt, skipSunday, holidays, downtime = [] } = args;
   if (!holdStartAt || !resumeAt) return { hours: 0, days: 0 };
   // Model lịch hiện chỉ có capacity theo ngày, không có giờ bắt đầu/kết thúc từng ca.
   const start = parseISO(holdStartAt);
@@ -769,7 +773,7 @@ function countHoldWorkingHours(args: {
   while (cursor <= end) {
     const d = format(cursor, 'yyyy-MM-dd');
     if (isWorkingDay(d, skipSunday, holidays)) {
-      totalHours += getMachineDayCapacity({ machine, date: d, calendar, holidays }).totalHours;
+      totalHours += getMachineDayCapacity({ machine, date: d, calendar, holidays, downtime }).totalHours;
     }
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -1132,6 +1136,52 @@ const MACHINE_EXPANSION_STORAGE_KEY = 'productionPlan.expandedMachines.v1';
 const COMPLETED_HIDE_AFTER_DAYS = 7;
 
 const SHOW_COMPLETED_STORAGE_KEY = 'productionPlan.showCompleted';
+const CALENDAR_SETTINGS_STORAGE_KEY = 'productionPlan.calendarSettings.v1';
+
+function readCalendarSettings(): { skipSunday: boolean; excludeHolidays: boolean } {
+  const defaults = { skipSunday: true, excludeHolidays: true };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = localStorage.getItem(CALENDAR_SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<typeof defaults>;
+    return {
+      skipSunday: parsed.skipSunday !== false,
+      excludeHolidays: parsed.excludeHolidays !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+interface HolidayPeriod {
+  dates: string[];
+  startDate: string;
+  endDate: string;
+  label: string;
+}
+
+function groupHolidayPeriods(holidays: ProductionPlanHoliday[]): HolidayPeriod[] {
+  const periods: HolidayPeriod[] = [];
+  for (const holiday of [...holidays].sort((a, b) => a.date.localeCompare(b.date))) {
+    const previous = periods[periods.length - 1];
+    const nextDate = previous
+      ? format(addDays(parseISO(previous.endDate), 1), 'yyyy-MM-dd')
+      : '';
+    if (previous && previous.label === holiday.label && nextDate === holiday.date) {
+      previous.dates.push(holiday.date);
+      previous.endDate = holiday.date;
+      continue;
+    }
+    periods.push({
+      dates: [holiday.date],
+      startDate: holiday.date,
+      endDate: holiday.date,
+      label: holiday.label,
+    });
+  }
+  return periods;
+}
 
 
 export function ProductionPlan() {
@@ -1143,14 +1193,24 @@ export function ProductionPlan() {
   const dbMachineCatalog = useMachineCatalog();
 
   const [plans, setPlans] = useState<ExtendedPlanEntry[]>([]);
+  const planRevisionRef = useRef(0);
   const [machineDowntime, setMachineDowntime] = useState<MachineDowntime[]>([]);
   const [holidays, setHolidays] = useState<ProductionPlanHoliday[]>([]);
   const [holidayDraft, setHolidayDraft] = useState<ProductionPlanHoliday[]>([]);
-  const holidayDates = useMemo(() => holidays.map((holiday) => holiday.date), [holidays]);
+  const holidayDraftPeriods = useMemo(() => groupHolidayPeriods(holidayDraft), [holidayDraft]);
+  const [calendarSettings, setCalendarSettings] = useState(readCalendarSettings);
+  const { skipSunday, excludeHolidays } = calendarSettings;
+  const configuredHolidayDates = useMemo(() => holidays.map((holiday) => holiday.date), [holidays]);
+  const holidayDates = useMemo(
+    () => (excludeHolidays ? configuredHolidayDates : []),
+    [excludeHolidays, configuredHolidayDates]
+  );
   const [isHolidayDialogOpen, setIsHolidayDialogOpen] = useState(false);
-  const [holidayDateInput, setHolidayDateInput] = useState('');
+  const [holidayStartDateInput, setHolidayStartDateInput] = useState('');
+  const [holidayEndDateInput, setHolidayEndDateInput] = useState('');
   const [holidayLabelInput, setHolidayLabelInput] = useState('');
   const [isSavingHolidays, setIsSavingHolidays] = useState(false);
+  const [isSavingDowntime, setIsSavingDowntime] = useState(false);
 
   // Danh sách máy cho MỌI dropdown/filter:
   // - DB active > names thực tế trong plans khi DB đã sẵn sàng.
@@ -1328,7 +1388,6 @@ export function ProductionPlan() {
 
   const [viewMonth, setViewMonth] = useState<string>(() => format(new Date(), 'yyyy-MM'));
   const [monthSpan, setMonthSpan] = useState<number>(2);
-  const [skipSunday, setSkipSunday] = useState<boolean>(true);
 
   const [formData, setFormData] = useState<Omit<ExtendedPlanEntry, 'id'>>(emptyFormState);
 
@@ -1345,6 +1404,10 @@ export function ProductionPlan() {
     Map<string, { actualStart: string; actualFinish: string }>
   >(new Map());
   const [tailCascadePending, setTailCascadePending] = useState(false);
+  // P0-1: snapshot persisted lúc mở Edit — để restore khi user không sửa derived values.
+  const editSeedRef = useRef<{
+    persisted: Pick<ExtendedPlanEntry, 'qtyCompleted' | 'progress' | 'remaining' | 'status'>;
+  } | null>(null);
 
   // Act. Start là trường GỢI Ý tự động cho Job MỚI (job cuối của máy + 1 ngày, bỏ CN,
   // ngày lễ và downtime). Cờ này = true khi giá trị đang có là do hệ thống điền → được phép tính lại
@@ -1379,17 +1442,18 @@ export function ProductionPlan() {
     let cancelled = false;
     (async () => {
       try {
-        const [cloudPlans, cloudDowntime] = await Promise.all([
+        const [planSnapshot, cloudDowntime] = await Promise.all([
           loadProductionPlans(),
           loadMachineDowntime(),
         ]);
         if (cancelled) return;
 
-        const normalized = cloudPlans.map((item) => ({
+        const normalized = planSnapshot.entries.map((item) => ({
           ...normalizePlanQuantities(item),
           machine: featureNormalizeMachineName(item.machine),
           shift: featureNormalizeShiftValue(item.shift || ''),
         }));
+        planRevisionRef.current = planSnapshot.revision;
         setPlans(normalized);
         setMachineDowntime(cloudDowntime);
         try {
@@ -1412,107 +1476,126 @@ export function ProductionPlan() {
     return () => { cancelled = true; };
   }, []);
 
-  const savePlans = async (
+  const [isSavingPlans, setIsSavingPlans] = useState(false);
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
+
+  const savePlans = (
     next: ExtendedPlanEntry[],
     options?: { skipConflictCheck?: boolean }
   ): Promise<boolean> => {
-    if (!canEditOrDelete) {
-      toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
-      return false;
-    }
-    const normalizedNext = next.map((entry) => normalizePlanQuantities(entry));
-    // Các thao tác chỉ đổi thứ tự có thể bỏ qua conflict vì không thay đổi trường ngày.
-    if (!options?.skipConflictCheck) {
-      for (const entry of normalizedNext) {
-        const previous = plans.find((plan) => plan.id === entry.id);
-        const scheduleChanged =
-          !previous ||
-          previous.machine !== entry.machine ||
-          previous.actualStart !== entry.actualStart ||
-          previous.actualFinish !== entry.actualFinish ||
-          (previous.status !== entry.status &&
-            (previous.status === 'hold' || entry.status === 'hold'));
-        if (
-          scheduleChanged &&
-          entry.status !== 'completed' &&
-          // Job đang HOLD không chiếm máy → bỏ qua kiểm tra trùng downtime.
-          entry.status !== 'hold' &&
-          entry.progress < 100 &&
-          entry.actualStart
-        ) {
-          const actualEnd = entry.actualFinish || getTodayStr();
-          const conflict = findDowntimeConflict(
-            entry.machine,
-            entry.actualStart,
-            actualEnd,
-            machineDowntime,
-            entry.status
-          );
-          if (conflict) {
-            const overlapStart =
-              entry.actualStart > conflict.startDate ? entry.actualStart : conflict.startDate;
-            const overlapEnd =
-              actualEnd < conflict.endDate ? actualEnd : conflict.endDate;
-            const overlapText =
-              overlapStart === overlapEnd
-                ? `ngày ${overlapStart}`
-                : `từ ${overlapStart} đến ${overlapEnd}`;
-            toast.error(
-              `Job ${entry.jobNo} trùng ${overlapText} với lịch ngừng máy ` +
-                `${conflict.startDate} đến ${conflict.endDate} trên máy ${machineLabel(entry.machine)}`
-            );
-            return false;
-          }
-        }
+    const requestedRevision = planRevisionRef.current;
+    const run = async (): Promise<boolean> => {
+      if (!canEditOrDelete) {
+        toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
+        return false;
       }
-      const changedIds = new Set(
-        normalizedNext
-          .filter((entry) => {
+      if (requestedRevision !== planRevisionRef.current) {
+        toast.error('Kế hoạch vừa được lưu thay đổi khác. Vui lòng tải lại trang trước khi lưu tiếp.');
+        return false;
+      }
+      setIsSavingPlans(true);
+      try {
+        const normalizedNext = next.map((entry) => normalizePlanQuantities(entry));
+        // Các thao tác chỉ đổi thứ tự có thể bỏ qua conflict vì không thay đổi trường ngày.
+        if (!options?.skipConflictCheck) {
+          for (const entry of normalizedNext) {
             const previous = plans.find((plan) => plan.id === entry.id);
-            return (
+            const scheduleChanged =
               !previous ||
               previous.machine !== entry.machine ||
               previous.actualStart !== entry.actualStart ||
               previous.actualFinish !== entry.actualFinish ||
-              previous.status !== entry.status
+              (previous.status !== entry.status &&
+                (previous.status === 'hold' || entry.status === 'hold'));
+            if (
+              scheduleChanged &&
+              entry.status !== 'completed' &&
+              // Job đang HOLD không chiếm máy → bỏ qua kiểm tra trùng downtime.
+              entry.status !== 'hold' &&
+              entry.progress < 100 &&
+              entry.actualStart
+            ) {
+              const actualEnd = entry.actualFinish || getTodayStr();
+              const conflict = findDowntimeConflict(
+                entry.machine,
+                entry.actualStart,
+                actualEnd,
+                machineDowntime,
+                entry.status
+              );
+              if (conflict) {
+                const overlapStart =
+                  entry.actualStart > conflict.startDate ? entry.actualStart : conflict.startDate;
+                const overlapEnd =
+                  actualEnd < conflict.endDate ? actualEnd : conflict.endDate;
+                const overlapText =
+                  overlapStart === overlapEnd
+                    ? `ngày ${formatDateVN(overlapStart)}`
+                    : `từ ${formatDateVN(overlapStart)} đến ${formatDateVN(overlapEnd)}`;
+                toast.error(
+                  `Job ${entry.jobNo} trùng ${overlapText} với lịch ngừng máy ` +
+                    `${formatDateVN(conflict.startDate)} đến ${formatDateVN(conflict.endDate)} trên máy ${machineLabel(entry.machine)}`
+                );
+                return false;
+              }
+            }
+          }
+          const changedIds = new Set(
+            normalizedNext
+              .filter((entry) => {
+                const previous = plans.find((plan) => plan.id === entry.id);
+                return (
+                  !previous ||
+                  previous.machine !== entry.machine ||
+                  previous.actualStart !== entry.actualStart ||
+                  previous.actualFinish !== entry.actualFinish ||
+                  previous.status !== entry.status
+                );
+              })
+              .map((entry) => entry.id)
+          );
+          const introduced = getScheduleConflicts(normalizedNext).find(
+            (c) => changedIds.has(c.first.id) || changedIds.has(c.second.id)
+          );
+          if (introduced) {
+            const overlapText =
+              introduced.overlapStart === introduced.overlapEnd
+                ? `ngày ${formatDateVN(introduced.overlapStart)}`
+                : `từ ${formatDateVN(introduced.overlapStart)} đến ${formatDateVN(introduced.overlapEnd)}`;
+            toast.error(
+              `Job ${introduced.first.jobNo} [ID ${introduced.first.id}, BV ${introduced.first.drawingNo || 'N/A'}] trùng ${overlapText} ` +
+                `với Job ${introduced.second.jobNo} [ID ${introduced.second.id}, BV ${introduced.second.drawingNo || 'N/A'}] ` +
+                `trên máy ${machineLabel(introduced.first.machine)}. ` +
+                `Vui lòng đổi ngày hoặc đổi máy.`
             );
-          })
-          .map((entry) => entry.id)
-      );
-      const introduced = getScheduleConflicts(normalizedNext).find(
-        (c) => changedIds.has(c.first.id) || changedIds.has(c.second.id)
-      );
-      if (introduced) {
-        const overlapText =
-          introduced.overlapStart === introduced.overlapEnd
-            ? `ngày ${introduced.overlapStart}`
-            : `từ ${introduced.overlapStart} đến ${introduced.overlapEnd}`;
-        toast.error(
-          `Job ${introduced.first.jobNo} [ID ${introduced.first.id}, BV ${introduced.first.drawingNo || 'N/A'}] trùng ${overlapText} ` +
-            `với Job ${introduced.second.jobNo} [ID ${introduced.second.id}, BV ${introduced.second.drawingNo || 'N/A'}] ` +
-            `trên máy ${machineLabel(introduced.first.machine)}. ` +
-            `Vui lòng đổi ngày hoặc đổi máy.`
+            return false;
+          }
+        }
+        planRevisionRef.current = await saveProductionPlans(
+          normalizedNext,
+          requestedRevision,
         );
+        setPlans(normalizedNext);
+        return true;
+      } catch (error: any) {
+        console.error('Không thể lưu kế hoạch sản xuất:', error);
+        // PostgREST có thể trả object thuần (không phải Error instance) → đọc nhiều đường
+        // để hiện đúng message/code thật thay vì chuỗi chung chung.
+        const detail =
+          error?.message ||
+          error?.error_description ||
+          (typeof error === 'string' ? error : null) ||
+          'Không thể lưu kế hoạch sản xuất';
+        const code = error?.code ? ` [${error.code}]` : '';
+        toast.error(`${detail}${code}`);
         return false;
+      } finally {
+        setIsSavingPlans(false);
       }
-    }
-    try {
-      await saveProductionPlans(normalizedNext);
-      setPlans(normalizedNext);
-      return true;
-    } catch (error: any) {
-      console.error('Không thể lưu kế hoạch sản xuất:', error);
-      // PostgREST có thể trả object thuần (không phải Error instance) → đọc nhiều đường
-      // để hiện đúng message/code thật thay vì chuỗi chung chung.
-      const detail =
-        error?.message ||
-        error?.error_description ||
-        (typeof error === 'string' ? error : null) ||
-        'Không thể lưu kế hoạch sản xuất';
-      const code = error?.code ? ` [${error.code}]` : '';
-      toast.error(`${detail}${code}`);
-      return false;
-    }
+    };
+    const chained = saveQueueRef.current.then(run, run);
+    saveQueueRef.current = chained.catch(() => false);
+    return chained;
   };
 
   // Downtime CRUD
@@ -1521,6 +1604,7 @@ export function ProductionPlan() {
       toast.error('Bạn không có quyền điều độ kế hoạch sản xuất');
       return;
     }
+    if (isSavingDowntime) return;
     if (!downtimeMachine || !downtimeStartDate || !downtimeEndDate) {
       toast.error('Vui lòng chọn máy và nhập đầy đủ ngày bắt đầu/kết thúc');
       return;
@@ -1536,7 +1620,7 @@ export function ProductionPlan() {
     );
     if (overlap) {
       toast.error(
-        `Lịch ngừng máy trùng với lịch đã có (${overlap.startDate} – ${overlap.endDate})`
+        `Lịch ngừng máy trùng với lịch đã có (${formatDateVN(overlap.startDate)} – ${formatDateVN(overlap.endDate)})`
       );
       return;
     }
@@ -1548,13 +1632,25 @@ export function ProductionPlan() {
       note: downtimeNote.trim(),
     };
     const next = [...machineDowntime, window];
+    setIsSavingDowntime(true);
     try {
+      const latestDowntime = await loadMachineDowntime();
+      const knownIds = new Set(machineDowntime.map((w) => w.id));
+      const serverOnly = latestDowntime.filter((w) => !knownIds.has(w.id));
+      if (serverOnly.length > 0) {
+        toast.warning(
+          `Lịch ngừng máy vừa được người khác cập nhật (${serverOnly.length} mục mới). Vui lòng tải lại trang trước khi lưu.`
+        );
+        return;
+      }
       await saveMachineDowntimeRows(next);
       setMachineDowntime(next);
     } catch (error) {
       console.error('Không thể lưu lịch ngừng máy:', error);
       toast.error(error instanceof Error ? error.message : 'Không thể lưu lịch ngừng máy');
       return;
+    } finally {
+      setIsSavingDowntime(false);
     }
 
     const affected = plans.filter(
@@ -1974,12 +2070,7 @@ export function ProductionPlan() {
 
       // Dùng CHUNG hàm phân loại với KPI card → bộ lọc khớp đúng số trên card.
       const displayStatus = getPlanDisplayStatus(plan, todayStr, machineDowntime);
-      const statusMatch =
-        statusFilter === 'all'
-          ? true
-          : statusFilter === 'delay'
-          ? isPlanDelayed(plan, todayStr)
-          : displayStatus === statusFilter;
+      const statusMatch = statusFilter === 'all' || displayStatus === statusFilter;
 
       const isCompleted = plan.status === 'completed' || plan.progress >= 100;
       const completedDate = plan.actualFinish || plan.finishDate || '';
@@ -2012,32 +2103,32 @@ export function ProductionPlan() {
     let completedHours = 0;
 
     filteredPlans.forEach((plan) => {
-      if (
-        plan.progress > 0 &&
-        plan.progress < 100 &&
-        plan.status !== 'completed' &&
-        plan.status !== 'hold' &&
-        (!plan.actualStart || plan.actualStart <= todayStr)
-      ) {
-        running += 1;
+      switch (getPlanDisplayStatus(plan, todayStr, machineDowntime)) {
+        case 'hold':
+          hold += 1;
+          break;
+        case 'completed':
+          completed += 1;
+          completedHours += Number(plan.totalHours) || 0;
+          break;
+        case 'delay':
+          delay += 1;
+          break;
+        case 'running':
+          running += 1;
+          break;
+        case 'planned':
+          planned += 1;
+          break;
       }
-      if (plan.status === 'completed' || plan.progress >= 100) {
-        completed += 1;
-        completedHours += Number(plan.totalHours) || 0;
-      }
-      if (isPlanDelayed(plan, todayStr)) delay += 1;
-      if (plan.status === 'hold') hold += 1;
-      if (getPlanDisplayStatus(plan, todayStr, machineDowntime) === 'planned') planned += 1;
     });
 
     const activeMachines = new Set(
       filteredPlans
-        .filter(
-          (plan) =>
-            plan.progress < 100 &&
-            plan.status !== 'completed' &&
-            plan.status !== 'hold'
-        )
+        .filter((plan) => {
+          const ds = getPlanDisplayStatus(plan, todayStr, machineDowntime);
+          return ds === 'running' || ds === 'delay';
+        })
         .map((plan) => plan.machine)
     ).size;
 
@@ -2102,7 +2193,8 @@ export function ProductionPlan() {
     currentPlans: ExtendedPlanEntry[] = plans,
     updateSortOrder = true,
     manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>,
-    scheduleHolidays: readonly string[] = holidayDates
+    scheduleHolidays: readonly string[] = holidayDates,
+    scheduleSkipSunday = skipSunday
   ): ExtendedPlanEntry[] => {
     const jobs = orderedJobs.filter((job) => job.machine === machine);
     const activeJobs = jobs.filter((job) => job.status !== 'hold');
@@ -2118,9 +2210,9 @@ export function ProductionPlan() {
             0
         ),
       countWorkingDays: (start, finish) =>
-        countWorkingDays(start, finish, skipSunday, scheduleHolidays),
+        countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays),
       startFromFinish: (finish, job, workingDays) => {
-        const calendar = getShiftCalendarCached(machine, job.shift, skipSunday);
+        const calendar = getShiftCalendarCached(machine, job.shift, scheduleSkipSunday);
         let cursor = parseISO(finish);
         let remaining = Math.ceil(workingDays);
         if (remaining <= 0) return finish;
@@ -2152,7 +2244,7 @@ export function ProductionPlan() {
           dayAfterFinish,
           machine,
           job.shift,
-          skipSunday,
+          scheduleSkipSunday,
           machineDowntime,
           scheduleHolidays
         );
@@ -2165,7 +2257,7 @@ export function ProductionPlan() {
               duration.workingDays - 1,
               machine,
               job.shift,
-              skipSunday,
+              scheduleSkipSunday,
               machineDowntime,
               scheduleHolidays
             ),
@@ -2199,7 +2291,8 @@ export function ProductionPlan() {
     currentPlans: ExtendedPlanEntry[] = plans,
     updateSortOrder = true,
     manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>,
-    scheduleHolidays: readonly string[] = holidayDates
+    scheduleHolidays: readonly string[] = holidayDates,
+    scheduleSkipSunday = skipSunday
   ): ExtendedPlanEntry[] => {
     const jobs = orderedJobs.filter((job) => job.machine === machine);
     const activeJobs = jobs.filter((job) => job.status !== 'hold');
@@ -2217,9 +2310,9 @@ export function ProductionPlan() {
                 0
             ),
       countWorkingDays: (start, finish) =>
-        countWorkingDays(start, finish, skipSunday, scheduleHolidays),
+        countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays),
       startFromFinish: (finish, job, workingDays) => {
-        const calendar = getShiftCalendarCached(machine, job.shift, skipSunday);
+        const calendar = getShiftCalendarCached(machine, job.shift, scheduleSkipSunday);
         let cursor = parseISO(finish);
         let remaining = Math.ceil(workingDays);
         if (remaining <= 0) return finish;
@@ -2251,7 +2344,7 @@ export function ProductionPlan() {
           dayAfterFinish,
           machine,
           job.shift,
-          skipSunday,
+          scheduleSkipSunday,
           machineDowntime,
           scheduleHolidays
         );
@@ -2262,7 +2355,7 @@ export function ProductionPlan() {
           duration.workingDays - 1,
           machine,
           job.shift,
-          skipSunday,
+          scheduleSkipSunday,
           machineDowntime,
           scheduleHolidays
         ),
@@ -2286,21 +2379,67 @@ export function ProductionPlan() {
   };
 
   const addHolidayDraft = () => {
-    if (!holidayDateInput) {
-      toast.error('Chọn ngày nghỉ lễ trước khi thêm');
+    if (!holidayStartDateInput || !holidayEndDateInput) {
+      toast.error('Chọn ngày bắt đầu và kết thúc kỳ nghỉ');
       return;
     }
-    if (holidayDraft.some((holiday) => holiday.date === holidayDateInput)) {
-      toast.warning('Ngày này đã có trong lịch nghỉ');
+    if (holidayStartDateInput > holidayEndDateInput) {
+      toast.error('Ngày kết thúc không được trước ngày bắt đầu');
+      return;
+    }
+    const existingDates = new Set(holidayDraft.map((holiday) => holiday.date));
+    const requestedDates = eachDayOfInterval({
+      start: parseISO(holidayStartDateInput),
+      end: parseISO(holidayEndDateInput),
+    }).map((date) => format(date, 'yyyy-MM-dd'));
+    const newHolidays = requestedDates
+      .filter((date) => !existingDates.has(date))
+      .map((date) => ({ date, label: holidayLabelInput.trim() }));
+    if (newHolidays.length === 0) {
+      toast.warning('Các ngày trong khoảng này đã có trong lịch nghỉ');
       return;
     }
     setHolidayDraft((previous) =>
-      [...previous, { date: holidayDateInput, label: holidayLabelInput.trim() }].sort((a, b) =>
-        a.date.localeCompare(b.date)
-      )
+      [...previous, ...newHolidays].sort((a, b) => a.date.localeCompare(b.date))
     );
-    setHolidayDateInput('');
+    if (newHolidays.length < requestedDates.length) {
+      toast.info(`Đã thêm ${newHolidays.length} ngày; bỏ qua ngày đã có`);
+    }
+    setHolidayStartDateInput('');
+    setHolidayEndDateInput('');
     setHolidayLabelInput('');
+  };
+
+  const handleCalendarSettingsChange = (nextSettings: {
+    skipSunday: boolean;
+    excludeHolidays: boolean;
+  }) => {
+    if (
+      !canEditOrDelete ||
+      (nextSettings.skipSunday === skipSunday &&
+        nextSettings.excludeHolidays === excludeHolidays)
+    ) return;
+    try {
+      localStorage.setItem(CALENDAR_SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings));
+    } catch {
+      // The current session still applies the setting if browser storage is unavailable.
+    }
+    setCalendarSettings(nextSettings);
+    setFormData((previous) => {
+      if (!previous.actualStart || actualFinishManualRef.current) return previous;
+      const days = derivePlanDays(previous.totalHours, previous.shift || '10h/2shift');
+      return {
+        ...previous,
+        actualFinish: addWorkingDaysFromStart(
+          previous.actualStart,
+          days,
+          nextSettings.skipSunday,
+          previous.machine,
+          machineDowntime,
+          nextSettings.excludeHolidays ? configuredHolidayDates : []
+        ),
+      };
+    });
   };
 
   const saveHolidayCalendar = async () => {
@@ -2310,9 +2449,26 @@ export function ProductionPlan() {
       .sort((a, b) => a.date.localeCompare(b.date));
     setIsSavingHolidays(true);
     try {
+      let latestHolidays: ProductionPlanHoliday[];
+      try {
+        latestHolidays = await loadProductionPlanHolidays();
+      } catch {
+        toast.error('Không tải được lịch nghỉ mới nhất');
+        return;
+      }
+      const knownDates = new Set(holidays.map((h) => h.date));
+      const serverOnly = latestHolidays.filter((h) => !knownDates.has(h.date));
+      if (serverOnly.length > 0) {
+        toast.warning(
+          `Lịch nghỉ vừa được người khác cập nhật (${serverOnly.length} ngày mới). Vui lòng tải lại trước khi lưu.`
+        );
+        return;
+      }
       await saveProductionPlanHolidays(nextHolidays);
       setHolidays(nextHolidays);
-      const nextHolidayDates = nextHolidays.map((holiday) => holiday.date);
+      const nextHolidayDates = excludeHolidays
+        ? nextHolidays.map((holiday) => holiday.date)
+        : [];
       let rescheduledPlans = plans;
       const machines = Array.from(new Set(plans.map((plan) => plan.machine).filter(Boolean)));
       machines.forEach((machine) => {
@@ -2370,8 +2526,8 @@ export function ProductionPlan() {
     if (!introduced) return false;
     const overlapText =
       introduced.overlapStart === introduced.overlapEnd
-        ? `ngày ${introduced.overlapStart}`
-        : `từ ${introduced.overlapStart} đến ${introduced.overlapEnd}`;
+          ? `ngày ${formatDateVN(introduced.overlapStart)}`
+          : `từ ${formatDateVN(introduced.overlapStart)} đến ${formatDateVN(introduced.overlapEnd)}`;
     toast.warning(
       `Sau khi ${label}: Job ${introduced.first.jobNo} trùng ${overlapText} với ` +
         `Job ${introduced.second.jobNo} trên máy ${machineLabel(introduced.first.machine)} — ` +
@@ -2638,6 +2794,24 @@ export function ProductionPlan() {
       .filter((x): x is ExtendedPlanEntry => x !== null);
   }, [pasteRawText, skipSunday, machineDowntime]);
 
+  const IMPORTABLE_FIELDS = [
+    'project', 'machine', 'drawingNo', 'description',
+    'startDate', 'finishDate', 'qty', 'hours', 'totalHours',
+    'setupHours', 'shift', 'days', 'autoProgress',
+  ] as const;
+
+  function mergeImportedRow(
+    existing: ExtendedPlanEntry,
+    row: ExtendedPlanEntry
+  ): ExtendedPlanEntry {
+    const merged: ExtendedPlanEntry = { ...existing };
+    for (const key of IMPORTABLE_FIELDS) {
+      const v = (row as any)[key];
+      if (v !== undefined) (merged as any)[key] = v;
+    }
+    return normalizePlanQuantities(merged);
+  }
+
   const handleConfirmExcelImport = async () => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
@@ -2660,7 +2834,7 @@ export function ProductionPlan() {
       const existing = existingByKey.get(key);
       if (existing) {
         duplicates.push(`${row.jobNo}${row.drawingNo ? ` / ${row.drawingNo}` : ''}`);
-        const updated = { ...existing, ...row, id: existing.id };
+        const updated = { ...mergeImportedRow(existing, row), id: existing.id };
         const existingImportIndex = importedRows.findIndex((item) => item.id === existing.id);
         if (existingImportIndex >= 0) importedRows[existingImportIndex] = updated;
         else importedRows.push(updated);
@@ -3023,6 +3197,18 @@ export function ProductionPlan() {
     });
   };
 
+  const csvEscape = (value: unknown): string => {
+    const s = String(value ?? '');
+    // Chống formula injection khi mở bằng Excel/LibreOffice.
+    const dangerous = /^[=+\-@\t\r]/.test(s);
+    const prefixed = dangerous ? `'${s}` : s;
+    // Quote nếu chứa dấu phẩy, quote kép, xuống dòng.
+    if (/[",\n\r]/.test(prefixed)) {
+      return `"${prefixed.replace(/"/g, '""')}"`;
+    }
+    return prefixed;
+  };
+
   const exportToExcelCSV = () => {
     const headers = [
       'Job No', 'Op', 'Nhóm Máy', 'Machine', 'Project', 'Drawing No', 'Description',
@@ -3037,11 +3223,11 @@ export function ProductionPlan() {
       p.machine,
       p.project,
       p.drawingNo,
-      `"${(p.description || '').replace(/"/g, '""')}"`,
-      p.startDate,
-      p.finishDate,
-      p.actualStart,
-      p.actualFinish,
+      p.description,
+      formatDateVN(p.startDate),
+      formatDateVN(p.finishDate),
+      formatDateVN(p.actualStart),
+      formatDateVN(p.actualFinish),
       p.qty,
       p.qtyCompleted,
       p.remaining,
@@ -3051,10 +3237,10 @@ export function ProductionPlan() {
       p.progress,
       p.autoProgress ? 'Yes' : 'No',
       isPlanDelayed(p, todayStr) ? 'Delay' : p.status,
-      `"${(p.note || '').replace(/"/g, '""')}"`,
-    ]);
+      p.note,
+    ].map(csvEscape));
     const csv =
-      '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      '\uFEFF' + [headers.map(csvEscape).join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -3121,7 +3307,6 @@ export function ProductionPlan() {
         const end = p.actualFinish || (p.actualStart ? todayStr : '');
         return end > max ? end : max;
       }, '');
-    // Chưa có Actual date → bắt đầu từ ngày làm việc hợp lệ đầu tiên >= hôm nay.
     if (!latestEnd) {
       return findFirstAvailableOnOrAfter(
         todayStr,
@@ -3132,8 +3317,9 @@ export function ProductionPlan() {
         holidayDates
       );
     }
-    let cursor = parseISO(latestEnd);
-    let candidate = latestEnd;
+    // Bắt đầu đếm từ latestEnd + 1 (ngày kế tiếp) — không quay lại chính ngày Act. Finish Job trước.
+    let cursor = addDays(parseISO(latestEnd), 1);
+    let candidate = '';
     for (let i = 0; i < 90; i += 1) {
       const dateStr = format(cursor, 'yyyy-MM-dd');
       const isWorking = isWorkingDay(dateStr, skipSunday, holidayDates);
@@ -3143,6 +3329,16 @@ export function ProductionPlan() {
         break;
       }
       cursor = addDays(cursor, 1);
+    }
+    if (!candidate) {
+      return findFirstAvailableOnOrAfter(
+        todayStr,
+        machine,
+        '10h/2shift',
+        skipSunday,
+        machineDowntime,
+        holidayDates
+      );
     }
     if (candidate < todayStr) {
       return findFirstAvailableOnOrAfter(
@@ -3163,6 +3359,7 @@ export function ProductionPlan() {
       return;
     }
     setSelectedPlan(null);
+    editSeedRef.current = null;
     pendingPriorityStopRef.current = null;
     actualFinishManualRef.current = false;
     actualStartManualRef.current = false;
@@ -3194,6 +3391,15 @@ export function ProductionPlan() {
       toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
       return;
     }
+    const persisted = plans.find((p) => p.id === plan.id) ?? plan;
+    editSeedRef.current = {
+      persisted: {
+        qtyCompleted: Number(persisted.qtyCompleted) || 0,
+        progress: Number(persisted.progress) || 0,
+        remaining: Number(persisted.remaining) || 0,
+        status: persisted.status,
+      },
+    };
     setSelectedPlan(plan);
     pendingPriorityStopRef.current = null;
     actualFinishManualRef.current = false;
@@ -3554,6 +3760,7 @@ export function ProductionPlan() {
           resumeAt: saveResumeIso,
           skipSunday,
           holidays: holidayDates,
+          downtime: machineDowntime,
         });
         if (holdHours > 0 || holdDays > 0) {
           // Ưu tiên Act. Finish hiện tại; trống → Act. Start + Days; trống cả hai → hôm nay.
@@ -3613,8 +3820,29 @@ export function ProductionPlan() {
       holdAdjustedStartAt = null;
     }
 
+    const persistedSnap = editSeedRef.current?.persisted ?? null;
+    const persistedPlan = selectedPlan
+      ? plans.find((p) => p.id === selectedPlan.id) ?? null
+      : null;
+    const wasAutoProgress = persistedPlan?.autoProgress === true;
+    const isAutoProgressNow = formData.autoProgress === true;
+    const keepPersistedDerived =
+      wasAutoProgress &&
+      isAutoProgressNow &&
+      formData.status !== 'hold' &&
+      persistedPlan?.status !== 'hold' &&
+      persistedSnap !== null;
+    const derivedOverride: Partial<ExtendedPlanEntry> = keepPersistedDerived
+      ? {
+          qtyCompleted: persistedSnap!.qtyCompleted,
+          progress: persistedSnap!.progress,
+          remaining: persistedSnap!.remaining,
+          status: persistedSnap!.status,
+        }
+      : { status: computedStatus };
     const entry = normalizePlanQuantities({
       ...formData,
+      ...derivedOverride,
       machine: machineValue,
       actualFinish: holdAdjustedFinish,
       actualWorkdays:
@@ -3636,7 +3864,6 @@ export function ProductionPlan() {
       manualActualFinish:
         actualFinishManualRef.current || formData.manualActualFinish === true,
       id: selectedPlan?.id ?? buildLocalId('plan'),
-      status: computedStatus,
     });
     if ((Number(entry.totalHours) || 0) <= 0) {
       toast.warning(
@@ -3826,8 +4053,8 @@ export function ProductionPlan() {
         const other = conflict.first.id === changedPlan.id ? conflict.second : conflict.first;
         const overlapText =
           conflict.overlapStart === conflict.overlapEnd
-            ? `ngày ${conflict.overlapStart}`
-            : `từ ${conflict.overlapStart} đến ${conflict.overlapEnd}`;
+            ? `ngày ${formatDateVN(conflict.overlapStart)}`
+            : `từ ${formatDateVN(conflict.overlapStart)} đến ${formatDateVN(conflict.overlapEnd)}`;
         toast.error(
           `Job ${changedPlan.jobNo} [ID ${changedPlan.id}, BV ${changedPlan.drawingNo || 'N/A'}] trùng ${overlapText} ` +
             `với Job ${other.jobNo} [ID ${other.id}, BV ${other.drawingNo || 'N/A'}] ` +
@@ -3901,6 +4128,7 @@ export function ProductionPlan() {
           resumeAt: new Date().toISOString(),
           skipSunday,
           holidays: holidayDates,
+          downtime: machineDowntime,
         })
       : { hours: 0, days: 0 };
   // Hiển thị số gọn: bỏ phần thập phân thừa (.00), giữ tối đa 2 chữ số khi có phần lẻ.
@@ -3970,13 +4198,14 @@ export function ProductionPlan() {
               size="sm"
               onClick={() => {
                 setHolidayDraft(holidays.map((holiday) => ({ ...holiday })));
-                setHolidayDateInput('');
+                setHolidayStartDateInput('');
+                setHolidayEndDateInput('');
                 setHolidayLabelInput('');
                 setIsHolidayDialogOpen(true);
               }}
             >
               <CalendarDays className="w-4 h-4 mr-1.5" />
-              Ngày nghỉ ({holidays.length})
+              Lịch ngày lễ ({holidays.length} ngày)
             </Button>
 
             <Button
@@ -4397,7 +4626,9 @@ export function ProductionPlan() {
                         const dayStr = format(day, 'yyyy-MM-dd');
                         const isToday = dayStr === todayStr;
                         const isSunday = day.getDay() === 0;
-                        const holiday = holidays.find((item) => item.date === dayStr);
+                        const holiday = excludeHolidays
+                          ? holidays.find((item) => item.date === dayStr)
+                          : undefined;
                         return (
                           <TableHead
                             key={dayStr}
@@ -4407,7 +4638,7 @@ export function ProductionPlan() {
                                 ? 'bg-red-100 text-red-700 font-bold border-x border-red-400'
                                 : holiday
                                 ? 'bg-amber-100 text-amber-800'
-                                : isSunday
+                                : isSunday && skipSunday
                                 ? 'bg-slate-100 text-slate-400'
                                 : ''
                             }`}
@@ -4514,7 +4745,8 @@ export function ProductionPlan() {
 
                       const machineRows = jobs.map((plan, rowIndex) => {
                       const { quantity: transferableQty } = getTransferQuantity(plan);
-                      const delayed = isPlanDelayed(plan, todayStr);
+                      const displayStatus = getPlanDisplayStatus(plan, todayStr, machineDowntime);
+                      const delayed = displayStatus === 'delay';
                       const isHold = plan.status === 'hold';
                       // "Bảo trì / Ngừng máy" (máy ngừng trong khoảng Kế hoạch) nay gộp vào nhóm Hold.
                       const isMaintenance = isPlanInMaintenance(plan, machineDowntime);
@@ -4529,15 +4761,11 @@ export function ProductionPlan() {
                               resumeAt: new Date().toISOString(),
                               skipSunday,
                               holidays: holidayDates,
+                              downtime: machineDowntime,
                             })
                           : { hours: 0, days: 0 };
                       const category = featureGetMachineCategory(plan.machine);
-                      const isRunningActual =
-                        plan.progress > 0 &&
-                        plan.progress < 100 &&
-                        plan.status !== 'completed' &&
-                        plan.status !== 'hold' &&
-                        (!plan.actualStart || plan.actualStart <= todayStr);
+                      const isRunningActual = displayStatus === 'running';
                       const isFutureScheduled =
                         plan.progress === 0 &&
                         !!plan.actualStart &&
@@ -5022,7 +5250,9 @@ export function ProductionPlan() {
                       const dayStr = format(day, 'yyyy-MM-dd');
                       const isToday = dayStr === todayStr;
                       const isSunday = day.getDay() === 0;
-                      const holiday = holidays.find((item) => item.date === dayStr);
+                      const holiday = excludeHolidays
+                        ? holidays.find((item) => item.date === dayStr)
+                        : undefined;
                       return (
                         <TableHead
                           key={dayStr}
@@ -5032,7 +5262,7 @@ export function ProductionPlan() {
                               ? 'bg-red-100 text-red-700 font-bold border-x border-red-400'
                               : holiday
                               ? 'bg-amber-100 text-amber-800'
-                              : isSunday
+                              : isSunday && skipSunday
                               ? 'bg-slate-100 text-slate-400'
                               : ''
                           }`}
@@ -5051,26 +5281,44 @@ export function ProductionPlan() {
                         normalizeMachineKey(m.name) === normalizeMachineKey(machineFilter)
                     )
                     .map((machine) => {
-                      const machineJobs = plans.filter(
+                      const machineJobs = autoPlans.filter(
                         (p) =>
                           normalizeMachineKey(p.machine) === normalizeMachineKey(machine.name)
                       );
                       const openJobs = machineJobs.filter(
-                        (p) => p.progress < 100 && p.status !== 'completed'
+                        (p) =>
+                          p.progress < 100 &&
+                          p.status !== 'completed' &&
+                          p.status !== 'hold' &&
+                          !isPlanInMaintenance(p, machineDowntime)
                       );
-                      // Fix: ưu tiên job 'running'
                       const activeJob =
-                        openJobs.find((j) => j.status === 'running') || openJobs[0];
+                        openJobs.find(
+                          (j) => getPlanDisplayStatus(j, todayStr, machineDowntime) === 'running'
+                        ) || openJobs[0];
 
                       const scheduledHoursInSpan = machineJobs
-                        .filter(
-                          (j) =>
-                            j.startDate &&
-                            j.finishDate &&
-                            j.startDate <= spanEndStr &&
-                            j.finishDate >= spanStartStr
-                        )
-                        .reduce((sum, j) => sum + (Number(j.totalHours) || 0), 0);
+                        .filter((j) => j.status !== 'hold')
+                        .reduce((sum, j) => {
+                          if (!j.startDate || !j.finishDate) return sum;
+                          const jobStart = parseISO(j.startDate);
+                          const jobFinish = parseISO(j.finishDate);
+                          const spanStart = parseISO(spanStartStr);
+                          const spanEnd = parseISO(spanEndStr);
+                          if (!isValid(jobStart) || !isValid(jobFinish)) return sum;
+                          if (jobFinish < spanStart || jobStart > spanEnd) return sum;
+                          const totalDays =
+                            Math.round((jobFinish.getTime() - jobStart.getTime()) / 86400000) + 1;
+                          const ovStart = jobStart > spanStart ? jobStart : spanStart;
+                          const ovEnd = jobFinish < spanEnd ? jobFinish : spanEnd;
+                          const ovDays =
+                            Math.max(
+                              0,
+                              Math.round((ovEnd.getTime() - ovStart.getTime()) / 86400000) + 1
+                            );
+                          const hours = Number(j.totalHours) || 0;
+                          return sum + (hours * ovDays) / Math.max(1, totalDays);
+                        }, 0);
 
                       // Fix: capacity theo calendar thay vì hard-code *18
                       const dominantShift = getDominantShift(machineJobs);
@@ -5315,17 +5563,24 @@ export function ProductionPlan() {
             </DialogHeader>
             <div className="space-y-3">
               <p className="text-sm text-slate-600">
-                Ngày nghỉ sẽ bị bỏ qua khi tính Actual, cascade, Hold và Công ngày. Chủ nhật
-                vẫn được điều khiển riêng bằng tùy chọn lịch làm việc.
+                Lịch lễ riêng với quy tắc Chủ nhật. Chọn cùng một ngày cho kỳ nghỉ một ngày,
+                hoặc chọn ngày bắt đầu và kết thúc để thêm cả khoảng nghỉ.
               </p>
-              <div className="grid grid-cols-[1fr_1.5fr_auto] items-end gap-2">
+              <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_1.5fr_auto]">
                 <div>
-                  <Label htmlFor="holiday-date">Ngày nghỉ</Label>
-                  <Input
-                    id="holiday-date"
-                    type="date"
-                    value={holidayDateInput}
-                    onChange={(event) => setHolidayDateInput(event.target.value)}
+                  <Label htmlFor="holiday-start-date">Từ ngày</Label>
+                  <DateInput
+                    id="holiday-start-date"
+                    value={holidayStartDateInput}
+                    onChange={setHolidayStartDateInput}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="holiday-end-date">Đến ngày</Label>
+                  <DateInput
+                    id="holiday-end-date"
+                    value={holidayEndDateInput}
+                    onChange={setHolidayEndDateInput}
                   />
                 </div>
                 <div>
@@ -5343,7 +5598,7 @@ export function ProductionPlan() {
                   onClick={addHolidayDraft}
                   disabled={!canEditOrDelete}
                 >
-                  Thêm
+                  Thêm khoảng
                 </Button>
               </div>
               <div className="max-h-64 space-y-1 overflow-y-auto rounded border p-2">
@@ -5352,14 +5607,20 @@ export function ProductionPlan() {
                     Chưa cấu hình ngày nghỉ lễ.
                   </p>
                 ) : (
-                  holidayDraft.map((holiday) => (
+                  holidayDraftPeriods.map((period) => (
                     <div
-                      key={holiday.date}
+                      key={`${period.startDate}:${period.endDate}:${period.label}`}
                       className="flex items-center justify-between gap-3 rounded px-2 py-1 text-sm hover:bg-slate-50"
                     >
                       <span>
-                        <strong>{formatDateVN(holiday.date)}</strong>
-                        {holiday.label ? ` · ${holiday.label}` : ''}
+                        <strong>
+                          {formatDateVN(period.startDate)}
+                          {period.endDate !== period.startDate
+                            ? ` – ${formatDateVN(period.endDate)}`
+                            : ''}
+                        </strong>
+                        {` · ${period.dates.length} ngày`}
+                        {period.label ? ` · ${period.label}` : ''}
                       </span>
                       <Button
                         type="button"
@@ -5367,10 +5628,10 @@ export function ProductionPlan() {
                         variant="ghost"
                         className="h-7 w-7 text-red-600"
                         disabled={!canEditOrDelete}
-                        aria-label={`Xóa ngày nghỉ ${holiday.date}`}
+                        aria-label={`Xóa kỳ nghỉ bắt đầu ${period.startDate}`}
                         onClick={() =>
                           setHolidayDraft((previous) =>
-                            previous.filter((item) => item.date !== holiday.date)
+                            previous.filter((item) => !period.dates.includes(item.date))
                           )
                         }
                       >
@@ -5440,7 +5701,7 @@ export function ProductionPlan() {
                           <TableCell className="font-semibold">{row.jobNo}</TableCell>
                           <TableCell>{row.machine}</TableCell>
                           <TableCell>
-                            {row.startDate || '—'} → {row.finishDate || '—'}
+                            {formatDateVN(row.startDate) || '—'} → {formatDateVN(row.finishDate) || '—'}
                           </TableCell>
                           <TableCell>
                             {row.qty} × {row.hours}h = {row.totalHours}h
@@ -5546,8 +5807,12 @@ export function ProductionPlan() {
                 >
                   Đóng
                 </Button>
-                <Button type="button" disabled={!canEditOrDelete} onClick={saveMachineDowntime}>
-                  Lưu lịch ngừng máy
+                <Button
+                  type="button"
+                  disabled={!canEditOrDelete || isSavingDowntime}
+                  onClick={saveMachineDowntime}
+                >
+                  {isSavingDowntime ? 'Đang lưu...' : 'Lưu lịch ngừng máy'}
                 </Button>
               </div>
             </div>
@@ -5716,8 +5981,8 @@ export function ProductionPlan() {
                 <span>
                   Job {formData.jobNo} trùng{' '}
                   {formConflicts.schedule.overlapStart === formConflicts.schedule.overlapEnd
-                    ? `ngày ${formConflicts.schedule.overlapStart}`
-                    : `từ ${formConflicts.schedule.overlapStart} đến ${formConflicts.schedule.overlapEnd}`}{' '}
+                    ? `ngày ${formatDateVN(formConflicts.schedule.overlapStart)}`
+                    : `từ ${formatDateVN(formConflicts.schedule.overlapStart)} đến ${formatDateVN(formConflicts.schedule.overlapEnd)}`}{' '}
                   với Job <strong>{formConflicts.schedule.job.jobNo}</strong> trên máy{' '}
                   <strong>{machineLabel(formConflicts.schedule.job.machine)}</strong> — hãy đổi ngày
                   hoặc đổi máy.
@@ -5730,7 +5995,7 @@ export function ProductionPlan() {
                 <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
                 <span>
                   Máy <strong>{machineLabel(formConflicts.downtime.machine)}</strong> đang ngừng từ{' '}
-                  {formConflicts.downtime.startDate} → {formConflicts.downtime.endDate}
+                  {formatDateVN(formConflicts.downtime.startDate)} → {formatDateVN(formConflicts.downtime.endDate)}
                   {formConflicts.downtime.note ? ` (${formConflicts.downtime.note})` : ''} — không thể lưu.
                 </span>
               </div>
@@ -6064,7 +6329,9 @@ export function ProductionPlan() {
                     <Label className="text-xs">Act. Finish</Label>
                     <DateInput
                       value={
-                        formData.autoProgress
+                        formData.autoProgress &&
+                        !formData.manualActualWorkdays &&
+                        !formData.manualActualFinish
                           ? formAutoSchedule?.actualFinish || formData.actualFinish || ''
                           : formData.actualFinish || ''
                       }
@@ -6145,16 +6412,40 @@ export function ProductionPlan() {
                               holidayDates
                             )
                       }
-                      onChange={(event) =>
-                        setFormData((previous) => ({
-                          ...previous,
-                          actualWorkdays: Math.max(0, Number(event.target.value) || 0),
-                          manualActualWorkdays: true,
-                        }))
-                      }
+                      onChange={(event) => {
+                        const actualWorkdays = Math.max(0, Number(event.target.value) || 0);
+                        const actualStart = formData.actualStart || formAutoSchedule?.actualStart || '';
+                        if (actualStart) {
+                          actualFinishManualRef.current = false;
+                          const key = selectedPlan?.id || '__form_auto_progress__';
+                          const override = manualActualOverridesRef.current.get(key) || {};
+                          delete override.actualFinish;
+                          if (override.actualStart) manualActualOverridesRef.current.set(key, override);
+                          else manualActualOverridesRef.current.delete(key);
+                        }
+                        setFormData((previous) => {
+                          const start = previous.actualStart || formAutoSchedule?.actualStart || '';
+                          return {
+                            ...previous,
+                            actualWorkdays,
+                            manualActualWorkdays: true,
+                            ...(start
+                              ? {
+                                  actualFinish: addActualFinishFromWorkdays(
+                                    start,
+                                    actualWorkdays,
+                                    skipSunday,
+                                    holidayDates
+                                  ),
+                                  manualActualFinish: false,
+                                }
+                              : {}),
+                          };
+                        });
+                      }}
                     />
                     <p className="mt-1 text-[10px] text-slate-500">
-                      Chỉnh số này không tự đổi Act. Start/Finish.
+                      Đổi số ngày sẽ tính lại Act. Finish từ Act. Start.
                     </p>
                   </div>
                   <div className="md:col-span-3 flex flex-wrap items-center gap-2">
@@ -6192,39 +6483,36 @@ export function ProductionPlan() {
                         : 'Đã gắn chuỗi'}
                     </span>
                   </div>
-                  <div className="md:col-span-3 flex items-center gap-2">
-                    <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                      <input
-                        type="checkbox"
+                  <div className="md:col-span-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-md border bg-slate-50 px-3 py-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
                         checked={skipSunday}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setSkipSunday(checked);
-                          // Đổi quy tắc bỏ CN → tính lại Act. Finish (trừ khi user đã gõ tay).
-                          setFormData((prev) => {
-                            if (!prev.actualStart || actualFinishManualRef.current) return prev;
-                            const days = derivePlanDays(
-                              prev.totalHours,
-                              prev.shift || '10h/2shift'
-                            );
-                            return {
-                              ...prev,
-                              days,
-                              actualFinish: addWorkingDaysFromStart(
-                                prev.actualStart,
-                                days,
-                                checked,
-                                prev.machine,
-                                machineDowntime,
-                                holidayDates
-                              ),
-                            };
-                          });
-                        }}
-                        className="w-4 h-4"
+                        onCheckedChange={(checked) =>
+                          void handleCalendarSettingsChange({
+                            skipSunday: checked === true,
+                            excludeHolidays,
+                          })
+                        }
+                        disabled={!canEditOrDelete}
                       />
-                      <span>Bỏ Chủ Nhật theo tùy chọn; ngày lễ luôn được nghỉ</span>
+                      <span>Nghỉ Chủ nhật</span>
                     </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={excludeHolidays}
+                        onCheckedChange={(checked) =>
+                          void handleCalendarSettingsChange({
+                            skipSunday,
+                            excludeHolidays: checked === true,
+                          })
+                        }
+                        disabled={!canEditOrDelete}
+                      />
+                      <span>Nghỉ ngày lễ đã khai báo</span>
+                    </label>
+                    <span className="text-xs text-slate-500">
+                      Lịch ngày lễ: {holidays.length} ngày
+                    </span>
                   </div>
                   <div className="md:col-span-3">
                     <Label>Note (Ghi chú / Lý do Hold)</Label>
@@ -6250,7 +6538,9 @@ export function ProductionPlan() {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={!canEditOrDelete}>Save</Button>
+                <Button type="submit" disabled={!canEditOrDelete || isSavingPlans}>
+                  {isSavingPlans ? 'Đang lưu...' : 'Save'}
+                </Button>
               </div>
             </form>
           </DialogContent>
