@@ -633,8 +633,8 @@ export function getPlanDisplayStatus(
   // Actual Start ở tương lai: đã xếp lịch, chưa bắt đầu chạy.
   if (plan.actualStart && plan.actualStart > todayStr) return 'planned';
   // Progress thực tế là nguồn chính của trạng thái Đang chạy.
-  if (plan.progress > 0) return 'running';
   if (isPlanDelayed(plan, todayStr)) return 'delay';
+  if (plan.progress > 0) return 'running';
   return 'planned';
 }
 
@@ -2070,12 +2070,7 @@ export function ProductionPlan() {
 
       // Dùng CHUNG hàm phân loại với KPI card → bộ lọc khớp đúng số trên card.
       const displayStatus = getPlanDisplayStatus(plan, todayStr, machineDowntime);
-      const statusMatch =
-        statusFilter === 'all'
-          ? true
-          : statusFilter === 'delay'
-          ? isPlanDelayed(plan, todayStr)
-          : displayStatus === statusFilter;
+      const statusMatch = statusFilter === 'all' || displayStatus === statusFilter;
 
       const isCompleted = plan.status === 'completed' || plan.progress >= 100;
       const completedDate = plan.actualFinish || plan.finishDate || '';
@@ -2108,32 +2103,32 @@ export function ProductionPlan() {
     let completedHours = 0;
 
     filteredPlans.forEach((plan) => {
-      if (
-        plan.progress > 0 &&
-        plan.progress < 100 &&
-        plan.status !== 'completed' &&
-        plan.status !== 'hold' &&
-        (!plan.actualStart || plan.actualStart <= todayStr)
-      ) {
-        running += 1;
+      switch (getPlanDisplayStatus(plan, todayStr, machineDowntime)) {
+        case 'hold':
+          hold += 1;
+          break;
+        case 'completed':
+          completed += 1;
+          completedHours += Number(plan.totalHours) || 0;
+          break;
+        case 'delay':
+          delay += 1;
+          break;
+        case 'running':
+          running += 1;
+          break;
+        case 'planned':
+          planned += 1;
+          break;
       }
-      if (plan.status === 'completed' || plan.progress >= 100) {
-        completed += 1;
-        completedHours += Number(plan.totalHours) || 0;
-      }
-      if (isPlanDelayed(plan, todayStr)) delay += 1;
-      if (plan.status === 'hold') hold += 1;
-      if (getPlanDisplayStatus(plan, todayStr, machineDowntime) === 'planned') planned += 1;
     });
 
     const activeMachines = new Set(
       filteredPlans
-        .filter(
-          (plan) =>
-            plan.progress < 100 &&
-            plan.status !== 'completed' &&
-            plan.status !== 'hold'
-        )
+        .filter((plan) => {
+          const ds = getPlanDisplayStatus(plan, todayStr, machineDowntime);
+          return ds === 'running' || ds === 'delay';
+        })
         .map((plan) => plan.machine)
     ).size;
 
@@ -4738,7 +4733,8 @@ export function ProductionPlan() {
 
                       const machineRows = jobs.map((plan, rowIndex) => {
                       const { quantity: transferableQty } = getTransferQuantity(plan);
-                      const delayed = isPlanDelayed(plan, todayStr);
+                      const displayStatus = getPlanDisplayStatus(plan, todayStr, machineDowntime);
+                      const delayed = displayStatus === 'delay';
                       const isHold = plan.status === 'hold';
                       // "Bảo trì / Ngừng máy" (máy ngừng trong khoảng Kế hoạch) nay gộp vào nhóm Hold.
                       const isMaintenance = isPlanInMaintenance(plan, machineDowntime);
@@ -4757,12 +4753,7 @@ export function ProductionPlan() {
                             })
                           : { hours: 0, days: 0 };
                       const category = featureGetMachineCategory(plan.machine);
-                      const isRunningActual =
-                        plan.progress > 0 &&
-                        plan.progress < 100 &&
-                        plan.status !== 'completed' &&
-                        plan.status !== 'hold' &&
-                        (!plan.actualStart || plan.actualStart <= todayStr);
+                      const isRunningActual = displayStatus === 'running';
                       const isFutureScheduled =
                         plan.progress === 0 &&
                         !!plan.actualStart &&
