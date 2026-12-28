@@ -156,9 +156,11 @@ export function isMachineUnavailable(
   date: string,
   downtime: CalendarDowntime[]
 ): boolean {
+  const key = (v: string) => (v || '').trim().toLowerCase();
+  const targetKey = key(machine);
   return downtime.some(
     (item) =>
-      item.machine === machine &&
+      key(item.machine) === targetKey &&
       date >= item.startDate &&
       date <= item.endDate
   );
