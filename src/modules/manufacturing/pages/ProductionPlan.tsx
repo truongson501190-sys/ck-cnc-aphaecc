@@ -2236,7 +2236,7 @@ export function ProductionPlan() {
             0
         ),
       countWorkingDays: (start, finish) =>
-        countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays),
+countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, machineDowntime),
       startFromFinish: (finish, job, workingDays) => {
         const calendar = getShiftCalendarCached(machine, job.shift, scheduleSkipSunday);
         let cursor = parseISO(finish);
@@ -2336,7 +2336,7 @@ export function ProductionPlan() {
                 0
             ),
       countWorkingDays: (start, finish) =>
-        countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays),
+countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, machineDowntime),
       startFromFinish: (finish, job, workingDays) => {
         const calendar = getShiftCalendarCached(machine, job.shift, scheduleSkipSunday);
         let cursor = parseISO(finish);
