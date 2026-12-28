@@ -2878,7 +2878,7 @@ export function ProductionPlan() {
     if (duplicates.length > 0) {
       toast.info(`Đã cập nhật ${duplicates.length} dòng trùng Job No + Drawing No + Operation.`);
     }
-    // B3: Import luôn gán operationNo = 1 (parser không đọc cột Operation No).
+    // B3: Cảnh báo nếu file import chưa điền cột 12 (Operation No) — mặc định Op 1.
     const jobsWithMultipleOps = new Set(
       plans
         .filter((p) => (p.operationNo ?? 1) > 1)
@@ -3285,7 +3285,7 @@ export function ProductionPlan() {
       p.shift,
       p.progress,
       p.autoProgress ? 'Yes' : 'No',
-      isPlanDelayed(p, todayStr) ? 'Delay' : p.status,
+      getPlanDisplayStatus(p, todayStr, machineDowntime),
       p.note,
     ].map(csvEscape));
     const csv =
@@ -6444,7 +6444,9 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                                 previous.actualStart || '',
                                 previous.actualFinish || '',
                                 skipSunday,
-                                holidayDates
+                                holidayDates,
+                                previous.machine,
+                                machineDowntime
                               ),
                             }))
                           }
