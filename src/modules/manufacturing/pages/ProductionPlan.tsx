@@ -5269,26 +5269,44 @@ export function ProductionPlan() {
                         normalizeMachineKey(m.name) === normalizeMachineKey(machineFilter)
                     )
                     .map((machine) => {
-                      const machineJobs = plans.filter(
+                      const machineJobs = autoPlans.filter(
                         (p) =>
                           normalizeMachineKey(p.machine) === normalizeMachineKey(machine.name)
                       );
                       const openJobs = machineJobs.filter(
-                        (p) => p.progress < 100 && p.status !== 'completed'
+                        (p) =>
+                          p.progress < 100 &&
+                          p.status !== 'completed' &&
+                          p.status !== 'hold' &&
+                          !isPlanInMaintenance(p, machineDowntime)
                       );
-                      // Fix: ưu tiên job 'running'
                       const activeJob =
-                        openJobs.find((j) => j.status === 'running') || openJobs[0];
+                        openJobs.find(
+                          (j) => getPlanDisplayStatus(j, todayStr, machineDowntime) === 'running'
+                        ) || openJobs[0];
 
                       const scheduledHoursInSpan = machineJobs
-                        .filter(
-                          (j) =>
-                            j.startDate &&
-                            j.finishDate &&
-                            j.startDate <= spanEndStr &&
-                            j.finishDate >= spanStartStr
-                        )
-                        .reduce((sum, j) => sum + (Number(j.totalHours) || 0), 0);
+                        .filter((j) => j.status !== 'hold')
+                        .reduce((sum, j) => {
+                          if (!j.startDate || !j.finishDate) return sum;
+                          const jobStart = parseISO(j.startDate);
+                          const jobFinish = parseISO(j.finishDate);
+                          const spanStart = parseISO(spanStartStr);
+                          const spanEnd = parseISO(spanEndStr);
+                          if (!isValid(jobStart) || !isValid(jobFinish)) return sum;
+                          if (jobFinish < spanStart || jobStart > spanEnd) return sum;
+                          const totalDays =
+                            Math.round((jobFinish.getTime() - jobStart.getTime()) / 86400000) + 1;
+                          const ovStart = jobStart > spanStart ? jobStart : spanStart;
+                          const ovEnd = jobFinish < spanEnd ? jobFinish : spanEnd;
+                          const ovDays =
+                            Math.max(
+                              0,
+                              Math.round((ovEnd.getTime() - ovStart.getTime()) / 86400000) + 1
+                            );
+                          const hours = Number(j.totalHours) || 0;
+                          return sum + (hours * ovDays) / Math.max(1, totalDays);
+                        }, 0);
 
                       // Fix: capacity theo calendar thay vì hard-code *18
                       const dominantShift = getDominantShift(machineJobs);
