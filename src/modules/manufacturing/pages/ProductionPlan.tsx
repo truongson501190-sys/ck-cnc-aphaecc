@@ -1475,110 +1475,126 @@ export function ProductionPlan() {
     return () => { cancelled = true; };
   }, []);
 
-  const savePlans = async (
+  const [isSavingPlans, setIsSavingPlans] = useState(false);
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
+
+  const savePlans = (
     next: ExtendedPlanEntry[],
     options?: { skipConflictCheck?: boolean }
   ): Promise<boolean> => {
-    if (!canEditOrDelete) {
-      toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
-      return false;
-    }
-    const normalizedNext = next.map((entry) => normalizePlanQuantities(entry));
-    // Các thao tác chỉ đổi thứ tự có thể bỏ qua conflict vì không thay đổi trường ngày.
-    if (!options?.skipConflictCheck) {
-      for (const entry of normalizedNext) {
-        const previous = plans.find((plan) => plan.id === entry.id);
-        const scheduleChanged =
-          !previous ||
-          previous.machine !== entry.machine ||
-          previous.actualStart !== entry.actualStart ||
-          previous.actualFinish !== entry.actualFinish ||
-          (previous.status !== entry.status &&
-            (previous.status === 'hold' || entry.status === 'hold'));
-        if (
-          scheduleChanged &&
-          entry.status !== 'completed' &&
-          // Job đang HOLD không chiếm máy → bỏ qua kiểm tra trùng downtime.
-          entry.status !== 'hold' &&
-          entry.progress < 100 &&
-          entry.actualStart
-        ) {
-          const actualEnd = entry.actualFinish || getTodayStr();
-          const conflict = findDowntimeConflict(
-            entry.machine,
-            entry.actualStart,
-            actualEnd,
-            machineDowntime,
-            entry.status
-          );
-          if (conflict) {
-            const overlapStart =
-              entry.actualStart > conflict.startDate ? entry.actualStart : conflict.startDate;
-            const overlapEnd =
-              actualEnd < conflict.endDate ? actualEnd : conflict.endDate;
-            const overlapText =
-              overlapStart === overlapEnd
-                ? `ngày ${formatDateVN(overlapStart)}`
-                : `từ ${formatDateVN(overlapStart)} đến ${formatDateVN(overlapEnd)}`;
-            toast.error(
-              `Job ${entry.jobNo} trùng ${overlapText} với lịch ngừng máy ` +
-                `${formatDateVN(conflict.startDate)} đến ${formatDateVN(conflict.endDate)} trên máy ${machineLabel(entry.machine)}`
-            );
-            return false;
-          }
-        }
+    const requestedRevision = planRevisionRef.current;
+    const run = async (): Promise<boolean> => {
+      if (!canEditOrDelete) {
+        toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
+        return false;
       }
-      const changedIds = new Set(
-        normalizedNext
-          .filter((entry) => {
+      if (requestedRevision !== planRevisionRef.current) {
+        toast.error('Kế hoạch vừa được lưu thay đổi khác. Vui lòng tải lại trang trước khi lưu tiếp.');
+        return false;
+      }
+      setIsSavingPlans(true);
+      try {
+        const normalizedNext = next.map((entry) => normalizePlanQuantities(entry));
+        // Các thao tác chỉ đổi thứ tự có thể bỏ qua conflict vì không thay đổi trường ngày.
+        if (!options?.skipConflictCheck) {
+          for (const entry of normalizedNext) {
             const previous = plans.find((plan) => plan.id === entry.id);
-            return (
+            const scheduleChanged =
               !previous ||
               previous.machine !== entry.machine ||
               previous.actualStart !== entry.actualStart ||
               previous.actualFinish !== entry.actualFinish ||
-              previous.status !== entry.status
+              (previous.status !== entry.status &&
+                (previous.status === 'hold' || entry.status === 'hold'));
+            if (
+              scheduleChanged &&
+              entry.status !== 'completed' &&
+              // Job đang HOLD không chiếm máy → bỏ qua kiểm tra trùng downtime.
+              entry.status !== 'hold' &&
+              entry.progress < 100 &&
+              entry.actualStart
+            ) {
+              const actualEnd = entry.actualFinish || getTodayStr();
+              const conflict = findDowntimeConflict(
+                entry.machine,
+                entry.actualStart,
+                actualEnd,
+                machineDowntime,
+                entry.status
+              );
+              if (conflict) {
+                const overlapStart =
+                  entry.actualStart > conflict.startDate ? entry.actualStart : conflict.startDate;
+                const overlapEnd =
+                  actualEnd < conflict.endDate ? actualEnd : conflict.endDate;
+                const overlapText =
+                  overlapStart === overlapEnd
+                    ? `ngày ${formatDateVN(overlapStart)}`
+                    : `từ ${formatDateVN(overlapStart)} đến ${formatDateVN(overlapEnd)}`;
+                toast.error(
+                  `Job ${entry.jobNo} trùng ${overlapText} với lịch ngừng máy ` +
+                    `${formatDateVN(conflict.startDate)} đến ${formatDateVN(conflict.endDate)} trên máy ${machineLabel(entry.machine)}`
+                );
+                return false;
+              }
+            }
+          }
+          const changedIds = new Set(
+            normalizedNext
+              .filter((entry) => {
+                const previous = plans.find((plan) => plan.id === entry.id);
+                return (
+                  !previous ||
+                  previous.machine !== entry.machine ||
+                  previous.actualStart !== entry.actualStart ||
+                  previous.actualFinish !== entry.actualFinish ||
+                  previous.status !== entry.status
+                );
+              })
+              .map((entry) => entry.id)
+          );
+          const introduced = getScheduleConflicts(normalizedNext).find(
+            (c) => changedIds.has(c.first.id) || changedIds.has(c.second.id)
+          );
+          if (introduced) {
+            const overlapText =
+              introduced.overlapStart === introduced.overlapEnd
+                ? `ngày ${formatDateVN(introduced.overlapStart)}`
+                : `từ ${formatDateVN(introduced.overlapStart)} đến ${formatDateVN(introduced.overlapEnd)}`;
+            toast.error(
+              `Job ${introduced.first.jobNo} [ID ${introduced.first.id}, BV ${introduced.first.drawingNo || 'N/A'}] trùng ${overlapText} ` +
+                `với Job ${introduced.second.jobNo} [ID ${introduced.second.id}, BV ${introduced.second.drawingNo || 'N/A'}] ` +
+                `trên máy ${machineLabel(introduced.first.machine)}. ` +
+                `Vui lòng đổi ngày hoặc đổi máy.`
             );
-          })
-          .map((entry) => entry.id)
-      );
-      const introduced = getScheduleConflicts(normalizedNext).find(
-        (c) => changedIds.has(c.first.id) || changedIds.has(c.second.id)
-      );
-      if (introduced) {
-        const overlapText =
-          introduced.overlapStart === introduced.overlapEnd
-            ? `ngày ${formatDateVN(introduced.overlapStart)}`
-            : `từ ${formatDateVN(introduced.overlapStart)} đến ${formatDateVN(introduced.overlapEnd)}`;
-        toast.error(
-          `Job ${introduced.first.jobNo} [ID ${introduced.first.id}, BV ${introduced.first.drawingNo || 'N/A'}] trùng ${overlapText} ` +
-            `với Job ${introduced.second.jobNo} [ID ${introduced.second.id}, BV ${introduced.second.drawingNo || 'N/A'}] ` +
-            `trên máy ${machineLabel(introduced.first.machine)}. ` +
-            `Vui lòng đổi ngày hoặc đổi máy.`
+            return false;
+          }
+        }
+        planRevisionRef.current = await saveProductionPlans(
+          normalizedNext,
+          requestedRevision,
         );
+        setPlans(normalizedNext);
+        return true;
+      } catch (error: any) {
+        console.error('Không thể lưu kế hoạch sản xuất:', error);
+        // PostgREST có thể trả object thuần (không phải Error instance) → đọc nhiều đường
+        // để hiện đúng message/code thật thay vì chuỗi chung chung.
+        const detail =
+          error?.message ||
+          error?.error_description ||
+          (typeof error === 'string' ? error : null) ||
+          'Không thể lưu kế hoạch sản xuất';
+        const code = error?.code ? ` [${error.code}]` : '';
+        toast.error(`${detail}${code}`);
         return false;
+      } finally {
+        setIsSavingPlans(false);
       }
-    }
-    try {
-      planRevisionRef.current = await saveProductionPlans(
-        normalizedNext,
-        planRevisionRef.current,
-      );
-      setPlans(normalizedNext);
-      return true;
-    } catch (error: any) {
-      console.error('Không thể lưu kế hoạch sản xuất:', error);
-      // PostgREST có thể trả object thuần (không phải Error instance) → đọc nhiều đường
-      // để hiện đúng message/code thật thay vì chuỗi chung chung.
-      const detail =
-        error?.message ||
-        error?.error_description ||
-        (typeof error === 'string' ? error : null) ||
-        'Không thể lưu kế hoạch sản xuất';
-      const code = error?.code ? ` [${error.code}]` : '';
-      toast.error(`${detail}${code}`);
-      return false;
-    }
+    };
+    const chained = saveQueueRef.current.then(run, run);
+    saveQueueRef.current = chained.catch(() => false);
+    return chained;
   };
 
   // Downtime CRUD
@@ -6497,7 +6513,9 @@ export function ProductionPlan() {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={!canEditOrDelete}>Save</Button>
+                <Button type="submit" disabled={!canEditOrDelete || isSavingPlans}>
+                  {isSavingPlans ? 'Đang lưu...' : 'Save'}
+                </Button>
               </div>
             </form>
           </DialogContent>
