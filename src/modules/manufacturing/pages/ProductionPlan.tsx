@@ -247,8 +247,13 @@ export function getMachineDayCapacity(args: {
       note: 'Ngày nghỉ lễ',
     };
   }
+  const machineKey = (v: string) => (v || '').trim().toLowerCase();
+  const targetMachineKey = machineKey(machine);
   const isDowntime = downtime.some(
-    (item) => item.machine === machine && date >= item.startDate && date <= item.endDate
+    (item) =>
+      machineKey(item.machine) === targetMachineKey &&
+      date >= item.startDate &&
+      date <= item.endDate
   );
   if (isDowntime) {
     return {
@@ -666,6 +671,9 @@ function addWorkingDaysFromStart(
     if (isAvailable(d)) break;
     startCursor = addDays(startCursor, 1);
   }
+  if (!isAvailable(format(startCursor, 'yyyy-MM-dd'))) {
+    return '';
+  }
 
   const totalDays = Math.max(1, Math.ceil(Number(days) || 0));
   let cursor = startCursor;
@@ -924,7 +932,7 @@ function applyAutoProgressToPlan(
 function getDominantShift(jobs: ExtendedPlanEntry[]): string {
   const counts: Record<string, number> = {};
   jobs
-    .filter((j) => j.status !== 'completed' && j.progress < 100)
+.filter((j) => j.status !== 'completed' && j.status !== 'hold' && j.progress < 100)
     .forEach((j) => {
       const s = featureNormalizeShiftValue(j.shift);
       counts[s] = (counts[s] || 0) + 1;
@@ -1681,6 +1689,22 @@ export function ProductionPlan() {
   const deleteMachineDowntime = async (id: string) => {
     if (!canEditOrDelete) {
       toast.error('Bạn không có quyền điều độ kế hoạch sản xuất');
+      return;
+    }
+    // Refetch + chặn nếu server có mục mới từ người khác
+    let latest: MachineDowntime[];
+    try {
+      latest = await loadMachineDowntime();
+    } catch {
+      toast.error('Không tải được lịch ngừng máy mới nhất');
+      return;
+    }
+    const knownIds = new Set(machineDowntime.map((w) => w.id));
+    const serverOnly = latest.filter((w) => !knownIds.has(w.id));
+    if (serverOnly.length > 0) {
+      toast.warning(
+        `Lịch ngừng máy vừa được người khác cập nhật (${serverOnly.length} mục mới). Vui lòng tải lại trước khi xóa.`
+      );
       return;
     }
     const next = machineDowntime.filter((w) => w.id !== id);
@@ -2797,7 +2821,7 @@ export function ProductionPlan() {
   const IMPORTABLE_FIELDS = [
     'project', 'machine', 'drawingNo', 'description',
     'startDate', 'finishDate', 'qty', 'hours', 'totalHours',
-    'setupHours', 'shift', 'days', 'autoProgress',
+    'shift', 'days', 'autoProgress',
   ] as const;
 
   function mergeImportedRow(
@@ -2846,6 +2870,21 @@ export function ProductionPlan() {
     });
     if (duplicates.length > 0) {
       toast.info(`Đã cập nhật ${duplicates.length} dòng trùng Job No + Drawing No + Operation.`);
+    }
+    // B3: Import luôn gán operationNo = 1 (parser không đọc cột Operation No).
+    const jobsWithMultipleOps = new Set(
+      plans
+        .filter((p) => (p.operationNo ?? 1) > 1)
+        .map((p) => (p.jobNo || '').trim().toLowerCase())
+    );
+    const importedJobNos = new Set(
+      parsedExcelRows.map((r) => (r.jobNo || '').trim().toLowerCase())
+    );
+    const affectedJobNos = Array.from(jobsWithMultipleOps).filter((jn) => importedJobNos.has(jn));
+    if (affectedJobNos.length > 0) {
+      toast.warning(
+        `Import luôn gán Op 1. Có ${affectedJobNos.length} Job đã có Op > 1 trong kế hoạch: ${affectedJobNos.slice(0, 3).join(', ')}${affectedJobNos.length > 3 ? '...' : ''}. Kiểm tra hoặc dùng Edit để đổi Op nếu cần.`
+      );
     }
     const zeroTimeCount = importedRows.filter(
       (row) => (Number(row.totalHours) || 0) <= 0
@@ -3200,7 +3239,7 @@ export function ProductionPlan() {
   const csvEscape = (value: unknown): string => {
     const s = String(value ?? '');
     // Chống formula injection khi mở bằng Excel/LibreOffice.
-    const dangerous = /^[=+\-@\t\r]/.test(s);
+    const dangerous = /^[\s\n\r]*[=+\-@]/.test(s) || /^[\t\r]/.test(s);
     const prefixed = dangerous ? `'${s}` : s;
     // Quote nếu chứa dấu phẩy, quote kép, xuống dòng.
     if (/[",\n\r]/.test(prefixed)) {
@@ -5466,7 +5505,7 @@ export function ProductionPlan() {
                               machineDowntime
                             );
                             const isStart = jobOnDay?.startDate === dayStr;
-                            const delayed = jobOnDay ? isPlanDelayed(jobOnDay, todayStr) : false;
+const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDowntime) === 'delay' : false;
                             const downtimeNote = machineDowntime.find(
                               (w) =>
                                 w.machine === machine.name &&
