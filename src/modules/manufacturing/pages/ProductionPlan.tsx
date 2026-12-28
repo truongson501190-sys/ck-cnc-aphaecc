@@ -750,8 +750,9 @@ function countHoldWorkingHours(args: {
   resumeAt: string;
   skipSunday: boolean;
   holidays: readonly string[];
+  downtime?: CalendarDowntime[];
 }): { hours: number; days: number } {
-  const { machine, shiftValue, holdStartAt, resumeAt, skipSunday, holidays } = args;
+  const { machine, shiftValue, holdStartAt, resumeAt, skipSunday, holidays, downtime = [] } = args;
   if (!holdStartAt || !resumeAt) return { hours: 0, days: 0 };
   // Model lịch hiện chỉ có capacity theo ngày, không có giờ bắt đầu/kết thúc từng ca.
   const start = parseISO(holdStartAt);
@@ -772,7 +773,7 @@ function countHoldWorkingHours(args: {
   while (cursor <= end) {
     const d = format(cursor, 'yyyy-MM-dd');
     if (isWorkingDay(d, skipSunday, holidays)) {
-      totalHours += getMachineDayCapacity({ machine, date: d, calendar, holidays }).totalHours;
+    totalHours += getMachineDayCapacity({ machine, date: d, calendar, holidays, downtime }).totalHours;
     }
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -4119,6 +4120,7 @@ export function ProductionPlan() {
           resumeAt: new Date().toISOString(),
           skipSunday,
           holidays: holidayDates,
+    downtime: machineDowntime,
         })
       : { hours: 0, days: 0 };
   // Hiển thị số gọn: bỏ phần thập phân thừa (.00), giữ tối đa 2 chữ số khi có phần lẻ.
