@@ -691,7 +691,9 @@ function addActualFinishFromWorkdays(
   actualStart: string,
   workdays: number,
   skipSunday: boolean,
-  holidays: readonly string[]
+  holidays: readonly string[],
+  machine = '',
+  downtime: readonly { machine: string; startDate: string; endDate: string }[] = []
 ): string {
   if (!actualStart) return '';
   const start = parseISO(actualStart);
@@ -699,10 +701,22 @@ function addActualFinishFromWorkdays(
   let remainingDays = Math.max(0, Math.ceil(Number(workdays) || 0));
   if (remainingDays === 0) return actualStart;
 
+  const machineKey = (v: string) => (v || '').trim().toLowerCase();
+  const targetKey = machineKey(machine);
+  const hasDowntime = Boolean(targetKey && downtime.length > 0);
+
   const cursor = start;
   for (let index = 0; index < 3660; index += 1) {
     const date = format(cursor, 'yyyy-MM-dd');
-    if (isWorkingDay(date, skipSunday, holidays)) {
+    const blockedByDowntime =
+      hasDowntime &&
+      downtime.some(
+        (item) =>
+          machineKey(item.machine) === targetKey &&
+          date >= item.startDate &&
+          date <= item.endDate
+      );
+    if (!blockedByDowntime && isWorkingDay(date, skipSunday, holidays)) {
       remainingDays -= 1;
       if (remainingDays <= 0) return date >= actualStart ? date : actualStart;
     }
@@ -2842,6 +2856,11 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       const v = (row as any)[key];
       if (v !== undefined) (merged as any)[key] = v;
     }
+    // Recalc totalHours từ setupHours + qty × hours (giữ setup cũ, không bị parser xoá)
+    const mergedSetup = Number(merged.setupHours) || 0;
+    const mergedQty = Number(merged.qty) || 0;
+    const mergedHours = Number(merged.hours) || 0;
+    merged.totalHours = Number((mergedSetup + mergedQty * mergedHours).toFixed(1));
     return normalizePlanQuantities(merged);
   }
 
@@ -2982,7 +3001,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         updated.actualStart,
         requestedWorkdays,
         skipSunday,
-        holidayDates
+    holidayDates,
+    updated.machine,
+    machineDowntime
       );
       if (!actualFinish || actualFinish < updated.actualStart) {
         toast.error('Không thể tính Act. Finish từ Công ngày đã nhập.');
@@ -5485,16 +5506,22 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                             </div>
                           </TableCell>
                           <TableCell className="border-r">
-                            {activeJob ? (
-                              <Badge
-                                className={
-                                  activeJob.status === 'hold'
-                                    ? 'bg-purple-600 text-white text-xs'
-                                    : 'bg-blue-600 text-white text-xs'
-                                }
-                              >
-                                {activeJob.jobNo} ({activeJob.progress}%)
-                              </Badge>
+              {activeJob ? (
+                (() => {
+                  const activeStatus = getPlanDisplayStatus(activeJob, todayStr, machineDowntime);
+                  if (activeStatus === 'running') {
+                    return (
+                      <Badge className="bg-blue-600 text-white text-xs">
+                        {activeJob.jobNo} ({activeJob.progress}%)
+                      </Badge>
+                    );
+                  }
+                  return (
+                    <Badge variant="secondary" className="text-slate-700 text-xs">
+                      {activeJob.jobNo} (Kế hoạch)
+                    </Badge>
+                  );
+                })()
                             ) : downtimeInSpan.length > 0 ? (
                               <Badge className="bg-red-600 text-white text-xs">
                                 Bảo trì ({downtimeInSpan.length})
@@ -6496,7 +6523,9 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                                     start,
                                     actualWorkdays,
                                     skipSunday,
-                                    holidayDates
+                                    holidayDates,
+                                    previous.machine,
+                                    machineDowntime
                                   ),
                                   manualActualFinish: false,
                                 }

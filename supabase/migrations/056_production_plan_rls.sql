@@ -167,7 +167,7 @@ BEGIN
       USING ERRCODE = '40001';
   END IF;
 
-  DELETE FROM public.production_plans;
+DELETE FROM public.production_plans WHERE id IS NOT NULL;
   INSERT INTO public.production_plans (
     id, plan_date, machine, project, category, part_no, part_name, shift_key,
     setup_hours, planned_qty, actual_qty, auto_progress, status, operation_no,
