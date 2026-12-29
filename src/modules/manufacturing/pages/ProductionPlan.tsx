@@ -5506,16 +5506,22 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                             </div>
                           </TableCell>
                           <TableCell className="border-r">
-                            {activeJob ? (
-                              <Badge
-                                className={
-                                  activeJob.status === 'hold'
-                                    ? 'bg-purple-600 text-white text-xs'
-                                    : 'bg-blue-600 text-white text-xs'
-                                }
-                              >
-                                {activeJob.jobNo} ({activeJob.progress}%)
-                              </Badge>
+              {activeJob ? (
+                (() => {
+                  const activeStatus = getPlanDisplayStatus(activeJob, todayStr, machineDowntime);
+                  if (activeStatus === 'running') {
+                    return (
+                      <Badge className="bg-blue-600 text-white text-xs">
+                        {activeJob.jobNo} ({activeJob.progress}%)
+                      </Badge>
+                    );
+                  }
+                  return (
+                    <Badge variant="secondary" className="text-slate-700 text-xs">
+                      {activeJob.jobNo} (Kế hoạch)
+                    </Badge>
+                  );
+                })()
                             ) : downtimeInSpan.length > 0 ? (
                               <Badge className="bg-red-600 text-white text-xs">
                                 Bảo trì ({downtimeInSpan.length})
@@ -6517,7 +6523,9 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                                     start,
                                     actualWorkdays,
                                     skipSunday,
-                                    holidayDates
+                                    holidayDates,
+                                    previous.machine,
+                                    machineDowntime
                                   ),
                                   manualActualFinish: false,
                                 }
