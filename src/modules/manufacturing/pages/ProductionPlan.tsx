@@ -3363,15 +3363,16 @@ export function ProductionPlan() {
   };
 
   const csvEscape = (value: unknown): string => {
-    const s = String(value ?? '');
+    let s = String(value ?? '');
+
     // Chống formula injection khi mở bằng Excel/LibreOffice.
-    const dangerous = /^[\s\n\r]*[=+\-@]/.test(s) || /^[\t\r]/.test(s);
-    const prefixed = dangerous ? `'${s}` : s;
-    // Quote nếu chứa dấu phẩy, quote kép, xuống dòng.
-    if (/[",\n\r]/.test(prefixed)) {
-      return `"${prefixed.replace(/"/g, '""')}"`;
+    if (/^[=+\-@]/.test(s)) s = `'${s}`;
+
+    // RFC 4180: bọc ngoặc kép nếu chứa dấu phẩy, nháy kép hoặc xuống dòng.
+    if (/[",\r\n]/.test(s)) {
+      return `"${s.replace(/"/g, '""')}"`;
     }
-    return prefixed;
+    return s;
   };
 
   const exportToExcelCSV = () => {
@@ -3405,7 +3406,8 @@ export function ProductionPlan() {
       p.note,
     ].map(csvEscape));
     const csv =
-      '\uFEFF' + [headers.map(csvEscape).join(','), ...rows.map((r) => r.join(','))].join('\n');
+      '\uFEFFsep=,\r\n' +
+      [headers.map(csvEscape).join(','), ...rows.map((r) => r.join(','))].join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
