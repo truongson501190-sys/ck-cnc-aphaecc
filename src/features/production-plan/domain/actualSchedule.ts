@@ -408,31 +408,104 @@ export function cascadeActualDatesForMachineOrder(
   callbacks: ActualScheduleCallbacks,
   manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>
 ): Map<string, ActualScheduleDate> {
+  const normalizeDate = (date: string | null | undefined): string =>
+    date && isValid(parseISO(date)) ? format(parseISO(date), 'yyyy-MM-dd') : '';
   const validDate = (date: string | null | undefined): date is string =>
-    Boolean(date && isValid(parseISO(date)));
-  const durationFor = (job: ExtendedPlanEntry): ActualScheduleDuration => {
-    return {
-      calendarDays: null,
-      workingDays: Math.max(0, Math.ceil(callbacks.getWorkingDays(job))),
-    };
-  };
+    Boolean(normalizeDate(date));
+
+  const durationFor = (job: ExtendedPlanEntry): ActualScheduleDuration => ({
+    calendarDays: null,
+    workingDays: Math.max(0, Math.ceil(callbacks.getWorkingDays(job))),
+  });
 
   const isFixedJob = (job: ExtendedPlanEntry, previousActualFinish: string): boolean => {
     if (job.status === 'completed') return true;
     if (job.status === 'running') return true;
     if (Number(job.qty) > 0 && Number(job.qtyCompleted) >= Number(job.qty)) return true;
-    // Qty Comp. > 0 hoặc Actual Start đã nhập (không phải auto-fill) → coi như đã chạy, giữ nguyên.
     if (Number(job.qtyCompleted) > 0) return true;
     if (Number(job.progress) >= 100) return true;
     if (Number(job.progress) > 0) return true;
-    if (validDate(job.actualStart) && job.manualActualStart === true) {
-      if (previousActualFinish) {
-        const earliest = callbacks.findFirstAvailableAfter(previousActualFinish, job);
-        if (validDate(earliest) && job.actualStart < earliest) return false;
+
+    const normActualStart = normalizeDate(job.actualStart);
+    if (normActualStart && job.manualActualStart === true) {
+      const normPrev = normalizeDate(previousActualFinish);
+      if (normPrev) {
+        const earliest = normalizeDate(callbacks.findFirstAvailableAfter(normPrev, job));
+        if (earliest && normActualStart < earliest) return false;
       }
       return true;
     }
     return false;
+  };
+
+  // Không phụ thuộc previousActualFinish — dùng cho look-ahead.
+  const isFixedForLookahead = (job: ExtendedPlanEntry): boolean => isFixedJob(job, '');
+
+  const resolveFixedBlockFinish = (job: ExtendedPlanEntry): string => {
+    const s = normalizeDate(job.actualStart);
+    const f = normalizeDate(job.actualFinish);
+    if (s && f) return f >= s ? f : s;
+    if (s) {
+      const computed = normalizeDate(callbacks.finishFromStart(s, job, durationFor(job)));
+      return computed && computed >= s ? computed : s;
+    }
+    return f;
+  };
+
+  const applyLookAheadFixedBlocks = (
+    job: ExtendedPlanEntry,
+    startRaw: string,
+    finishRaw: string,
+    fromIndex: number
+  ): { actualStart: string; actualFinish: string } => {
+    let curStart = normalizeDate(startRaw);
+    let curFinish = normalizeDate(finishRaw);
+    if (!curStart || !curFinish) return { actualStart: curStart, actualFinish: curFinish };
+
+    const laterFixed = jobs
+      .slice(fromIndex + 1)
+      .filter((j) => j.status !== 'hold' && isFixedForLookahead(j))
+      .map((j) => ({
+        start: normalizeDate(j.actualStart),
+        finish: resolveFixedBlockFinish(j),
+      }))
+      .filter((b) => b.start && b.finish && b.finish >= b.start);
+
+    if (laterFixed.length === 0) return { actualStart: curStart, actualFinish: curFinish };
+
+    const maxIter = laterFixed.length + 2;
+    let guard = 0;
+    let pushed = true;
+
+    while (pushed && guard < maxIter) {
+      pushed = false;
+      guard += 1;
+
+      let latestFinish = '';
+      for (const block of laterFixed) {
+        if (curFinish > block.start && curStart < block.finish) {
+          if (!latestFinish || block.finish > latestFinish) latestFinish = block.finish;
+        }
+      }
+      if (!latestFinish) continue;
+
+      const nextStart = normalizeDate(callbacks.findFirstAvailableAfter(latestFinish, job));
+      const nextFinish = normalizeDate(callbacks.finishFromStart(nextStart, job, durationFor(job)));
+
+      const progressed =
+        nextStart &&
+        nextFinish &&
+        nextFinish >= nextStart &&
+        nextStart > curStart;
+
+      if (!progressed) break;
+
+      curStart = nextStart;
+      curFinish = nextFinish;
+      pushed = true;
+    }
+
+    return { actualStart: curStart, actualFinish: curFinish };
   };
 
   const dates = new Map<string, ActualScheduleDate>();
@@ -442,57 +515,72 @@ export function cascadeActualDatesForMachineOrder(
     const job = jobs[index];
     if (job.status === 'hold') continue;
 
-    // Job fixed → giữ nguyên dates, cập nhật mốc previous cho job phía sau nối đuôi.
     if (isFixedJob(job, previousActualFinish)) {
-      if (validDate(job.actualFinish)) {
-        previousActualFinish = job.actualFinish;
-      } else if (validDate(job.actualStart)) {
-        const duration = durationFor(job);
-        previousActualFinish = callbacks.finishFromStart(job.actualStart, job, duration);
+      const fixedFinish = resolveFixedBlockFinish(job);
+      if (fixedFinish && (!previousActualFinish || fixedFinish > previousActualFinish)) {
+        previousActualFinish = fixedFinish;
       }
       continue;
     }
 
     const duration = durationFor(job);
     const override = manualOverrides?.get(job.id);
+    const overrideStart = normalizeDate(override?.actualStart);
+    const overrideFinish = normalizeDate(override?.actualFinish);
 
-    // Job chưa xong, chưa fixed → nối đuôi sau previousActualFinish.
     if (previousActualFinish) {
-      const earliestStart = callbacks.findFirstAvailableAfter(previousActualFinish, job);
-      const actualStart =
-        validDate(override?.actualStart) &&
-        validDate(earliestStart) &&
-        override.actualStart >= earliestStart
-          ? override.actualStart
-          : earliestStart;
-      const actualFinish = override?.actualFinish
-        ? override.actualFinish
-        : callbacks.finishFromStart(actualStart, job, duration);
-      if (validDate(actualStart) && validDate(actualFinish) && actualFinish >= actualStart) {
-        dates.set(job.id, {
-          actualStart,
-          actualFinish,
-          ...(callbacks.countWorkingDays
-            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish, job) }
-            : {}),
-        });
-        previousActualFinish = actualFinish;
+      const earliestStart = normalizeDate(callbacks.findFirstAvailableAfter(previousActualFinish, job));
+      const usedOverrideStart = Boolean(overrideStart && earliestStart && overrideStart >= earliestStart);
+      const usedOverrideFinish = Boolean(overrideFinish);
+
+      let finalStart = usedOverrideStart ? overrideStart : earliestStart;
+      let finalFinish = usedOverrideFinish
+        ? overrideFinish
+        : normalizeDate(callbacks.finishFromStart(finalStart, job, duration));
+
+      if (!usedOverrideStart && !usedOverrideFinish) {
+        const pushed = applyLookAheadFixedBlocks(job, finalStart, finalFinish, index);
+        finalStart = pushed.actualStart;
+        finalFinish = pushed.actualFinish;
       }
-    } else if (override?.actualStart || validDate(job.actualStart)) {
-      // Không có job fixed phía trước → dùng Start hiện tại (hoặc override), tính lại Finish.
-      const actualStart = override?.actualStart || job.actualStart!;
-      const actualFinish = override?.actualFinish
-        ? override.actualFinish
-        : callbacks.finishFromStart(actualStart, job, duration);
-      if (validDate(actualStart) && validDate(actualFinish) && actualFinish >= actualStart) {
+
+      if (finalStart && finalFinish && finalFinish >= finalStart) {
         dates.set(job.id, {
-          actualStart,
-          actualFinish,
+          actualStart: finalStart,
+          actualFinish: finalFinish,
           ...(callbacks.countWorkingDays
-            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish, job) }
+            ? { actualWorkdays: callbacks.countWorkingDays(finalStart, finalFinish, job) }
             : {}),
         });
-        previousActualFinish = actualFinish;
+        previousActualFinish = finalFinish;
+      }
+    } else {
+      const jobActualStart = normalizeDate(job.actualStart);
+      if (overrideStart || jobActualStart) {
+        const usedOverrideStart = Boolean(overrideStart);
+        const usedOverrideFinish = Boolean(overrideFinish);
+
+        let finalStart = usedOverrideStart ? overrideStart : jobActualStart;
+        let finalFinish = usedOverrideFinish
+          ? overrideFinish
+          : normalizeDate(callbacks.finishFromStart(finalStart, job, duration));
+
+        if (!usedOverrideStart && !usedOverrideFinish) {
+          const pushed = applyLookAheadFixedBlocks(job, finalStart, finalFinish, index);
+          finalStart = pushed.actualStart;
+          finalFinish = pushed.actualFinish;
+        }
+
+        if (finalStart && finalFinish && finalFinish >= finalStart) {
+          dates.set(job.id, {
+            actualStart: finalStart,
+            actualFinish: finalFinish,
+            ...(callbacks.countWorkingDays
+              ? { actualWorkdays: callbacks.countWorkingDays(finalStart, finalFinish, job) }
+              : {}),
+          });
+          previousActualFinish = finalFinish;
+        }
       }
     }
   }
