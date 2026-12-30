@@ -128,11 +128,18 @@ export function getTailAttachState(args: {
   tailAnchor: { actualFinish: string } | null;
   autoProgress: boolean;
   manualActualState: boolean;
+  tailAttached?: boolean;
 }):
   | { enabled: true; reason: '' }
   | { enabled: false; reason: string } {
   if (!args.selectedPlan) {
     return { enabled: false, reason: 'Chức năng chỉ dùng khi sửa một Job đã có' };
+  }
+  if (args.tailAttached) {
+    return {
+      enabled: false,
+      reason: 'Job đã gắn vào chuỗi máy. Đổi ngày hoặc đẩy lên/xuống để mở khóa.',
+    };
   }
   if (!args.tailAnchor) {
     return { enabled: false, reason: 'Không có Job hợp lệ phía trên cùng máy' };
@@ -303,25 +310,10 @@ export function cascadeActualScheduleDates(
 ): Map<string, ActualScheduleDate> {
   const validDate = (date: string | null | undefined): date is string =>
     Boolean(date && isValid(parseISO(date)));
-  const durationFor = (job: ExtendedPlanEntry): ActualScheduleDuration => {
-    if (
-      validDate(job.actualStart) &&
-      validDate(job.actualFinish) &&
-      job.actualFinish >= job.actualStart
-    ) {
-      return {
-        calendarDays: differenceInCalendarDays(
-          parseISO(job.actualFinish),
-          parseISO(job.actualStart)
-        ),
-        workingDays: 0,
-      };
-    }
-    return {
-      calendarDays: null,
-      workingDays: Math.max(0, Math.ceil(callbacks.getWorkingDays(job))),
-    };
-  };
+  const durationFor = (job: ExtendedPlanEntry): ActualScheduleDuration => ({
+    calendarDays: null,
+    workingDays: Math.max(0, Math.ceil(callbacks.getWorkingDays(job))),
+  });
 
   const dates = new Map<string, ActualScheduleDate>();
   let previousActualStart = '';
@@ -427,10 +419,12 @@ export function cascadeActualDatesForMachineOrder(
 
   const isFixedJob = (job: ExtendedPlanEntry, previousActualFinish: string): boolean => {
     if (job.status === 'completed') return true;
+    if (job.status === 'running') return true;
     if (Number(job.qty) > 0 && Number(job.qtyCompleted) >= Number(job.qty)) return true;
     // Qty Comp. > 0 hoặc Actual Start đã nhập (không phải auto-fill) → coi như đã chạy, giữ nguyên.
     if (Number(job.qtyCompleted) > 0) return true;
-    if (job.progress >= 100) return true;
+    if (Number(job.progress) >= 100) return true;
+    if (Number(job.progress) > 0) return true;
     if (validDate(job.actualStart) && job.manualActualStart === true) {
       if (previousActualFinish) {
         const earliest = callbacks.findFirstAvailableAfter(previousActualFinish, job);

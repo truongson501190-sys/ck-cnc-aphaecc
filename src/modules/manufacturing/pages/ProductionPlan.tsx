@@ -1445,6 +1445,10 @@ export function ProductionPlan() {
     Map<string, { actualStart: string; actualFinish: string }>
   >(new Map());
   const [tailCascadePending, setTailCascadePending] = useState(false);
+  const clearTailCascadePending = () => {
+    tailCascadePreviewRef.current.clear();
+    setTailCascadePending(false);
+  };
   // P0-1: snapshot persisted lúc mở Edit — để restore khi user không sửa derived values.
   const editSeedRef = useRef<{
     persisted: Pick<ExtendedPlanEntry, 'qtyCompleted' | 'progress' | 'remaining' | 'status'>;
@@ -2087,11 +2091,14 @@ export function ProductionPlan() {
         tailAnchor,
         autoProgress: formData.autoProgress === true,
         manualActualState: manualActualState || !actualChainLinked,
+        tailAttached: formData.tailAttached === true || tailCascadePending,
       }),
     [
       selectedPlan,
       tailAnchor,
       formData.autoProgress,
+      formData.tailAttached,
+      tailCascadePending,
       manualActualState,
       actualChainLinked,
     ]
@@ -2633,18 +2640,19 @@ export function ProductionPlan() {
     return true;
   };
 
-  const getRawPlanForReorder = (plan: ExtendedPlanEntry): ExtendedPlanEntry =>
-    plans.find((candidate) => candidate.id === plan.id) ?? plan;
+  const isPlanLocked = (plan: ExtendedPlanEntry): boolean =>
+    plan.status === 'completed' ||
+    plan.status === 'running' ||
+    Number(plan.progress) >= 100 ||
+    Number(plan.progress) > 0 ||
+    Number(plan.qtyCompleted) > 0 ||
+    plan.manualActualStart === true ||
+    plan.manualActualFinish === true;
 
   const isJobLockedForReorder = (plan: ExtendedPlanEntry): boolean => {
-    const raw = getRawPlanForReorder(plan);
-    return (
-      raw.status === 'completed' ||
-      raw.manualActualStart === true ||
-      raw.manualActualFinish === true ||
-      Number(raw.qtyCompleted) > 0 ||
-      Number(raw.progress) >= 100
-    );
+    const raw = plans.find((candidate) => candidate.id === plan.id) ?? plan;
+    const auto = autoPlans.find((candidate) => candidate.id === plan.id);
+    return isPlanLocked(raw) || (auto ? isPlanLocked(auto) : false);
   };
 
   const clearManualFlagsIfReschedulable = (plan: ExtendedPlanEntry): ExtendedPlanEntry => {
@@ -2664,18 +2672,26 @@ export function ProductionPlan() {
     if (!canEditOrDelete) return;
     const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
     const reorderedIds = new Set(machineJobs.map((job) => job.id));
-    const cleanedPlans = plans.map((plan) =>
-      plan.machine === machine ? clearManualFlagsIfReschedulable(plan) : plan
-    );
+    const autoById = new Map(autoPlans.map((plan) => [plan.id, plan]));
+    const cleanedPlans = plans.map((plan) => {
+      if (plan.machine !== machine) return plan;
+
+      const auto = autoById.get(plan.id);
+      if (auto && isPlanLocked(auto)) {
+        return auto;
+      }
+
+      return clearManualFlagsIfReschedulable(plan);
+    });
     const cleanedById = new Map(cleanedPlans.map((plan) => [plan.id, plan]));
+    const beforeById = new Map(cleanedPlans.map((plan) => [plan.id, plan]));
     let visibleIndex = 0;
     const fullMachineOrder = orderMachineJobsForCascade(cleanedPlans, machine)
       .map((job) =>
         reorderedIds.has(job.id)
           ? (cleanedById.get(machineJobs[visibleIndex++].id) ?? job)
           : job
-      )
-      .map(clearManualFlagsIfReschedulable);
+      );
 
     const baseOverrides = new Map([
       ...buildManualActualOverrides(plans),
@@ -2686,18 +2702,28 @@ export function ProductionPlan() {
       { actualStart?: string; actualFinish?: string }
     >();
     for (const [id, value] of baseOverrides.entries()) {
-      const target = plans.find((plan) => plan.id === id);
-      if (!target || isJobLockedForReorder(target)) {
+      const target = cleanedPlans.find((plan) => plan.id === id);
+      if (!target || isPlanLocked(target)) {
         filteredOverrides.set(id, value);
+      } else {
+        manualActualOverridesRef.current.delete(id);
       }
     }
-    const next = cascadeActualScheduleWithFixedJobs(
+    const cascaded = cascadeActualScheduleWithFixedJobs(
       machine,
       fullMachineOrder,
       cleanedPlans,
       true,
       filteredOverrides
     );
+    const next = cascaded.map((job) => {
+      const before = beforeById.get(job.id);
+      const changed =
+        !before ||
+        before.actualStart !== job.actualStart ||
+        before.actualFinish !== job.actualFinish;
+      return changed ? { ...job, tailAttached: false } : job;
+    });
     if (!(await savePlans(next))) return;
     const hasWarning = notifyActualCascadeResult(
       `đổi thứ tự máy ${machine}`,
@@ -3081,6 +3107,7 @@ export function ProductionPlan() {
       const updated = { ...currentPlan };
       if (patch.manualActualWorkdays === false) {
         updated.manualActualWorkdays = false;
+        updated.tailAttached = false;
         updated.actualWorkdays = countWorkingDays(
           updated.actualStart || '',
           updated.actualFinish || '',
@@ -3117,6 +3144,7 @@ export function ProductionPlan() {
       updated.actualWorkdays = requestedWorkdays;
       updated.manualActualWorkdays = true;
       updated.manualActualFinish = false;
+      updated.tailAttached = false;
       const manualOverride = manualActualOverridesRef.current.get(id);
       if (manualOverride) {
         const nextOverride = { ...manualOverride };
@@ -3157,6 +3185,16 @@ export function ProductionPlan() {
     const next = plans.map((plan) => {
       if (plan.id !== id) return plan;
       const updated = { ...plan, ...patch };
+      if (
+        'actualStart' in patch ||
+        'actualFinish' in patch ||
+        'machine' in patch ||
+        'shift' in patch ||
+        'manualActualStart' in patch ||
+        'manualActualFinish' in patch
+      ) {
+        updated.tailAttached = false;
+      }
 
       if ('shift' in patch) {
         // Finish là trường NHẬP TAY → chỉ tính lại Days, không auto-calc Finish.
@@ -3269,6 +3307,21 @@ export function ProductionPlan() {
   ]);
 
   const updateFormCalculations = (patch: Partial<Omit<ExtendedPlanEntry, 'id'>>) => {
+    const dateOrMachineChanged =
+      'startDate' in patch ||
+      'finishDate' in patch ||
+      'actualStart' in patch ||
+      'actualFinish' in patch ||
+      'actualWorkdays' in patch ||
+      'manualActualWorkdays' in patch ||
+      'machine' in patch ||
+      'shift' in patch ||
+      'manualActualStart' in patch ||
+      'manualActualFinish' in patch ||
+      'skipSunday' in patch ||
+      'skipHolidays' in patch;
+    if (dateOrMachineChanged && tailCascadePending) clearTailCascadePending();
+
     const isEditingWorkdays =
       'actualWorkdays' in patch || 'manualActualWorkdays' in patch;
     if (isEditingWorkdays) {
@@ -3284,6 +3337,7 @@ export function ProductionPlan() {
     //   - actualFinish: suy dẫn từ Act. Start + Days (actualFinishManualRef).
     setFormData((prev) => {
       const next = { ...prev, ...patch };
+      if (dateOrMachineChanged) next.tailAttached = false;
       const nextSkipSunday = getJobSkipSunday(next);
       const nextHolidayDates = getJobHolidayDates(next);
       const calendarSettingsChanged = 'skipSunday' in patch || 'skipHolidays' in patch;
@@ -3403,6 +3457,12 @@ export function ProductionPlan() {
 
       return {
         ...next,
+        tailAttached:
+          next.tailAttached === true &&
+          next.actualStart === prev.actualStart &&
+          actualFinish === prev.actualFinish &&
+          next.machine === prev.machine &&
+          next.shift === prev.shift,
         qty,
         qtyCompleted,
         remaining,
@@ -3873,6 +3933,7 @@ export function ProductionPlan() {
       actualFinish: newFinish,
       manualActualStart: false,
       manualActualFinish: false,
+      tailAttached: true,
       status: formData.status,
     };
     const previewCandidate = plans.map((plan) =>
@@ -3905,6 +3966,7 @@ export function ProductionPlan() {
       actualFinish: previewCascade?.actualFinish || newFinish,
       manualActualStart: false,
       manualActualFinish: false,
+      tailAttached: true,
     }));
     toast.success('Đã gắn chuỗi trong preview — bấm Lưu để ghi dữ liệu');
   };
@@ -4070,6 +4132,7 @@ export function ProductionPlan() {
       : { status: computedStatus };
     const entry = normalizePlanQuantities({
       ...formData,
+      tailAttached: tailCascadePending ? true : formData.tailAttached === true,
       ...derivedOverride,
       machine: machineValue,
       actualFinish: holdAdjustedFinish,
@@ -4297,6 +4360,7 @@ export function ProductionPlan() {
     if (!(await savePlans(scheduledCandidate, { skipConflictCheck: !scheduleTouched }))) return;
     pendingPriorityStopRef.current = null;
     tailCascadePreviewRef.current.clear();
+    setTailCascadePending(false);
     toast.success(selectedPlan ? 'Đã cập nhật kế hoạch' : 'Đã thêm Job mới');
     setIsDialogOpen(false);
   };
@@ -6505,7 +6569,10 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                       <Label>Finish</Label>
                       <DateInput
                         value={formData.finishDate}
-                        onChange={(value) => setFormData({ ...formData, finishDate: value })}
+                        onChange={(value) => {
+                          clearTailCascadePending();
+                          setFormData({ ...formData, finishDate: value, tailAttached: false })
+                        }}
                       />
                     </div>
                   </div>
@@ -6636,6 +6703,7 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                         }
                         // User gõ tay → khoá auto-fill, không ghi đè giá trị của user nữa.
                         actualFinishManualRef.current = true;
+                        clearTailCascadePending();
                         {
                           const key = selectedPlan?.id || '__form_auto_progress__';
                           const override =
@@ -6649,6 +6717,7 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                           ...prev,
                           actualFinish: value,
                           manualActualFinish: true,
+                          tailAttached: false,
                         }));
                       }}
                     />
@@ -6668,10 +6737,12 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                             formData.progress >= 100 ||
                             Number(formData.qtyCompleted) > 0
                           }
-                          onClick={() =>
+                          onClick={() => {
+                            clearTailCascadePending();
                             setFormData((previous) => ({
                               ...previous,
                               manualActualWorkdays: false,
+                              tailAttached: false,
                               actualWorkdays: countWorkingDays(
                                 previous.actualStart || '',
                                 previous.actualFinish || '',
@@ -6680,8 +6751,8 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                                 previous.machine,
                                 machineDowntime
                               ),
-                            }))
-                          }
+                            }));
+                          }}
                         >
                           Tự tính
                         </Button>
@@ -6726,6 +6797,7 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                         }
                         const actualWorkdays = Math.max(0, Number(event.target.value) || 0);
                         actualFinishManualRef.current = false;
+                        clearTailCascadePending();
                         const key = selectedPlan?.id || '__form_auto_progress__';
                         const override = manualActualOverridesRef.current.get(key) || {};
                         delete override.actualFinish;
@@ -6736,6 +6808,7 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                             ...previous,
                             actualWorkdays,
                             manualActualWorkdays: true,
+                            tailAttached: false,
                             actualFinish: addActualFinishFromWorkdays(
                               previous.actualStart || formAutoSchedule?.actualStart || '',
                               actualWorkdays,
@@ -6772,21 +6845,21 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                     >
                       Gắn vào chuỗi máy
                     </Button>
-                    <span
-                      className={`rounded px-2 py-1 text-xs ${
-                        tailCascadePending
-                          ? 'bg-blue-50 text-blue-700'
-                          : (manualActualState || !actualChainLinked)
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
-                    >
-                      {tailCascadePending
-                        ? 'Đã gắn chuỗi - chờ Lưu'
-                        : (manualActualState || !actualChainLinked)
-                        ? 'Nhập tay'
-                        : 'Đã gắn chuỗi'}
-                    </span>
+                    {formData.tailAttached === true || tailCascadePending ? (
+                      <Badge className="bg-emerald-600 text-white">
+                        {tailCascadePending ? 'Đã gắn chuỗi - chờ Lưu' : 'Đã gắn chuỗi'}
+                      </Badge>
+                    ) : (
+                      <span
+                        className={`rounded px-2 py-1 text-xs ${
+                          manualActualState || !actualChainLinked
+                            ? 'bg-amber-50 text-amber-700'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {manualActualState || !actualChainLinked ? 'Nhập tay' : 'Đã gắn chuỗi'}
+                      </span>
+                    )}
                   </div>
                   <div className="md:col-span-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-md border bg-slate-50 px-3 py-2">
                     <label className="flex cursor-pointer items-center gap-2 text-sm">

@@ -11,6 +11,8 @@ export type ExtendedPlanEntry = Omit<ProductionPlanEntry, 'status'> & {
   status: ProductionPlanEntry['status'] | 'hold';
   skipSunday?: boolean;
   skipHolidays?: boolean;
+  /** Job đã gắn vào chuỗi máy; mở khóa khi lịch hoặc thứ tự được sửa. */
+  tailAttached?: boolean;
 };
 
 export interface MachineDowntime extends CalendarDowntime {
