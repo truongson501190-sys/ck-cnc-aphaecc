@@ -188,7 +188,7 @@ export type ActualScheduleDuration = {
 
 export type ActualScheduleCallbacks = {
   getWorkingDays: (job: ExtendedPlanEntry) => number;
-  countWorkingDays?: (startDate: string, endDate: string) => number;
+  countWorkingDays?: (startDate: string, endDate: string, job?: ExtendedPlanEntry) => number;
   startFromFinish: (
     finish: string,
     job: ExtendedPlanEntry,
@@ -425,13 +425,19 @@ export function cascadeActualDatesForMachineOrder(
     };
   };
 
-  const isFixedJob = (job: ExtendedPlanEntry): boolean => {
+  const isFixedJob = (job: ExtendedPlanEntry, previousActualFinish: string): boolean => {
     if (job.status === 'completed') return true;
     if (Number(job.qty) > 0 && Number(job.qtyCompleted) >= Number(job.qty)) return true;
     // Qty Comp. > 0 hoặc Actual Start đã nhập (không phải auto-fill) → coi như đã chạy, giữ nguyên.
     if (Number(job.qtyCompleted) > 0) return true;
-    if (validDate(job.actualStart) && job.manualActualStart === true) return true;
     if (job.progress >= 100) return true;
+    if (validDate(job.actualStart) && job.manualActualStart === true) {
+      if (previousActualFinish) {
+        const earliest = callbacks.findFirstAvailableAfter(previousActualFinish, job);
+        if (validDate(earliest) && job.actualStart < earliest) return false;
+      }
+      return true;
+    }
     return false;
   };
 
@@ -443,7 +449,7 @@ export function cascadeActualDatesForMachineOrder(
     if (job.status === 'hold') continue;
 
     // Job fixed → giữ nguyên dates, cập nhật mốc previous cho job phía sau nối đuôi.
-    if (isFixedJob(job)) {
+    if (isFixedJob(job, previousActualFinish)) {
       if (validDate(job.actualFinish)) {
         previousActualFinish = job.actualFinish;
       } else if (validDate(job.actualStart)) {
@@ -458,9 +464,13 @@ export function cascadeActualDatesForMachineOrder(
 
     // Job chưa xong, chưa fixed → nối đuôi sau previousActualFinish.
     if (previousActualFinish) {
-      const actualStart = override?.actualStart
-        ? override.actualStart
-        : callbacks.findFirstAvailableAfter(previousActualFinish, job);
+      const earliestStart = callbacks.findFirstAvailableAfter(previousActualFinish, job);
+      const actualStart =
+        validDate(override?.actualStart) &&
+        validDate(earliestStart) &&
+        override.actualStart >= earliestStart
+          ? override.actualStart
+          : earliestStart;
       const actualFinish = override?.actualFinish
         ? override.actualFinish
         : callbacks.finishFromStart(actualStart, job, duration);
@@ -469,7 +479,7 @@ export function cascadeActualDatesForMachineOrder(
           actualStart,
           actualFinish,
           ...(callbacks.countWorkingDays
-            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish) }
+            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish, job) }
             : {}),
         });
         previousActualFinish = actualFinish;
@@ -485,7 +495,7 @@ export function cascadeActualDatesForMachineOrder(
           actualStart,
           actualFinish,
           ...(callbacks.countWorkingDays
-            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish) }
+            ? { actualWorkdays: callbacks.countWorkingDays(actualStart, actualFinish, job) }
             : {}),
         });
         previousActualFinish = actualFinish;

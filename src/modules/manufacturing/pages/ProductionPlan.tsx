@@ -873,8 +873,9 @@ function applyAutoProgressToPlan(
   opts: {
     todayStr: string;
     skipSunday: boolean;
+    skipHolidaysEnabled: boolean;
+    configuredHolidays: readonly string[];
     downtime: CalendarDowntime[];
-    holidays: readonly string[];
   }
 ): ExtendedPlanEntry {
   if (!plan.autoProgress || plan.status === 'hold') return plan;
@@ -893,7 +894,13 @@ function applyAutoProgressToPlan(
   const start = plan.actualStart;
   if (!start || qty <= 0) return plan;
 
-  const calendar = getShiftCalendarCached(plan.machine, plan.shift, opts.skipSunday);
+  const planSkipSunday =
+    typeof plan.skipSunday === 'boolean' ? plan.skipSunday : opts.skipSunday;
+  const planHolidays =
+    (typeof plan.skipHolidays === 'boolean' ? plan.skipHolidays : opts.skipHolidaysEnabled)
+      ? opts.configuredHolidays
+      : [];
+  const calendar = getShiftCalendarCached(plan.machine, plan.shift, planSkipSunday);
 
   // P0-1(c): totalHours đã bao gồm Setup (Setup + Qty × Time/pc) → KHÔNG cộng thêm setupHours
   // để tránh double-count.
@@ -904,9 +911,9 @@ function applyAutoProgressToPlan(
     requiredHours,
     machine: plan.machine,
     shiftValue: plan.shift,
-    skipSunday: opts.skipSunday,
+    skipSunday: planSkipSunday,
     downtime: opts.downtime,
-    holidays: opts.holidays,
+    holidays: planHolidays,
   });
   if (totalDays <= 0) return plan;
 
@@ -922,7 +929,7 @@ function applyAutoProgressToPlan(
           endDate: opts.todayStr,
           calendar,
           downtime: opts.downtime,
-          holidays: opts.holidays,
+          holidays: planHolidays,
         });
 
   // Chỉ đạt 100% khi số ngày công đã trôi qua >= tổng ngày công cần làm.
@@ -1215,18 +1222,29 @@ export function ProductionPlan() {
   const dbMachineCatalog = useMachineCatalog();
 
   const [plans, setPlans] = useState<ExtendedPlanEntry[]>([]);
+  const [plansLoadError, setPlansLoadError] = useState<string | null>(null);
+  const [plansLoaded, setPlansLoaded] = useState(false);
   const planRevisionRef = useRef(0);
   const [machineDowntime, setMachineDowntime] = useState<MachineDowntime[]>([]);
   const [holidays, setHolidays] = useState<ProductionPlanHoliday[]>([]);
   const [holidayDraft, setHolidayDraft] = useState<ProductionPlanHoliday[]>([]);
   const holidayDraftPeriods = useMemo(() => groupHolidayPeriods(holidayDraft), [holidayDraft]);
-  const [calendarSettings, setCalendarSettings] = useState(readCalendarSettings);
+  const [calendarSettings] = useState(readCalendarSettings);
   const { skipSunday, excludeHolidays } = calendarSettings;
   const configuredHolidayDates = useMemo(() => holidays.map((holiday) => holiday.date), [holidays]);
   const holidayDates = useMemo(
     () => (excludeHolidays ? configuredHolidayDates : []),
     [excludeHolidays, configuredHolidayDates]
   );
+  const getJobSkipSunday = (job: { skipSunday?: boolean }) =>
+    typeof job.skipSunday === 'boolean' ? job.skipSunday : skipSunday;
+  const getJobHolidayDates = (
+    job: { skipHolidays?: boolean },
+    holidaySource: readonly string[] = configuredHolidayDates
+  ) =>
+    (typeof job.skipHolidays === 'boolean' ? job.skipHolidays : excludeHolidays)
+      ? holidaySource
+      : [];
   const [isHolidayDialogOpen, setIsHolidayDialogOpen] = useState(false);
   const [holidayStartDateInput, setHolidayStartDateInput] = useState('');
   const [holidayEndDateInput, setHolidayEndDateInput] = useState('');
@@ -1407,6 +1425,7 @@ export function ProductionPlan() {
       return {};
     }
   });
+  const groupRefs = useRef<Record<string, HTMLTableRowElement | null>>({});
 
   const [viewMonth, setViewMonth] = useState<string>(() => format(new Date(), 'yyyy-MM'));
   const [monthSpan, setMonthSpan] = useState<number>(2);
@@ -1477,6 +1496,8 @@ export function ProductionPlan() {
         }));
         planRevisionRef.current = planSnapshot.revision;
         setPlans(normalized);
+        setPlansLoadError(null);
+        setPlansLoaded(true);
         setMachineDowntime(cloudDowntime);
         try {
           const cloudHolidays = await loadProductionPlanHolidays();
@@ -1491,8 +1512,13 @@ export function ProductionPlan() {
           );
         }
       } catch (error) {
+        if (cancelled) return;
         console.error('Không thể tải kế hoạch sản xuất:', error);
-        toast.error(error instanceof Error ? error.message : 'Không thể tải kế hoạch sản xuất');
+        const message =
+          error instanceof Error ? error.message : 'Không thể tải kế hoạch sản xuất';
+        // Đánh dấu load fail, giữ nguyên plans hiện tại.
+        setPlansLoadError(message);
+        toast.error(message);
       }
     })();
     return () => { cancelled = true; };
@@ -1509,6 +1535,31 @@ export function ProductionPlan() {
     const run = async (): Promise<boolean> => {
       if (!canEditOrDelete) {
         toast.error('Bạn không có quyền chỉnh sửa kế hoạch sản xuất');
+        return false;
+      }
+      // Guard 1: không lưu nếu tải dữ liệu kế hoạch thất bại.
+      if (plansLoadError) {
+        toast.error(
+          'Không tải được dữ liệu kế hoạch từ máy chủ — không thể lưu để tránh ghi đè. Vui lòng tải lại trang.',
+          { duration: 8000 }
+        );
+        return false;
+      }
+      // Guard 2: chờ load hoàn tất trước khi lưu.
+      if (!plansLoaded) {
+        toast.error('Kế hoạch chưa tải xong. Vui lòng đợi hoặc tải lại trang trước khi lưu.');
+        return false;
+      }
+      // Guard 3: ngăn snapshot rỗng xóa toàn bộ kế hoạch hiện hữu.
+      if (next.length === 0 && plans.length > 0) {
+        toast.error(
+          `Chặn lưu danh sách rỗng — thao tác này sẽ xoá toàn bộ ${plans.length} kế hoạch. Không thực hiện.`,
+          { duration: 8000 }
+        );
+        console.warn('[savePlans] blocked empty snapshot', {
+          requestedRevision,
+          currentPlans: plans.length,
+        });
         return false;
       }
       if (requestedRevision !== planRevisionRef.current) {
@@ -1821,9 +1872,9 @@ export function ProductionPlan() {
           todayStr,
           machine,
           job.shift,
-          skipSunday,
+          getJobSkipSunday(job),
           machineDowntime,
-          holidayDates
+          getJobHolidayDates(job)
         ),
       getWorkingDays: (job) =>
         derivePlanDays(Number(job.totalHours) || 0, job.shift),
@@ -1832,21 +1883,23 @@ export function ProductionPlan() {
           date,
           machine,
           job.shift,
-          skipSunday,
+          getJobSkipSunday(job),
           machineDowntime,
-          holidayDates
+          getJobHolidayDates(job)
         ),
       findFirstAvailableAfter: (date, job) =>
         findFirstAvailableAfter(
           date,
           machine,
           job.shift,
-          skipSunday,
+          getJobSkipSunday(job),
           machineDowntime,
-          holidayDates
+          getJobHolidayDates(job)
         ),
       startFromFinish: (finish, job, workingDays) => {
-        const calendar = getShiftCalendarCached(machine, job.shift, skipSunday);
+        const jobSkipSunday = getJobSkipSunday(job);
+        const jobHolidayDates = getJobHolidayDates(job);
+        const calendar = getShiftCalendarCached(machine, job.shift, jobSkipSunday);
         let cursor = parseISO(finish);
         let remaining = Math.ceil(workingDays);
         if (remaining <= 0) return finish;
@@ -1858,7 +1911,7 @@ export function ProductionPlan() {
               date,
               calendar,
               downtime: machineDowntime,
-              holidays: holidayDates,
+              holidays: jobHolidayDates,
             })
               .totalHours > 0
           ) {
@@ -1875,9 +1928,9 @@ export function ProductionPlan() {
           requiredHours: Math.max(0, Number(job.totalHours) || 0),
           machine,
           shiftValue: job.shift,
-          skipSunday,
+          skipSunday: getJobSkipSunday(job),
           downtime: machineDowntime,
-          holidays: holidayDates,
+          holidays: getJobHolidayDates(job),
         }).finishDate,
     }, manualOverrides);
     const orderMap = updateSortOrder
@@ -1899,8 +1952,8 @@ export function ProductionPlan() {
               actualWorkdays: countWorkingDays(
                 actualStart,
                 actualFinish,
-                skipSunday,
-                holidayDates,
+                getJobSkipSunday(plan),
+                getJobHolidayDates(plan),
                 machine,
                 machineDowntime
               ),
@@ -1913,7 +1966,13 @@ export function ProductionPlan() {
 
   // P0-4: mảng plans đã qua Auto Progress (immutable map) — SSOT chung cho Tab đếm và KPI/bảng.
   const autoPlans = useMemo(() => {
-    const autoCtx = { todayStr, skipSunday, downtime: machineDowntime, holidays: holidayDates };
+    const autoCtx = {
+      todayStr,
+      skipSunday,
+      skipHolidaysEnabled: excludeHolidays,
+      configuredHolidays: configuredHolidayDates,
+      downtime: machineDowntime,
+    };
     const persistedOverrides = buildManualActualOverrides(plans);
     const autoMachines = new Set(
       plans.filter((plan) => plan.autoProgress && plan.status !== 'hold').map((plan) => plan.machine)
@@ -1929,7 +1988,7 @@ export function ProductionPlan() {
         );
     }, plans);
     return scheduledPlans.map((plan) => applyAutoProgressToPlan(plan, autoCtx));
-  }, [plans, todayStr, skipSunday, machineDowntime, holidayDates]);
+  }, [plans, todayStr, skipSunday, excludeHolidays, configuredHolidayDates, machineDowntime]);
 
   const formAutoSchedule = useMemo(() => {
     if (!formData.autoProgress || formData.status === 'hold' || !formData.machine) {
@@ -1990,7 +2049,7 @@ export function ProductionPlan() {
       previewPlans,
       selectedPlan.id,
       formData.machine,
-      skipSunday,
+      getJobSkipSunday(formData),
       (date) => {
         const finishDate = parseISO(date);
         const dayAfterFinish = isValid(finishDate)
@@ -2000,9 +2059,9 @@ export function ProductionPlan() {
           dayAfterFinish,
           formData.machine,
           formData.shift,
-          skipSunday,
+          getJobSkipSunday(formData),
           machineDowntime,
-          holidayDates
+          getJobHolidayDates(formData)
         );
       }
     );
@@ -2013,9 +2072,12 @@ export function ProductionPlan() {
     formData.shift,
     formData.actualStart,
     formData.actualFinish,
+    formData.skipSunday,
+    formData.skipHolidays,
     skipSunday,
+    excludeHolidays,
     machineDowntime,
-    holidayDates,
+    configuredHolidayDates,
   ]);
 
   const tailAttachState = useMemo(
@@ -2236,7 +2298,8 @@ export function ProductionPlan() {
     updateSortOrder = true,
     manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>,
     scheduleHolidays: readonly string[] = holidayDates,
-    scheduleSkipSunday = skipSunday
+    scheduleSkipSunday = skipSunday,
+    configuredHolidays: readonly string[] = configuredHolidayDates
   ): ExtendedPlanEntry[] => {
     const jobs = orderedJobs.filter((job) => job.machine === machine);
     const activeJobs = jobs.filter((job) => job.status !== 'hold');
@@ -2251,10 +2314,19 @@ export function ProductionPlan() {
             Number(job.days) ||
             0
         ),
-      countWorkingDays: (start, finish) =>
-countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, machineDowntime),
+      countWorkingDays: (start, finish, job) =>
+        countWorkingDays(
+          start,
+          finish,
+          job ? getJobSkipSunday(job) : scheduleSkipSunday,
+          job ? getJobHolidayDates(job, configuredHolidays) : scheduleHolidays,
+          machine,
+          machineDowntime
+        ),
       startFromFinish: (finish, job, workingDays) => {
-        const calendar = getShiftCalendarCached(machine, job.shift, scheduleSkipSunday);
+        const jobSkipSunday = getJobSkipSunday(job);
+        const jobHolidayDates = getJobHolidayDates(job, configuredHolidays);
+        const calendar = getShiftCalendarCached(machine, job.shift, jobSkipSunday);
         let cursor = parseISO(finish);
         let remaining = Math.ceil(workingDays);
         if (remaining <= 0) return finish;
@@ -2266,7 +2338,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
               date,
               calendar,
               downtime: machineDowntime,
-              holidays: scheduleHolidays,
+              holidays: jobHolidayDates,
             })
               .totalHours > 0
           ) {
@@ -2286,9 +2358,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           dayAfterFinish,
           machine,
           job.shift,
-          scheduleSkipSunday,
+          getJobSkipSunday(job),
           machineDowntime,
-          scheduleHolidays
+          getJobHolidayDates(job, configuredHolidays)
         );
       },
       finishFromStart: (start, job, duration) =>
@@ -2299,9 +2371,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
               duration.workingDays - 1,
               machine,
               job.shift,
-              scheduleSkipSunday,
+              getJobSkipSunday(job),
               machineDowntime,
-              scheduleHolidays
+              getJobHolidayDates(job, configuredHolidays)
             ),
     }, manualOverrides);
 
@@ -2334,7 +2406,8 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
     updateSortOrder = true,
     manualOverrides?: Map<string, { actualStart?: string; actualFinish?: string }>,
     scheduleHolidays: readonly string[] = holidayDates,
-    scheduleSkipSunday = skipSunday
+    scheduleSkipSunday = skipSunday,
+    configuredHolidays: readonly string[] = configuredHolidayDates
   ): ExtendedPlanEntry[] => {
     const jobs = orderedJobs.filter((job) => job.machine === machine);
     const activeJobs = jobs.filter((job) => job.status !== 'hold');
@@ -2351,10 +2424,19 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                 Number(job.days) ||
                 0
             ),
-      countWorkingDays: (start, finish) =>
-countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, machineDowntime),
+      countWorkingDays: (start, finish, job) =>
+        countWorkingDays(
+          start,
+          finish,
+          job ? getJobSkipSunday(job) : scheduleSkipSunday,
+          job ? getJobHolidayDates(job, configuredHolidays) : scheduleHolidays,
+          machine,
+          machineDowntime
+        ),
       startFromFinish: (finish, job, workingDays) => {
-        const calendar = getShiftCalendarCached(machine, job.shift, scheduleSkipSunday);
+        const jobSkipSunday = getJobSkipSunday(job);
+        const jobHolidayDates = getJobHolidayDates(job, configuredHolidays);
+        const calendar = getShiftCalendarCached(machine, job.shift, jobSkipSunday);
         let cursor = parseISO(finish);
         let remaining = Math.ceil(workingDays);
         if (remaining <= 0) return finish;
@@ -2366,7 +2448,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
               date,
               calendar,
               downtime: machineDowntime,
-              holidays: scheduleHolidays,
+              holidays: jobHolidayDates,
             })
               .totalHours > 0
           ) {
@@ -2386,9 +2468,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           dayAfterFinish,
           machine,
           job.shift,
-          scheduleSkipSunday,
+          getJobSkipSunday(job),
           machineDowntime,
-          scheduleHolidays
+          getJobHolidayDates(job, configuredHolidays)
         );
       },
       finishFromStart: (start, job, duration) =>
@@ -2397,9 +2479,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           duration.workingDays - 1,
           machine,
           job.shift,
-          scheduleSkipSunday,
+          getJobSkipSunday(job),
           machineDowntime,
-          scheduleHolidays
+          getJobHolidayDates(job, configuredHolidays)
         ),
     }, manualOverrides);
 
@@ -2452,38 +2534,6 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
     setHolidayLabelInput('');
   };
 
-  const handleCalendarSettingsChange = (nextSettings: {
-    skipSunday: boolean;
-    excludeHolidays: boolean;
-  }) => {
-    if (
-      !canEditOrDelete ||
-      (nextSettings.skipSunday === skipSunday &&
-        nextSettings.excludeHolidays === excludeHolidays)
-    ) return;
-    try {
-      localStorage.setItem(CALENDAR_SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings));
-    } catch {
-      // The current session still applies the setting if browser storage is unavailable.
-    }
-    setCalendarSettings(nextSettings);
-    setFormData((previous) => {
-      if (!previous.actualStart || actualFinishManualRef.current) return previous;
-      const days = derivePlanDays(previous.totalHours, previous.shift || '10h/2shift');
-      return {
-        ...previous,
-        actualFinish: addWorkingDaysFromStart(
-          previous.actualStart,
-          days,
-          nextSettings.skipSunday,
-          previous.machine,
-          machineDowntime,
-          nextSettings.excludeHolidays ? configuredHolidayDates : []
-        ),
-      };
-    });
-  };
-
   const saveHolidayCalendar = async () => {
     if (!canEditOrDelete || isSavingHolidays) return;
     const nextHolidays = [...holidayDraft]
@@ -2513,6 +2563,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         : [];
       let rescheduledPlans = plans;
       const machines = Array.from(new Set(plans.map((plan) => plan.machine).filter(Boolean)));
+      const nextConfiguredHolidayDates = nextHolidays.map((holiday) => holiday.date);
       machines.forEach((machine) => {
         rescheduledPlans = cascadeActualScheduleWithFixedJobs(
           machine,
@@ -2520,7 +2571,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           rescheduledPlans,
           false,
           buildManualActualOverrides(rescheduledPlans),
-          nextHolidayDates
+          nextHolidayDates,
+          skipSunday,
+          nextConfiguredHolidayDates
         );
       });
       rescheduledPlans = rescheduledPlans.map((plan) =>
@@ -2530,8 +2583,8 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
               actualWorkdays: countWorkingDays(
                 plan.actualStart,
                 plan.actualFinish,
-                skipSunday,
-                nextHolidayDates,
+                getJobSkipSunday(plan),
+                getJobHolidayDates(plan, nextConfiguredHolidayDates),
                 plan.machine,
                 machineDowntime
               ),
@@ -2966,9 +3019,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       const isFixed =
         displayPlan.status === 'completed' ||
         displayPlan.progress >= 100 ||
-        Number(displayPlan.qtyCompleted) > 0 ||
-        displayPlan.manualActualStart === true ||
-        displayPlan.manualActualFinish === true;
+        Number(displayPlan.qtyCompleted) > 0;
       if ('actualWorkdays' in patch && isFixed) {
         toast.warning('Job đã chạy/hoàn thành hoặc nhập Actual thủ công; không thể dời ngày.');
         return;
@@ -2980,8 +3031,8 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         updated.actualWorkdays = countWorkingDays(
           updated.actualStart || '',
           updated.actualFinish || '',
-          skipSunday,
-          holidayDates,
+          getJobSkipSunday(updated),
+          getJobHolidayDates(updated),
           updated.machine,
           machineDowntime
         );
@@ -2993,17 +3044,17 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       }
 
       if (!updated.actualStart) {
-        toast.warning('Cần có Act. Start trước khi chỉnh Công ngày (Actual).');
+        toast.error('Chưa có ngày Act. Start — không thể nhập Công ngày (Actual).');
         return;
       }
       const requestedWorkdays = Math.max(0, Number(patch.actualWorkdays) || 0);
       const actualFinish = addActualFinishFromWorkdays(
         updated.actualStart,
         requestedWorkdays,
-        skipSunday,
-    holidayDates,
-    updated.machine,
-    machineDowntime
+        getJobSkipSunday(updated),
+        getJobHolidayDates(updated),
+        updated.machine,
+        machineDowntime
       );
       if (!actualFinish || actualFinish < updated.actualStart) {
         toast.error('Không thể tính Act. Finish từ Công ngày đã nhập.');
@@ -3012,6 +3063,14 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       updated.actualFinish = actualFinish;
       updated.actualWorkdays = requestedWorkdays;
       updated.manualActualWorkdays = true;
+      updated.manualActualFinish = false;
+      const manualOverride = manualActualOverridesRef.current.get(id);
+      if (manualOverride) {
+        const nextOverride = { ...manualOverride };
+        delete nextOverride.actualFinish;
+        if (nextOverride.actualStart) manualActualOverridesRef.current.set(id, nextOverride);
+        else manualActualOverridesRef.current.delete(id);
+      }
       const candidate = plans.map((plan) => (plan.id === id ? updated : plan));
       const ordered = getOrderedMachineJobs(candidate, updated.machine);
       const targetIndex = ordered.findIndex((plan) => plan.id === id);
@@ -3157,12 +3216,24 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
   ]);
 
   const updateFormCalculations = (patch: Partial<Omit<ExtendedPlanEntry, 'id'>>) => {
+    const isEditingWorkdays =
+      'actualWorkdays' in patch || 'manualActualWorkdays' in patch;
+    if (isEditingWorkdays) {
+      const actualStart = (patch.actualStart ?? formData.actualStart ?? '').trim();
+      if (!actualStart) {
+        toast.error('Chưa có ngày Act. Start — không thể nhập Công ngày (Actual).');
+        return;
+      }
+    }
     // Suy dẫn các trường tính toán (qty/qtyCompleted/remaining/totalHours/days/progress).
     // Ngoài ra có 2 ngoại lệ ĐƯỢC PHÉP đụng vào ngày thực tế, có điều kiện cờ rõ ràng:
     //   - actualStart: gợi ý cho Job MỚI khi chọn/đổi máy (actualStartAutoRef).
     //   - actualFinish: suy dẫn từ Act. Start + Days (actualFinishManualRef).
     setFormData((prev) => {
       const next = { ...prev, ...patch };
+      const nextSkipSunday = getJobSkipSunday(next);
+      const nextHolidayDates = getJobHolidayDates(next);
+      const calendarSettingsChanged = 'skipSunday' in patch || 'skipHolidays' in patch;
 
       // Hold: BẬT Hold → ghi mốc bắt đầu = hôm nay (nếu chưa có). KHÔNG xoá mốc khi bỏ Hold ở
       // đây — giữ lại để handleSaveSubmit còn đọc được mốc mà tính holdDays. Mốc chỉ được
@@ -3184,7 +3255,11 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       if ('machine' in patch && next.machine && !selectedPlan) {
         const shouldFill = !next.actualStart || actualStartAutoRef.current;
         if (shouldFill) {
-          const suggested = suggestActualStartForMachine(next.machine);
+          const suggested = suggestActualStartForMachine(
+            next.machine,
+            getJobSkipSunday(next),
+            getJobHolidayDates(next)
+          );
           if (suggested) {
             next.actualStart = suggested;
             actualStartAutoRef.current = true;
@@ -3227,6 +3302,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       // ghi đè cả giá trị auto cũ. CHỈ giữ nguyên khi user đã tự gõ Act. Finish (manual).
       const actualFinishTriggered =
         'actualStart' in patch ||
+        calendarSettingsChanged ||
         machineAutoFilledStart ||
         (!selectedPlan &&
           ('qty' in patch ||
@@ -3235,7 +3311,17 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
             'shift' in patch)) ||
         ('actualFinish' in patch && !next.actualFinish);
       let actualFinish = next.actualFinish;
-      if (
+      if (calendarSettingsChanged && next.actualStart && next.manualActualWorkdays === true) {
+        actualFinish = addActualFinishFromWorkdays(
+          next.actualStart,
+          Number(next.actualWorkdays) || 0,
+          nextSkipSunday,
+          nextHolidayDates,
+          next.machine,
+          machineDowntime
+        );
+        next.manualActualFinish = false;
+      } else if (
         actualFinishTriggered &&
         next.actualStart &&
         !actualFinishManualRef.current
@@ -3243,17 +3329,24 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         actualFinish = addWorkingDaysFromStart(
           next.actualStart,
           days,
-          skipSunday,
+          nextSkipSunday,
           next.machine,
           machineDowntime,
-          holidayDates
+          nextHolidayDates
         );
       }
 
       const actualWorkdays =
         next.manualActualWorkdays === true
           ? Number(next.actualWorkdays) || 0
-: countWorkingDays(next.actualStart || '', actualFinish || '', skipSunday, holidayDates, next.machine, machineDowntime);
+          : countWorkingDays(
+              next.actualStart || '',
+              actualFinish || '',
+              nextSkipSunday,
+              nextHolidayDates,
+              next.machine,
+              machineDowntime
+            );
 
       return {
         ...next,
@@ -3371,7 +3464,11 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
   // - KHÔNG lùi về quá khứ: nếu ngày gợi ý < hôm nay (job cuối của máy đã xong từ lâu) thì
   //   lấy ngày làm việc hợp lệ đầu tiên >= hôm nay.
   // - Đây CHỈ là gợi ý mặc định — người dùng vẫn sửa lại được bình thường.
-  const suggestActualStartForMachine = (machine: string): string => {
+  const suggestActualStartForMachine = (
+    machine: string,
+    skipSundayForJob = skipSunday,
+    holidayDatesForJob: readonly string[] = holidayDates
+  ): string => {
     if (!machine) return '';
     const latestEnd = plans
       .filter((p) => p.machine === machine && p.status !== 'hold')
@@ -3384,9 +3481,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         todayStr,
         machine,
         '10h/2shift',
-        skipSunday,
+        skipSundayForJob,
         machineDowntime,
-        holidayDates
+        holidayDatesForJob
       );
     }
     // Bắt đầu đếm từ latestEnd + 1 (ngày kế tiếp) — không quay lại chính ngày Act. Finish Job trước.
@@ -3394,7 +3491,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
     let candidate = '';
     for (let i = 0; i < 90; i += 1) {
       const dateStr = format(cursor, 'yyyy-MM-dd');
-      const isWorking = isWorkingDay(dateStr, skipSunday, holidayDates);
+      const isWorking = isWorkingDay(dateStr, skipSundayForJob, holidayDatesForJob);
       const isBlocked = isMachineUnavailable(machine, dateStr, machineDowntime);
       if (isWorking && !isBlocked) {
         candidate = dateStr;
@@ -3407,9 +3504,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         todayStr,
         machine,
         '10h/2shift',
-        skipSunday,
+        skipSundayForJob,
         machineDowntime,
-        holidayDates
+        holidayDatesForJob
       );
     }
     if (candidate < todayStr) {
@@ -3417,9 +3514,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
         todayStr,
         machine,
         '10h/2shift',
-        skipSunday,
+        skipSundayForJob,
         machineDowntime,
-        holidayDates
+        holidayDatesForJob
       );
     }
     return candidate;
@@ -3507,10 +3604,10 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           : countWorkingDays(
               plan.actualStart || '',
               plan.actualFinish || '',
-              skipSunday,
-                holidayDates,
-                plan.machine,
-                machineDowntime
+              getJobSkipSunday(plan),
+              getJobHolidayDates(plan),
+              plan.machine,
+              machineDowntime
             ),
     });
     setIsDialogOpen(true);
@@ -3691,9 +3788,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
       anchorFinish,
       formData.machine,
       formData.shift,
-      skipSunday,
+      getJobSkipSunday(formData),
       machineDowntime,
-      holidayDates
+      getJobHolidayDates(formData)
     );
     const newFinish =
       durationDays <= 0
@@ -3703,9 +3800,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
             requiredHours: Math.max(0, Number(formData.totalHours) || 0),
             machine: formData.machine,
             shiftValue: formData.shift,
-            skipSunday,
+            skipSunday: getJobSkipSunday(formData),
             downtime: machineDowntime,
-            holidays: holidayDates,
+            holidays: getJobHolidayDates(formData),
           }).finishDate || newStart;
 
     manualActualOverridesRef.current.delete(jobId);
@@ -3832,8 +3929,8 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           shiftValue: formData.shift,
           holdStartAt: holdStartAt || holdStart,
           resumeAt: saveResumeIso,
-          skipSunday,
-          holidays: holidayDates,
+          skipSunday: getJobSkipSunday(formData),
+          holidays: getJobHolidayDates(formData),
           downtime: machineDowntime,
         });
         if (holdHours > 0 || holdDays > 0) {
@@ -3844,10 +3941,10 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
               ? addWorkingDaysFromStart(
                   formData.actualStart,
                   formData.days,
-                  skipSunday,
+                  getJobSkipSunday(formData),
                   machineValue,
                   machineDowntime,
-                  holidayDates
+                  getJobHolidayDates(formData)
                 )
               : '') ||
             saveTodayStr;
@@ -3857,9 +3954,9 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
               holdHours,
               machineValue,
               formData.shift,
-              skipSunday,
+              getJobSkipSunday(formData),
               machineDowntime,
-              holidayDates
+              getJobHolidayDates(formData)
             );
           }
         } else {
@@ -3925,10 +4022,10 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           : countWorkingDays(
               formData.actualStart || '',
               holdAdjustedFinish || '',
-              skipSunday,
-                holidayDates,
-                machineValue,
-                machineDowntime
+              getJobSkipSunday(formData),
+              getJobHolidayDates(formData),
+              machineValue,
+              machineDowntime
             ),
       manualActualWorkdays: formData.manualActualWorkdays === true,
       note: holdAdjustedNote,
@@ -4202,8 +4299,8 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
           shiftValue: formData.shift,
           holdStartAt: formData.holdStartAt || formData.holdStartDate,
           resumeAt: new Date().toISOString(),
-          skipSunday,
-          holidays: holidayDates,
+          skipSunday: getJobSkipSunday(formData),
+          holidays: getJobHolidayDates(formData),
           downtime: machineDowntime,
         })
       : { hours: 0, days: 0 };
@@ -4232,6 +4329,19 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
     // Layout full-height trong vùng <main> (main là flex-1 trong h-screen): cột flex cao 100%,
     // khối bảng co giãn chiếm hết phần còn lại → thanh cuộn ngang native của bảng nằm sát đáy vùng nhìn.
     <div className="flex h-full min-h-0 flex-col bg-slate-100 px-3 py-2">
+      {plansLoadError && (
+        <div className="mx-4 mt-2 flex items-center gap-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span className="font-semibold">⚠️ Không tải được dữ liệu kế hoạch:</span>
+          <span className="truncate">{plansLoadError}</span>
+          <button
+            type="button"
+            className="ml-auto rounded border border-red-400 px-2 py-1 text-xs font-medium hover:bg-red-100"
+            onClick={() => window.location.reload()}
+          >
+            Tải lại trang
+          </button>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col gap-1.5">
         {/* KHỐI TRÊN (Header + Tabs + KPI + Filter): nén gọn để nhường chỗ cho bảng, tự cuộn nếu quá cao. */}
         <div className="flex max-h-[32vh] shrink-0 flex-col gap-1.5 overflow-y-auto pr-1">
@@ -4743,7 +4853,14 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                       const expanded = expandedMachines[machine] ?? true;
                       const category = featureGetMachineCategory(machine);
                       const machineHeader = (
-                        <TableRow key={`machine-${machine}`} className="bg-slate-100">
+                        <TableRow
+                          key={`machine-${machine}`}
+                          ref={(el) => {
+                            groupRefs.current[machine] = el;
+                          }}
+                          style={{ scrollMarginTop: '96px' }}
+                          className="bg-slate-100"
+                        >
                           {/* Ô 1 — Cột Checkbox (sticky mép trái) */}
                           <TableCell className="sticky left-0 z-20 bg-slate-100 w-10 border-b" />
                           {/* Ô 2 — Tên máy + Badge + số job (sticky; span qua Op + Job No + Machine để khớp độ rộng) */}
@@ -4760,7 +4877,18 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => toggleMachine(machine)}
+                                onClick={() => {
+                                  const willCollapse = expandedMachines[machine] ?? true;
+                                  toggleMachine(machine);
+                                  if (willCollapse) {
+                                    requestAnimationFrame(() => {
+                                      groupRefs.current[machine]?.scrollIntoView({
+                                        behavior: 'smooth',
+                                        block: 'start',
+                                      });
+                                    });
+                                  }
+                                }}
                                 className="flex flex-1 items-center gap-2 whitespace-nowrap text-left"
                                 aria-expanded={expanded}
                               >
@@ -4835,8 +4963,8 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                               shiftValue: plan.shift,
                               holdStartAt: plan.holdStartAt || plan.holdStartDate,
                               resumeAt: new Date().toISOString(),
-                              skipSunday,
-                              holidays: holidayDates,
+                              skipSunday: getJobSkipSunday(plan),
+                              holidays: getJobHolidayDates(plan),
                               downtime: machineDowntime,
                             })
                           : { hours: 0, days: 0 };
@@ -5016,19 +5144,17 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                                       : countWorkingDays(
                                           plan.actualStart || '',
                                           plan.actualFinish || '',
-                                          skipSunday,
-                                            holidayDates,
-                                            plan.machine,
-                                            machineDowntime
+                                          getJobSkipSunday(plan),
+                                          getJobHolidayDates(plan),
+                                          plan.machine,
+                                          machineDowntime
                                         )
                                   }
                                   disabled={
                                     !canEditOrDelete ||
                                     plan.status === 'completed' ||
                                     plan.progress >= 100 ||
-                                    Number(plan.qtyCompleted) > 0 ||
-                                    plan.manualActualStart === true ||
-                                    plan.manualActualFinish === true
+                                    Number(plan.qtyCompleted) > 0
                                   }
                                   step="any"
                                   min={0}
@@ -5057,9 +5183,7 @@ countWorkingDays(start, finish, scheduleSkipSunday, scheduleHolidays, machine, m
                                       !canEditOrDelete ||
                                       plan.status === 'completed' ||
                                       plan.progress >= 100 ||
-                                      Number(plan.qtyCompleted) > 0 ||
-                                      plan.manualActualStart === true ||
-                                      plan.manualActualFinish === true
+                                      Number(plan.qtyCompleted) > 0
                                     }
                                     onClick={() =>
                                       handleInlineUpdate(plan.id, {
@@ -6382,7 +6506,11 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                           }
                           const suggested =
                             !selectedPlan && formData.machine
-                              ? suggestActualStartForMachine(formData.machine)
+                              ? suggestActualStartForMachine(
+                                  formData.machine,
+                                  getJobSkipSunday(formData),
+                                  getJobHolidayDates(formData)
+                                )
                               : '';
                           updateFormCalculations({
                             actualStart: suggested,
@@ -6472,8 +6600,8 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                               actualWorkdays: countWorkingDays(
                                 previous.actualStart || '',
                                 previous.actualFinish || '',
-                                skipSunday,
-                                holidayDates,
+                                getJobSkipSunday(previous),
+                                getJobHolidayDates(previous),
                                 previous.machine,
                                 machineDowntime
                               ),
@@ -6494,10 +6622,10 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                           : countWorkingDays(
                               formData.actualStart || '',
                               formData.actualFinish || '',
-                              skipSunday,
-                                holidayDates,
-                                formData.machine,
-                                machineDowntime
+                              getJobSkipSunday(formData),
+                              getJobHolidayDates(formData),
+                              formData.machine,
+                              machineDowntime
                             )
                       }
                       onChange={(event) => {
@@ -6522,8 +6650,8 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                                   actualFinish: addActualFinishFromWorkdays(
                                     start,
                                     actualWorkdays,
-                                    skipSunday,
-                                    holidayDates,
+                                    getJobSkipSunday(previous),
+                                    getJobHolidayDates(previous),
                                     previous.machine,
                                     machineDowntime
                                   ),
@@ -6576,26 +6704,26 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                   <div className="md:col-span-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-md border bg-slate-50 px-3 py-2">
                     <label className="flex cursor-pointer items-center gap-2 text-sm">
                       <Checkbox
-                        checked={skipSunday}
-                        onCheckedChange={(checked) =>
-                          void handleCalendarSettingsChange({
-                            skipSunday: checked === true,
-                            excludeHolidays,
-                          })
-                        }
+                        checked={getJobSkipSunday(formData)}
+                        onCheckedChange={(checked) => {
+                          if (formData.manualActualWorkdays) actualFinishManualRef.current = false;
+                          updateFormCalculations({ skipSunday: checked === true });
+                        }}
                         disabled={!canEditOrDelete}
                       />
                       <span>Nghỉ Chủ nhật</span>
                     </label>
                     <label className="flex cursor-pointer items-center gap-2 text-sm">
                       <Checkbox
-                        checked={excludeHolidays}
-                        onCheckedChange={(checked) =>
-                          void handleCalendarSettingsChange({
-                            skipSunday,
-                            excludeHolidays: checked === true,
-                          })
+                        checked={
+                          typeof formData.skipHolidays === 'boolean'
+                            ? formData.skipHolidays
+                            : excludeHolidays
                         }
+                        onCheckedChange={(checked) => {
+                          if (formData.manualActualWorkdays) actualFinishManualRef.current = false;
+                          updateFormCalculations({ skipHolidays: checked === true });
+                        }}
                         disabled={!canEditOrDelete}
                       />
                       <span>Nghỉ ngày lễ đã khai báo</span>
@@ -6628,7 +6756,10 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={!canEditOrDelete || isSavingPlans}>
+                <Button
+                  type="submit"
+                  disabled={!canEditOrDelete || isSavingPlans || !plansLoaded || !!plansLoadError}
+                >
                   {isSavingPlans ? 'Đang lưu...' : 'Save'}
                 </Button>
               </div>

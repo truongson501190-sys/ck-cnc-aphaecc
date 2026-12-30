@@ -9,6 +9,8 @@ export interface CalendarDowntime {
 
 export type ExtendedPlanEntry = Omit<ProductionPlanEntry, 'status'> & {
   status: ProductionPlanEntry['status'] | 'hold';
+  skipSunday?: boolean;
+  skipHolidays?: boolean;
 };
 
 export interface MachineDowntime extends CalendarDowntime {
