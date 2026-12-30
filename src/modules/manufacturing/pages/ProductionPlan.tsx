@@ -6595,6 +6595,12 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                           variant="ghost"
                           size="sm"
                           className="h-6 px-1.5 text-[10px]"
+                          disabled={
+                            !canEditOrDelete ||
+                            formData.status === 'completed' ||
+                            formData.progress >= 100 ||
+                            Number(formData.qtyCompleted) > 0
+                          }
                           onClick={() =>
                             setFormData((previous) => ({
                               ...previous,
@@ -6618,6 +6624,12 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                       type="number"
                       min="0"
                       step="any"
+                      disabled={
+                        !canEditOrDelete ||
+                        formData.status === 'completed' ||
+                        formData.progress >= 100 ||
+                        Number(formData.qtyCompleted) > 0
+                      }
                       value={
                         formData.manualActualWorkdays
                           ? Number(formData.actualWorkdays) || 0
@@ -6631,35 +6643,41 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
                             )
                       }
                       onChange={(event) => {
-                        const actualWorkdays = Math.max(0, Number(event.target.value) || 0);
-                        const actualStart = formData.actualStart || formAutoSchedule?.actualStart || '';
-                        if (actualStart) {
-                          actualFinishManualRef.current = false;
-                          const key = selectedPlan?.id || '__form_auto_progress__';
-                          const override = manualActualOverridesRef.current.get(key) || {};
-                          delete override.actualFinish;
-                          if (override.actualStart) manualActualOverridesRef.current.set(key, override);
-                          else manualActualOverridesRef.current.delete(key);
+                        if (
+                          formData.status === 'completed' ||
+                          formData.progress >= 100 ||
+                          Number(formData.qtyCompleted) > 0
+                        ) {
+                          toast.warning('Job đã chạy/hoàn thành; không thể sửa Công ngày (Actual).');
+                          return;
                         }
+                        const currentActualStart =
+                          formData.actualStart || formAutoSchedule?.actualStart || '';
+                        if (!currentActualStart) {
+                          toast.error('Chưa có ngày Act. Start — không thể nhập Công ngày (Actual).');
+                          return;
+                        }
+                        const actualWorkdays = Math.max(0, Number(event.target.value) || 0);
+                        actualFinishManualRef.current = false;
+                        const key = selectedPlan?.id || '__form_auto_progress__';
+                        const override = manualActualOverridesRef.current.get(key) || {};
+                        delete override.actualFinish;
+                        if (override.actualStart) manualActualOverridesRef.current.set(key, override);
+                        else manualActualOverridesRef.current.delete(key);
                         setFormData((previous) => {
-                          const start = previous.actualStart || formAutoSchedule?.actualStart || '';
                           return {
                             ...previous,
                             actualWorkdays,
                             manualActualWorkdays: true,
-                            ...(start
-                              ? {
-                                  actualFinish: addActualFinishFromWorkdays(
-                                    start,
-                                    actualWorkdays,
-                                    getJobSkipSunday(previous),
-                                    getJobHolidayDates(previous),
-                                    previous.machine,
-                                    machineDowntime
-                                  ),
-                                  manualActualFinish: false,
-                                }
-                              : {}),
+                            actualFinish: addActualFinishFromWorkdays(
+                              previous.actualStart || formAutoSchedule?.actualStart || '',
+                              actualWorkdays,
+                              getJobSkipSunday(previous),
+                              getJobHolidayDates(previous),
+                              previous.machine,
+                              machineDowntime
+                            ),
+                            manualActualFinish: false,
                           };
                         });
                       }}
