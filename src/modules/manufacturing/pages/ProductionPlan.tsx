@@ -2633,6 +2633,29 @@ export function ProductionPlan() {
     return true;
   };
 
+  const getRawPlanForReorder = (plan: ExtendedPlanEntry): ExtendedPlanEntry =>
+    plans.find((candidate) => candidate.id === plan.id) ?? plan;
+
+  const isJobLockedForReorder = (plan: ExtendedPlanEntry): boolean => {
+    const raw = getRawPlanForReorder(plan);
+    return (
+      raw.status === 'completed' ||
+      raw.manualActualStart === true ||
+      raw.manualActualFinish === true ||
+      Number(raw.qtyCompleted) > 0 ||
+      Number(raw.progress) >= 100
+    );
+  };
+
+  const clearManualFlagsIfReschedulable = (plan: ExtendedPlanEntry): ExtendedPlanEntry => {
+    if (isJobLockedForReorder(plan)) return plan;
+    return {
+      ...plan,
+      manualActualStart: false,
+      manualActualFinish: false,
+    };
+  };
+
   /** Đẩy ↑/↓ cập nhật thứ tự và cascade riêng ngày chạy thực tế. */
   const applyMachineOrder = async (
     machine: string,
@@ -2641,17 +2664,39 @@ export function ProductionPlan() {
     if (!canEditOrDelete) return;
     const previousConflicts = new Set(getScheduleConflicts(plans).map((c) => c.key));
     const reorderedIds = new Set(machineJobs.map((job) => job.id));
+    const cleanedPlans = plans.map((plan) =>
+      plan.machine === machine ? clearManualFlagsIfReschedulable(plan) : plan
+    );
+    const cleanedById = new Map(cleanedPlans.map((plan) => [plan.id, plan]));
     let visibleIndex = 0;
-    const fullMachineOrder = orderMachineJobsForCascade(autoPlans, machine)
+    const fullMachineOrder = orderMachineJobsForCascade(cleanedPlans, machine)
       .map((job) =>
-        reorderedIds.has(job.id) ? machineJobs[visibleIndex++] : job
-      );
+        reorderedIds.has(job.id)
+          ? (cleanedById.get(machineJobs[visibleIndex++].id) ?? job)
+          : job
+      )
+      .map(clearManualFlagsIfReschedulable);
+
+    const baseOverrides = new Map([
+      ...buildManualActualOverrides(plans),
+      ...manualActualOverridesRef.current,
+    ]);
+    const filteredOverrides = new Map<
+      string,
+      { actualStart?: string; actualFinish?: string }
+    >();
+    for (const [id, value] of baseOverrides.entries()) {
+      const target = plans.find((plan) => plan.id === id);
+      if (!target || isJobLockedForReorder(target)) {
+        filteredOverrides.set(id, value);
+      }
+    }
     const next = cascadeActualScheduleWithFixedJobs(
       machine,
       fullMachineOrder,
-      plans,
+      cleanedPlans,
       true,
-      new Map([...buildManualActualOverrides(plans), ...manualActualOverridesRef.current])
+      filteredOverrides
     );
     if (!(await savePlans(next))) return;
     const hasWarning = notifyActualCascadeResult(
@@ -2699,6 +2744,10 @@ export function ProductionPlan() {
   };
 
   const handleMoveUp = async (plan: ExtendedPlanEntry) => {
+    if (isJobLockedForReorder(plan)) {
+      toast.warning('Job đã hoàn thành/đã chạy — không thể đổi thứ tự.');
+      return;
+    }
     const group = groupedPlans.get(plan.machine) ?? [];
     const index = group.findIndex((p) => p.id === plan.id);
     if (index <= 0) return;
@@ -2708,6 +2757,10 @@ export function ProductionPlan() {
   };
 
   const handleMoveDown = async (plan: ExtendedPlanEntry) => {
+    if (isJobLockedForReorder(plan)) {
+      toast.warning('Job đã hoàn thành/đã chạy — không thể đổi thứ tự.');
+      return;
+    }
     const group = groupedPlans.get(plan.machine) ?? [];
     const index = group.findIndex((p) => p.id === plan.id);
     if (index < 0 || index >= group.length - 1) return;
@@ -3818,6 +3871,8 @@ export function ProductionPlan() {
       id: selectedPlan.id,
       actualStart: newStart,
       actualFinish: newFinish,
+      manualActualStart: false,
+      manualActualFinish: false,
       status: formData.status,
     };
     const previewCandidate = plans.map((plan) =>
@@ -5362,10 +5417,16 @@ export function ProductionPlan() {
                                     size="icon"
                                     variant="ghost"
                                     className="h-4 w-4 p-0 text-slate-700 opacity-80 hover:opacity-100 [&_svg]:!size-3.5"
-                                    title="Đẩy lên"
+                                    title={
+                                      isJobLockedForReorder(plan)
+                                        ? 'Job đã hoàn thành — không thể đổi thứ tự'
+                                        : 'Đẩy lên'
+                                    }
                                     aria-label={`Đẩy Job ${plan.jobNo} lên`}
                                     onClick={() => handleMoveUp(plan)}
-                                    disabled={rowIndex === 0}
+                                    disabled={
+                                      rowIndex === 0 || isJobLockedForReorder(plan)
+                                    }
                                   >
                                     <ChevronUp className="w-3.5 h-3.5" />
                                   </Button>
@@ -5373,10 +5434,16 @@ export function ProductionPlan() {
                                     size="icon"
                                     variant="ghost"
                                     className="h-4 w-4 p-0 text-slate-700 opacity-80 hover:opacity-100 [&_svg]:!size-3.5"
-                                    title="Đẩy xuống"
+                                    title={
+                                      isJobLockedForReorder(plan)
+                                        ? 'Job đã hoàn thành — không thể đổi thứ tự'
+                                        : 'Đẩy xuống'
+                                    }
                                     aria-label={`Đẩy Job ${plan.jobNo} xuống`}
                                     onClick={() => handleMoveDown(plan)}
-                                    disabled={rowIndex === jobs.length - 1}
+                                    disabled={
+                                      rowIndex === jobs.length - 1 || isJobLockedForReorder(plan)
+                                    }
                                   >
                                     <ChevronDown className="w-3.5 h-3.5" />
                                   </Button>
