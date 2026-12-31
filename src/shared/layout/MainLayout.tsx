@@ -38,7 +38,7 @@ export const MainLayout = () => {
         aria-hidden="true"
         onError={() => console.error('Unable to load the local app background video.')}
       >
-        <source src="/assets/app-waterfall-background.mp4" type="video/mp4" />
+        <source src="/assets/app-waterfall-background-optimized.webm" type="video/webm" />
       </video>
       <div className="app-waterfall-overlay" aria-hidden="true" />
       <div className="app-waterfall-content flex h-screen w-full overflow-hidden">
