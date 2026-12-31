@@ -129,6 +129,7 @@ import { useMachineCatalog } from '@/features/production-plan/hooks/useMachineCa
 import { useProjectCatalog } from '@/features/production-plan/hooks/useProjectCatalog';
 import { SuggestInput } from '@/features/production-plan/components/SuggestInput';
 import { MachineCombobox } from '@/features/production-plan/components/MachineCombobox';
+import { ProductionPlanMachineView } from '../components/production-plan/ProductionPlanMachineView';
 
 // ============================================================================
 // A. CALENDAR / CAPACITY MODULE (hợp nhất từ file mới)
@@ -1361,6 +1362,7 @@ export function ProductionPlan() {
   const [pasteRawText, setPasteRawText] = useState('');
 
   const [viewMode, setViewMode] = useState<'table' | 'machine'>('table');
+  const [isPlanSummaryAndFiltersOpen, setIsPlanSummaryAndFiltersOpen] = useState(true);
 
   // Cài đặt cột hiển thị bảng chính (C3) — khôi phục từ localStorage
   const [visibleColumns, setVisibleColumns] = useState<PlanColumnVisibility>(() => {
@@ -4544,6 +4546,7 @@ export function ProductionPlan() {
         </div>
 
         {/* TABS */}
+        <div className="flex items-center justify-between gap-2">
         <Tabs
           value={activeCategoryTab}
           onValueChange={(val) => {
@@ -4561,6 +4564,25 @@ export function ProductionPlan() {
           </TabsList>
         </Tabs>
 
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => setIsPlanSummaryAndFiltersOpen((open) => !open)}
+            aria-expanded={isPlanSummaryAndFiltersOpen}
+          >
+            {isPlanSummaryAndFiltersOpen ? (
+              <EyeOff className="mr-1 h-3.5 w-3.5" />
+            ) : (
+              <Eye className="mr-1 h-3.5 w-3.5" />
+            )}
+            {isPlanSummaryAndFiltersOpen ? 'Ẩn thống kê và bộ lọc' : 'Hiện thống kê và bộ lọc'}
+          </Button>
+        </div>
+
+        {isPlanSummaryAndFiltersOpen && (
+          <>
         {/* KPI CARDS */}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 gap-1.5">
           <Card><CardContent className="flex items-center justify-between gap-2 px-2.5 py-2">
@@ -4748,6 +4770,8 @@ export function ProductionPlan() {
             </div>
           </CardContent>
         </Card>
+          </>
+        )}
         </div>
         {/* HẾT KHỐI TRÊN (Header + Tabs + KPI + Filter) */}
 
@@ -5556,324 +5580,38 @@ export function ProductionPlan() {
           </Card>
         ) : (
           /* ================= MACHINE VIEW ================= */
-          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <CardContent className="min-h-0 flex-1 overflow-auto p-0">
-              <Table className="min-w-full" containerClassName="overflow-visible">
-                <TableHeader className="sticky top-0 bg-white z-20 shadow-sm">
-                  <TableRow className="bg-slate-50">
-                    <TableHead colSpan={4} className="text-xs font-bold text-slate-700">
-                      DANH SÁCH THIẾT BỊ ({availableMachinesForTab.length} MÁY) & TẢI CÔNG SUẤT
-                    </TableHead>
-                    {monthGroups.map((mg) => (
-                      <TableHead
-                        key={mg.key}
-                        colSpan={mg.count}
-                        className="text-center font-bold text-slate-800 bg-blue-50/70 border-l"
-                      >
-                        {mg.label}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                  <TableRow>
-                    <TableHead className="sticky left-0 bg-white z-30 min-w-[235px]">
-                      Tên Máy (Giao việc / Xếp nối đuôi)
-                    </TableHead>
-                    <TableHead className="min-w-[95px]">Nhóm</TableHead>
-                    <TableHead className="min-w-[115px]">Tải công suất</TableHead>
-                    <TableHead className="min-w-[115px] border-r">Trạng thái</TableHead>
-                    {showTimeline && timelineDays.map((day) => {
-                      const dayStr = format(day, 'yyyy-MM-dd');
-                      const isToday = dayStr === todayStr;
-                      const isSunday = day.getDay() === 0;
-                      const holiday = excludeHolidays
-                        ? holidays.find((item) => item.date === dayStr)
-                        : undefined;
-                      return (
-                        <TableHead
-                          key={dayStr}
-                          title={holiday ? `Nghỉ lễ${holiday.label ? `: ${holiday.label}` : ''}` : undefined}
-                          className={`text-center min-w-[34px] px-0.5 text-xs ${
-                            isToday
-                              ? 'bg-red-100 text-red-700 font-bold border-x border-red-400'
-                              : holiday
-                              ? 'bg-amber-100 text-amber-800'
-                              : isSunday && skipSunday
-                              ? 'bg-slate-100 text-slate-400'
-                              : ''
-                          }`}
-                        >
-                          {format(day, 'dd')}
-                        </TableHead>
-                      );
-                    })}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {availableMachinesForTab
-                    .filter(
-                      (m) =>
-                        machineFilter === 'all' ||
-                        normalizeMachineKey(m.name) === normalizeMachineKey(machineFilter)
-                    )
-                    .map((machine) => {
-                      const machineJobs = autoPlans.filter(
-                        (p) =>
-                          normalizeMachineKey(p.machine) === normalizeMachineKey(machine.name)
-                      );
-                      const openJobs = machineJobs.filter(
-                        (p) =>
-                          p.progress < 100 &&
-                          p.status !== 'completed' &&
-                          p.status !== 'hold' &&
-                          !isPlanInMaintenance(p, machineDowntime)
-                      );
-                      const activeJob =
-                        openJobs.find(
-                          (j) => getPlanDisplayStatus(j, todayStr, machineDowntime) === 'running'
-                        ) || openJobs[0];
-
-                      const scheduledHoursInSpan = machineJobs
-                        .filter((j) => j.status !== 'hold')
-                        .reduce((sum, j) => {
-                          if (!j.startDate || !j.finishDate) return sum;
-                          const jobStart = parseISO(j.startDate);
-                          const jobFinish = parseISO(j.finishDate);
-                          const spanStart = parseISO(spanStartStr);
-                          const spanEnd = parseISO(spanEndStr);
-                          if (!isValid(jobStart) || !isValid(jobFinish)) return sum;
-                          if (jobFinish < spanStart || jobStart > spanEnd) return sum;
-                          const totalDays =
-                            Math.round((jobFinish.getTime() - jobStart.getTime()) / 86400000) + 1;
-                          const ovStart = jobStart > spanStart ? jobStart : spanStart;
-                          const ovEnd = jobFinish < spanEnd ? jobFinish : spanEnd;
-                          const ovDays =
-                            Math.max(
-                              0,
-                              Math.round((ovEnd.getTime() - ovStart.getTime()) / 86400000) + 1
-                            );
-                          const hours = Number(j.totalHours) || 0;
-                          return sum + (hours * ovDays) / Math.max(1, totalDays);
-                        }, 0);
-
-                      // Fix: capacity theo calendar thay vì hard-code *18
-                      const dominantShift = getDominantShift(machineJobs);
-                      const machineCalendar = getShiftCalendarCached(
-                        machine.name,
-                        dominantShift,
-                        skipSunday
-                      );
-                      const capacityHours = getMachineCapacityInRange({
-                        machine: machine.name,
-                        startDate: spanStartStr,
-                        endDate: spanEndStr,
-                        calendar: machineCalendar,
-                        downtime: machineDowntime,
-                        holidays: holidayDates,
-                      });
-                      const loadPct =
-                        capacityHours > 0
-                          ? Math.round((scheduledHoursInSpan / capacityHours) * 100)
-                          : scheduledHoursInSpan > 0
-                          ? 100
-                          : 0;
-
-                      const downtimeInSpan = machineDowntime.filter(
-                        (w) =>
-                          normalizeMachineKey(w.machine) === normalizeMachineKey(machine.name) &&
-                          w.startDate <= spanEndStr &&
-                          w.endDate >= spanStartStr
-                      );
-
-                      return (
-                        <TableRow key={machine.name} className="hover:bg-slate-50/70">
-                          <TableCell className="sticky left-0 bg-white z-10 font-medium">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="truncate max-w-[165px]" title={machine.name}>
-                                {machine.name}
-                              </span>
-                              {canEditOrDelete && (
-                                <div className="flex items-center shrink-0">
-                                  {machineJobs.length >= 2 &&
-                                    openJobs.some((j) => j.status !== 'hold') && (
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      className="h-6 w-6 text-amber-600 hover:bg-amber-50"
-                                      title="Xếp lịch nối đuôi tự động cho máy này"
-                                      onClick={() => cascadeScheduleForMachine(machine.name)}
-                                    >
-                                      <Link2 className="w-3.5 h-3.5" />
-                                    </Button>
-                                  )}
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-6 w-6 text-red-500 hover:bg-red-50"
-                                    title={`Lịch bảo trì/ngừng máy cho ${machine.name}`}
-                                    onClick={() => openDowntimeDialog(machine.name)}
-                                  >
-                                    <CalendarDays className="w-3.5 h-3.5" />
-                                  </Button>
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-6 w-6 text-slate-400 hover:text-blue-600"
-                                    title={`Giao việc cho ${machine.name}`}
-                                    onClick={() => openNewDialog(machine.name)}
-                                  >
-                                    <Plus className="w-3.5 h-3.5" />
-                                  </Button>
-                                </div>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant="outline" className="text-xs">
-                              {FEATURE_CATEGORY_LABELS[machine.category]}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <div className="w-[95px]">
-                              <div className="flex justify-between text-[10px] mb-0.5">
-                                <span title={`Quỹ giờ khả dụng: ${capacityHours}h (${dominantShift})`}>
-                                  {Math.round(scheduledHoursInSpan)}h / {capacityHours}h
-                                </span>
-                                <span
-                                  className={
-                                    loadPct > 100 ? 'text-red-600 font-bold' : 'text-slate-600'
-                                  }
-                                >
-                                  {loadPct}%
-                                </span>
-                              </div>
-                              <div className="w-full bg-slate-200 h-1.5 rounded overflow-hidden">
-                                <div
-                                  className="h-full"
-                                  style={{
-                                    width: `${Math.min(100, loadPct)}%`,
-                                    backgroundColor:
-                                      loadPct > 100
-                                        ? '#ef4444'
-                                        : loadPct >= 75
-                                        ? '#f59e0b'
-                                        : '#22c55e',
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell className="border-r">
-              {activeJob ? (
-                (() => {
-                  const activeStatus = getPlanDisplayStatus(activeJob, todayStr, machineDowntime);
-                  if (activeStatus === 'running') {
-                    return (
-                      <Badge className="bg-blue-600 text-white text-xs">
-                        {activeJob.jobNo} ({activeJob.progress}%)
-                      </Badge>
-                    );
-                  }
-                  return (
-                    <Badge variant="secondary" className="text-slate-700 text-xs">
-                      {activeJob.jobNo} (Kế hoạch)
-                    </Badge>
-                  );
-                })()
-                            ) : downtimeInSpan.length > 0 ? (
-                              <Badge className="bg-red-600 text-white text-xs">
-                                Bảo trì ({downtimeInSpan.length})
-                              </Badge>
-                            ) : (
-                              <Badge variant="secondary" className="text-slate-500 text-xs">
-                                Trống lịch
-                              </Badge>
-                            )}
-                          </TableCell>
-                          {showTimeline && timelineDays.map((day) => {
-                            const dayStr = format(day, 'yyyy-MM-dd');
-                            const isToday = dayStr === todayStr;
-                            const jobsOnDay = machineJobs.filter(
-                              (j) =>
-                                j.startDate &&
-                                j.finishDate &&
-                                dayStr >= j.startDate &&
-                                dayStr <= j.finishDate
-                            );
-                            const jobOnDay = jobsOnDay[0];
-                            const hasOverlap = jobsOnDay.length > 1;
-                            const isDowntime = isMachineUnavailable(
-                              machine.name,
-                              dayStr,
-                              machineDowntime
-                            );
-                            const isStart = jobOnDay?.startDate === dayStr;
-const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDowntime) === 'delay' : false;
-                            const downtimeNote = machineDowntime.find(
-                              (w) =>
-                                normalizeMachineKey(w.machine) === normalizeMachineKey(machine.name) &&
-                                dayStr >= w.startDate &&
-                                dayStr <= w.endDate
-                            )?.note;
-                            return (
-                              <TableCell
-                                key={dayStr}
-                                onClick={() => jobOnDay && handleEdit(jobOnDay)}
-                                title={[
-                                  jobsOnDay.length > 0
-                                    ? jobsOnDay
-                                        .map((j) => `${j.jobNo} (${j.progress}%)`)
-                                        .join(' + TRÙNG LỊCH: ')
-                                    : `${machine.name}: Trống ngày ${dayStr}`,
-                                  isDowntime
-                                    ? `BẢO TRÌ/NGỪNG MÁY${downtimeNote ? `: ${downtimeNote}` : ''}`
-                                    : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' | ')}
-                                className={`p-0 border-r border-slate-100 ${
-                                  jobOnDay ? 'cursor-pointer' : ''
-                                } ${isToday ? 'border-l-2 border-l-red-500 bg-red-50/30' : ''}`}
-                              >
-                                {jobOnDay ? (
-                                  <div
-                                    className={`h-6 flex items-center text-[10px] font-bold text-white px-1 overflow-hidden whitespace-nowrap ${
-                                      isDowntime
-                                        ? 'bg-red-700 ring-2 ring-red-900'
-                                        : hasOverlap
-                                        ? 'bg-amber-600 ring-1 ring-red-500'
-                                        : jobOnDay.status === 'hold'
-                                        ? 'bg-purple-600'
-                                        : delayed
-                                        ? 'bg-red-500'
-                                        : jobOnDay.progress >= 100
-                                        ? 'bg-green-600'
-                                        : 'bg-blue-600'
-                                    }`}
-                                  >
-                                    {isStart ? jobOnDay.jobNo : ''}
-                                  </div>
-                                ) : (
-                                  <div
-                                    className={`h-6 flex items-center justify-center text-[9px] font-semibold ${
-                                      isDowntime ? 'bg-red-100 text-red-700' : ''
-                                    }`}
-                                  >
-                                    {isDowntime ? 'BT' : ''}
-                                  </div>
-                                )}
-                              </TableCell>
-                            );
-                          })}
-                        </TableRow>
-                      );
-                    })}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <ProductionPlanMachineView
+            machines={availableMachinesForTab}
+            plans={autoPlans}
+            machineDowntime={machineDowntime}
+            machineFilter={machineFilter}
+            onMachineFilterChange={setMachineFilter}
+            timelineDays={timelineDays}
+            monthGroups={monthGroups}
+            spanStartStr={spanStartStr}
+            spanEndStr={spanEndStr}
+            todayStr={todayStr}
+            skipSunday={skipSunday}
+            holidayDates={holidayDates}
+            holidays={holidays}
+            excludeHolidays={excludeHolidays}
+            showTimeline={showTimeline}
+            canEditOrDelete={canEditOrDelete}
+            onCascadeScheduleForMachine={cascadeScheduleForMachine}
+            onOpenDowntimeDialog={openDowntimeDialog}
+            onOpenNewDialog={openNewDialog}
+            onEditPlan={handleEdit}
+            getShiftCalendarCached={getShiftCalendarCached}
+            isPlanInMaintenance={isPlanInMaintenance}
+            getDominantShift={getDominantShift}
+            getMachineCapacityInRange={getMachineCapacityInRange}
+            getPlanDisplayStatus={getPlanDisplayStatus}
+          />
         )}
 
-        {/* LEGEND */}
+        {viewMode !== 'machine' && (
+          <>
+            {/* LEGEND */}
         <div className="flex shrink-0 flex-wrap items-center gap-4 text-xs text-slate-600 px-1">
           <span className="font-semibold">Chú thích:</span>
           <span className="flex items-center gap-1.5">
@@ -5894,7 +5632,15 @@ const delayed = jobOnDay ? getPlanDisplayStatus(jobOnDay, todayStr, machineDownt
           <span className="flex items-center gap-1.5">
             <span className="w-3 h-2 rounded-sm bg-emerald-500 inline-block" /> Thực tế (Actual)
           </span>
-        </div>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-sm border border-red-300 bg-red-100 inline-block" /> Downtime
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="h-3 border-l-2 border-red-500 inline-block" /> Hôm nay
+          </span>
+            </div>
+          </>
+        )}
 
         {/* SHARED HOLIDAY CALENDAR */}
         <Dialog open={isHolidayDialogOpen} onOpenChange={setIsHolidayDialogOpen}>
