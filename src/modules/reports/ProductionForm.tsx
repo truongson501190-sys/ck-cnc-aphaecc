@@ -470,7 +470,7 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
       ...prev,
       tgTrenCa: machiningHours,
       tgGaPhoi: setupHours,
-      ca: shift,
+      ca: prev.ca || shift,
       workTimeEntries: machiningEntries,
       setupTimeEntries: setupEntries,
     }));
