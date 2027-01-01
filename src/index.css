@@ -83,7 +83,7 @@ body {
 
 .app-waterfall-background {
   position: fixed;
-  z-index: -2;
+  z-index: 0;
   top: 0;
   left: 0;
   width: 100vw;
@@ -91,11 +91,21 @@ body {
   height: 100dvh;
   object-fit: cover;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease-in-out;
+}
+
+.app-waterfall-background.is-active {
+  opacity: 1;
+}
+
+.app-waterfall-background-secondary {
+  z-index: 0;
 }
 
 .app-waterfall-overlay {
   position: fixed;
-  z-index: -1;
+  z-index: 1;
   inset: 0;
   background: rgba(255, 255, 255, 0.2);
   pointer-events: none;
@@ -103,7 +113,7 @@ body {
 
 .app-waterfall-content {
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 .app-glass-panel,

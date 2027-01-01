@@ -246,11 +246,25 @@ const formatDuration = (minutes: number): string => {
  *   → tổng 6h30' khớp "Tổng T.gian" trên phiếu.
  * - kind='setup': start = giờ bắt đầu dao đầu (17:00), end = start + setup minutes (17:45)
  */
-const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work') => {
+const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work', preferToolTimes = false) => {
   const keys = kind === 'setup'
     ? ['setup_time_entries', 'setupTimeEntries']
     : ['work_time_entries', 'workTimeEntries'];
   const input = getValue(fields, keys);
+
+  // Prefer per-tool intervals on initial OCR mapping so breaks are not counted as machining time.
+  const tools = Array.isArray(fields.dung_cu_cat) ? fields.dung_cu_cat : [];
+  const perTool: Array<{ start: string; end: string; hours: number }> = [];
+  if (kind === 'work') {
+    for (const tool of tools) {
+      const start = Array.isArray(tool?.tg_bat_dau) && tool.tg_bat_dau[0] ? String(tool.tg_bat_dau[0]) : '';
+      const end = Array.isArray(tool?.tg_ket_thuc) && tool.tg_ket_thuc[0] ? String(tool.tg_ket_thuc[0]) : '';
+      if (start && end) {
+        perTool.push({ start, end, hours: computeHoursFromClock(start, end) });
+      }
+    }
+  }
+  if (preferToolTimes && perTool.length > 0) return perTool;
 
   // Case A: đã có explicit entries
   if (Array.isArray(input) && input.length > 0) {
@@ -262,7 +276,6 @@ const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work') => {
     if (entries.length > 0) return entries;
   }
 
-  const tools = Array.isArray(fields.dung_cu_cat) ? fields.dung_cu_cat : [];
   const totalStart = getString(getValue(fields, ['thoi_gian_bat_dau_tong']));
   const totalEnd = getString(getValue(fields, ['thoi_gian_ket_thuc_tong']));
   const minuteKeys = kind === 'setup'
@@ -272,14 +285,6 @@ const mapTimeEntries = (fields: OCRFieldsRaw, kind: 'setup' | 'work') => {
 
   // WORK: ưu tiên tạo entry per-tool
   if (kind === 'work') {
-    const perTool: Array<{ start: string; end: string; hours: number }> = [];
-    for (const t of tools) {
-      const s = Array.isArray(t?.tg_bat_dau) && t.tg_bat_dau[0] ? String(t.tg_bat_dau[0]) : '';
-      const e = Array.isArray(t?.tg_ket_thuc) && t.tg_ket_thuc[0] ? String(t.tg_ket_thuc[0]) : '';
-      if (s && e) {
-        perTool.push({ start: s, end: e, hours: computeHoursFromClock(s, e) });
-      }
-    }
     if (perTool.length > 0) return perTool;
 
     // Fallback: 1 entry từ start dao đầu → end dao cuối CÓ GIÁ TRỊ
@@ -349,7 +354,7 @@ const getNguoiKiemTra = (fields: OCRFieldsRaw): string => {
 export function mapOcrFieldsToProductionFormData(fields: OCRFieldsRaw) {
   const toolEntries = mapToolEntries(fields);
   const setupEntries = mapTimeEntries(fields, 'setup');
-  const workEntries = mapTimeEntries(fields, 'work');
+  const workEntries = mapTimeEntries(fields, 'work', true);
   const projectCode = getString(getValue(fields, ['du_an', 'duAn']));
 
   return {
