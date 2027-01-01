@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from config.settings import settings
 from auth.dependencies import get_current_user
 from api.ai import router as ai_router
+from api.handwriting import router as handwriting_router
 from api.learn import router as learn_router
 from api.import_erp import router as import_router
 from api.assistant import router as assistant_router
@@ -41,6 +42,7 @@ app.add_middleware(
 
 authenticated_api = [Depends(get_current_user)]
 app.include_router(ai_router, dependencies=authenticated_api)
+app.include_router(handwriting_router)
 app.include_router(learn_router, dependencies=authenticated_api)
 app.include_router(import_router, dependencies=authenticated_api)
 app.include_router(assistant_router, dependencies=authenticated_api)

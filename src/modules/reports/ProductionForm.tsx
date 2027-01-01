@@ -78,11 +78,17 @@ interface Machine {
   gia_12h_1ca?: number;
 }
 
-const createEmptyToolEntry = (): ToolEntry => ({
+const createEmptyToolEntry = (): any => ({
   tenDao: '',
+  duongKinhD: '',
+  slMe: 0,
+  loai: '',
   slCap: 0,
   slSuDung: 0,
   hong: 0,
+  tocDoQuay: '',
+  chieuSauCat: '',
+  buocTienDao: '',
   donVi: '',
   donGia: 0,
   thanhTien: 0,
@@ -109,6 +115,15 @@ const getNumberValue = (data: any, keys: string[], defaultValue: number = 0) => 
   }
   return defaultValue;
 };
+
+const normalizeMatchKey = (value?: string | null): string =>
+  String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
 
 const getToolEntries = (data: any): ToolEntry[] => {
   if (data.toolEntries?.length) return data.toolEntries;
@@ -625,6 +640,70 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
     return Array.from(machineMap.values());
   }, [machines]);
 
+  // Tự đối chiếu Máy Sản Xuất với danh mục Quản lý Máy Móc.
+  useEffect(() => {
+    if (!uniqueMachinesForSelect.length) return;
+    const raw = (formData.maySanXuat || '').trim();
+    if (!raw) return;
+
+    const rawLower = raw.toLowerCase();
+    const key = normalizeMatchKey(raw);
+    const digits = (raw.match(/\d{3,4}/) || [])[0] || '';
+    let matched =
+      uniqueMachinesForSelect.find(
+        (machine) => getMachineName(machine).trim().toLowerCase() === rawLower,
+      ) ||
+      uniqueMachinesForSelect.find(
+        (machine) => normalizeMatchKey(getMachineName(machine)) === key,
+      ) ||
+      uniqueMachinesForSelect.find((machine) => {
+        const machineKey = normalizeMatchKey(getMachineName(machine));
+        return machineKey.includes(key) || key.includes(machineKey);
+      });
+
+    if (!matched && digits) {
+      const digitMatches = uniqueMachinesForSelect.filter((machine) =>
+        getMachineName(machine).includes(digits),
+      );
+      if (digitMatches.length === 1) matched = digitMatches[0];
+    }
+
+    if (matched) {
+      const canonical = getMachineName(matched);
+      if (formData.maySanXuat !== canonical) {
+        setFormData((prev: any) => ({ ...prev, maySanXuat: canonical }));
+      }
+    }
+  }, [uniqueMachinesForSelect, formData.maySanXuat]);
+
+  // Tự đối chiếu Mã Dự Án và điền Tên Dự Án.
+  useEffect(() => {
+    if (!projects.length) return;
+    const code = (formData.duAn || projectSearch || '').trim();
+    if (!code) return;
+
+    const key = normalizeMatchKey(code);
+    const matched =
+      projects.find(
+        (project) => (project.maDuAn || '').trim().toLowerCase() === code.toLowerCase(),
+      ) ||
+      projects.find((project) => normalizeMatchKey(project.maDuAn) === key) ||
+      projects.find((project) => normalizeMatchKey(project.tenDuAn) === key);
+
+    if (!matched) return;
+
+    if (formData.duAn !== matched.maDuAn || formData.tenDuAn !== matched.tenDuAn) {
+      setFormData((prev: any) => ({
+        ...prev,
+        duAn: matched.maDuAn,
+        tenDuAn: matched.tenDuAn,
+      }));
+    }
+    if (projectSearch !== matched.maDuAn) {
+      setProjectSearch(matched.maDuAn);
+    }
+  }, [projects, formData.duAn, formData.tenDuAn, projectSearch]);
+
   const hasCustomMachine = Boolean(
     formData.maySanXuat &&
     !uniqueMachinesForSelect.some((m) => getMachineName(m) === formData.maySanXuat)
@@ -923,15 +1002,15 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
                         </Button>
                       )}
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
                       <div className="lg:col-span-2">
-                        <Label className="text-sm">Tên dao</Label>
+                        <Label className="text-xs">Tên dụng cụ cắt</Label>
                         <Popover open={openCombobox[index]} onOpenChange={(open) => setOpenCombobox((prev) => ({ ...prev, [index]: open }))}>
                           <PopoverTrigger asChild>
                             <Button
                               variant="outline"
                               role="combobox"
-                              className="w-full justify-between mt-1 font-normal"
+                              className="w-full justify-between mt-1 font-normal h-9"
                             >
                               {entry.tenDao
                                 ? (categoryTypes.find((cat) => cat.tenLoai === entry.tenDao)?.tenLoai ?? `${entry.tenDao} (OCR)`)
@@ -965,41 +1044,92 @@ export default function ProductionForm({ onSubmit, onCancel, initialData }: Read
                         </Popover>
                       </div>
                       <div>
-                        <Label className="text-sm">SL cấp</Label>
+                        <Label className="text-xs">DK Ø</Label>
+                        <Input
+                          value={(entry as any).duongKinhD ?? ''}
+                          onChange={(e) => updateToolEntry(index, 'duongKinhD' as any, e.target.value)}
+                          className="mt-1 h-9"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs">SL me</Label>
+                        <Input
+                          type="number"
+                          step="0.001"
+                          value={(entry as any).slMe ?? 0}
+                          onChange={(e) => updateToolEntry(index, 'slMe' as any, e.target.value === '' ? 0 : Number.parseFloat(e.target.value))}
+                          min="0"
+                          className="mt-1 h-9"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs">Loại</Label>
+                        <Input
+                          value={(entry as any).loai ?? ''}
+                          onChange={(e) => updateToolEntry(index, 'loai' as any, e.target.value)}
+                          className="mt-1 h-9"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs">SL Cấp</Label>
                         <Input
                           type="number"
                           step="0.001"
                           value={entry.slCap}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) => updateToolEntry(index, 'slCap', e.target.value === '' ? 0 : Number.parseFloat(e.target.value))}
                           min="0"
-                          className="mt-1"
+                          className="mt-1 h-9"
                         />
                       </div>
                       <div>
-                        <Label className="text-sm">SL sử dụng</Label>
+                        <Label className="text-xs">SL Sử dụng</Label>
                         <Input
                           type="number"
                           step="0.001"
                           value={entry.slSuDung}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) => updateToolEntry(index, 'slSuDung', e.target.value === '' ? 0 : Number.parseFloat(e.target.value))}
                           min="0"
-                          className="mt-1"
+                          className="mt-1 h-9"
                         />
                       </div>
                       <div>
-                        <Label className="text-sm">SL hỏng</Label>
+                        <Label className="text-xs">SL Hỏng</Label>
                         <Input
                           type="number"
                           step="0.001"
                           value={entry.hong}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) => updateToolEntry(index, 'hong', e.target.value === '' ? 0 : Number.parseFloat(e.target.value))}
                           min="0"
-                          className="mt-1"
+                          className="mt-1 h-9"
                         />
                       </div>
                       <div>
-                        <Label className="text-sm">Đơn vị</Label>
-                        <Input value={entry.donVi} readOnly className="mt-1 bg-gray-50" />
+                        <Label className="text-xs">Tốc độ quay</Label>
+                        <Input
+                          value={(entry as any).tocDoQuay ?? ''}
+                          onChange={(e) => updateToolEntry(index, 'tocDoQuay' as any, e.target.value)}
+                          className="mt-1 h-9"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs">Chiều sâu cắt</Label>
+                        <Input
+                          value={(entry as any).chieuSauCat ?? ''}
+                          onChange={(e) => updateToolEntry(index, 'chieuSauCat' as any, e.target.value)}
+                          className="mt-1 h-9"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs">Bước tiến dao</Label>
+                        <Input
+                          value={(entry as any).buocTienDao ?? ''}
+                          onChange={(e) => updateToolEntry(index, 'buocTienDao' as any, e.target.value)}
+                          className="mt-1 h-9"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs">Đơn vị</Label>
+                        <Input value={entry.donVi} readOnly className="mt-1 h-9 bg-gray-50" />
                       </div>
                     </div>
                   </div>

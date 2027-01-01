@@ -658,26 +658,37 @@ export default function ProductionReportPage() {
     const editedTools = Array.isArray(editedFields.toolEntries) ? editedFields.toolEntries : [];
     const toolDefaults = {
       ten_dung_cu_cat: '',
+      duong_kinh_d: '',
+      sl_me: 0,
+      loai: '',
       sl_cap: 0,
       sl_su_dung: 0,
       sl_hong: 0,
-      don_vi: '',
-      sl_me: 0,
-      duong_kinh_d: '',
-      loai: '',
       toc_do_quay: '',
       chieu_sau_cat: '',
       buoc_tien_dao: '',
+      don_vi: '',
     };
     const mergeTool = (ocrTool: Record<string, any>, editedTool?: Record<string, any>) => {
-      const source = { ...toolDefaults, ...ocrTool };
+      const source: Record<string, any> = { ...toolDefaults, ...ocrTool };
+      delete source.tg_bat_dau;
+      delete source.tg_ket_thuc;
+      delete source.noi_dung_cong_viec;
+
       if (!editedTool) return source;
       return {
         ...source,
         ten_dung_cu_cat: editedTool.tenDao ?? source.ten_dung_cu_cat,
+        duong_kinh_d: editedTool.duongKinhD ?? source.duong_kinh_d,
+        sl_me: editedTool.slMe ?? source.sl_me,
+        loai: editedTool.loai ?? source.loai,
         sl_cap: editedTool.slCap ?? source.sl_cap,
         sl_su_dung: editedTool.slSuDung ?? source.sl_su_dung,
         sl_hong: editedTool.hong ?? source.sl_hong,
+        toc_do_quay: editedTool.tocDoQuay ?? source.toc_do_quay,
+        chieu_sau_cat: editedTool.chieuSauCat ?? source.chieu_sau_cat,
+        buoc_tien_dao: editedTool.buocTienDao ?? source.buoc_tien_dao,
+        don_vi: editedTool.donVi ?? source.don_vi,
       };
     };
     const mergedTools = ocrTools.map((tool: Record<string, any>, index: number) =>

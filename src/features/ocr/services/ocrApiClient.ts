@@ -24,7 +24,7 @@ const BACKEND_URL =
  * Timeout cho mỗi request OCR (ms).
  * Gemini có thể mất 3–15s/ảnh; Ollama vision lâu hơn.
  */
-const REQUEST_TIMEOUT_MS = 120_000; // 2 phút
+const REQUEST_TIMEOUT_MS = 360_000; // allow the configured Ollama fallback to finish
 
 const TAG = '[ocrApiClient]';
 
@@ -117,6 +117,15 @@ class OCRApiClient {
     const formData = new FormData();
     formData.append('file', file);
 
+    try {
+      const { error } = await supabase.auth.refreshSession();
+      if (error) {
+        console.warn(`${TAG} ⚠️ Không làm mới được Supabase session:`, error.message);
+      }
+    } catch (err) {
+      console.warn(`${TAG} ⚠️ Refresh Supabase session thất bại:`, err);
+    }
+
     const authHeaders = await this.getAuthHeaders();
     const url = `${BACKEND_URL}/api/ai/handwriting/read`;
 
@@ -155,7 +164,7 @@ class OCRApiClient {
           `${TAG} ❌ Request timeout sau ${REQUEST_TIMEOUT_MS}ms`
         );
         throw new Error(
-          `OCR timeout sau ${Math.round(REQUEST_TIMEOUT_MS / 1000)}s. Vui lòng thử lại với ảnh nhỏ hơn.`
+          `OCR timeout sau ${Math.round(REQUEST_TIMEOUT_MS / 1000)}s. Backend dang phan hoi cham; vui long thu lai sau.`
         );
       }
       console.error(`${TAG} ❌ FETCH FAILED (network):`, err);
@@ -182,6 +191,12 @@ class OCRApiClient {
         detail = parsed.detail || parsed.message || rawBody;
       } catch {
         // body không phải JSON — giữ nguyên text
+      }
+
+      if (response.status === 503 && detail.toLowerCase().includes('supabase')) {
+        throw new Error(
+          'Không xác thực được phiên đăng nhập (Supabase). Kiểm tra mạng rồi thử lại.'
+        );
       }
 
       const hint = hintForStatus(response.status);

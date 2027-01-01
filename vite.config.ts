@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => {
   );
 
   return {
+  cacheDir: path.resolve(__dirname, '.vite-cache'),
   plugins: [
     react(),
     VitePWA({

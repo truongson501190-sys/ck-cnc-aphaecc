@@ -235,9 +235,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           setOnlinePresenceStatus('connected');
         }
       } catch (error) {
-        console.error('Không thể cập nhật danh sách người online:', error);
+        console.warn('Không thể cập nhật danh sách người online:', error);
         if (!disposed) {
-          setOnlineUsers([]);
           setOnlinePresenceStatus('error');
         }
       } finally {
